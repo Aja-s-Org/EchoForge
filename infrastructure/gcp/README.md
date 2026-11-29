@@ -22,7 +22,8 @@ public API only handles requests and Firestore state, so it can scale to zero.
    claims one of `voice_job_max_concurrent` slots and launches
    `echoforge-voice-clone` with `JOB_ID` set.
 3. The worker claims the document, generates the audio and publishes ordered
-   `job-events` (queued → running with progress → succeeded/failed).
+   `job-events`: `running` → `transcribing` → `generating` → `uploading` →
+   `completed` or `failed`. (`queued` is a job status, not an event.)
 4. Pub/Sub pushes those events to `/api/internal/job-events`; the API applies
    them atomically to Firestore and frees the slot.
 5. Clients poll the public job endpoints and see progress while the job runs.
@@ -73,10 +74,14 @@ executions pick it up without a service to redeploy.
 
 ## Sizing and idle cost
 
-- **backend-api:** scales from zero by default (`min_instance_count = 0`), with
-  no single-instance cap and `cpu_idle = true`, so CPU is billed only while a
-  request is being handled. Pub/Sub pushes and the Scheduler sweep wake it via
-  OIDC-protected internal routes; jobs never depend on API background work.
+- **backend-api:** scales from zero by default (`min_instance_count = 0`) with
+  a small ceiling of 3 instances to absorb request or push-retry floods, and
+  `cpu_idle = true`, so CPU is billed only while a request is being handled.
+  Pub/Sub pushes and the Scheduler sweep wake it via OIDC-protected internal
+  routes; jobs never depend on API background work. In-process cleanup is off
+  on GCP (`VOICE_CLEANUP_ENABLED=false`): Firestore TTL and the samples bucket
+  lifecycle are the real retention mechanism. Admin metrics are held in memory,
+  so they reset on scale-to-zero and differ across instances.
 - **voice-clone job:** 4 vCPU and 16 GiB by default (`voice_inference_cpu`,
   `voice_inference_memory`), `TORCH_NUM_THREADS=4` so PyTorch does not see the
   host's 6–8 cores, one F5-TTS chunk at a time, a 3-hour task timeout
@@ -88,8 +93,12 @@ executions pick it up without a service to redeploy.
   `MODEL_BUCKET` is unset. Real GCS FUSE latency is not measured here, so the
   switch from copying stays a follow-up (#43).
 
-  Measured locally with the real models, after load (12–19 s to load once the
-  ~3 GB is available; GCS copy time not measured here):
+  Measured with the real models:
+
+  - **GCP (#31/#41), short clone:** about 50 s container start, 45 s model
+    copy, 35 s load and 1.5 min generation; about 4 min end to end (297 s
+    through the API).
+  - **Locally:** 12–19 s to load once the ~3 GB is available; clone times:
 
   | | 4 vCPU | 8 vCPU |
   |---|---|---|
@@ -99,6 +108,10 @@ executions pick it up without a service to redeploy.
 
   Generation runs at roughly 20× real time on 4 vCPU (14× on 8).
 - **Idle cost:** there is no always-on Cloud Run service or reserved instance.
-  With no requests and no job executions, Cloud Run charges nothing; the
-  remaining cost is object storage (the ~3 GB models bucket plus samples kept
-  for one day) and any Firestore/Pub/Sub operations.
+  The every-minute Scheduler sweep wakes the API, so an instance usually
+  exists, but `cpu_idle = true` throttles CPU between requests: only request
+  time is billable (about 1,440 short requests/day, effectively free). For the
+  idle check, look for no billable instance time when idle via
+  `billable_instance_time`, not instance count. The remaining cost is object
+  storage (the ~3 GB models bucket plus samples kept for one day) and any
+  Firestore/Pub/Sub operations.

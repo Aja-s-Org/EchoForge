@@ -2,16 +2,17 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Agent } from 'undici';
 
 /**
- * Client for the voice inference service (apps/voice-inference), which runs
- * F5-TTS. Configuration:
+ * HTTP client for the voice-inference app (apps/voice-inference), used by the
+ * local launcher path. GCP runs the worker as a Cloud Run job and does not
+ * deploy an inference service, so these variables are only set locally.
  *
- * - VOICE_INFERENCE_URL: base URL of the service, e.g. https://voice-inference-xyz.a.run.app
- * - VOICE_INFERENCE_AUTH: `gcp-id-token` to send a Google identity token (the
- *   service is private on Cloud Run), or `none`. Defaults to `gcp-id-token`
- *   when CLOUD_PROVIDER=gcp, otherwise `none`.
+ * - VOICE_INFERENCE_URL: base URL, e.g. http://localhost:8000
+ * - VOICE_INFERENCE_AUTH: `gcp-id-token` to send a Google identity token, or
+ *   `none`. Defaults to `gcp-id-token` when CLOUD_PROVIDER=gcp, otherwise
+ *   `none`.
  * - VOICE_INFERENCE_TIMEOUT_MS: per-request timeout (default 10 minutes; CPU
  *   inference is slow). It also sets the connection's headers and body
- *   timeouts, because the service only answers once the whole WAV is ready and
+ *   timeouts, because the app only answers once the whole WAV is ready and
  *   fetch would otherwise give up after undici's default of 5 minutes.
  */
 

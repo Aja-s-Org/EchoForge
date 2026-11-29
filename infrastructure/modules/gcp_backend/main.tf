@@ -11,9 +11,11 @@ resource "google_cloud_run_v2_service" "api" {
     service_account = var.service_account_email
 
     # Execution is dispatched through Pub/Sub and Cloud Run jobs, so the API
-    # holds no background work and can scale to zero between requests.
+    # holds no background work and can scale to zero between requests. A small
+    # ceiling protects against request or push-retry floods.
     scaling {
       min_instance_count = 0
+      max_instance_count = 3
     }
 
     containers {
@@ -39,6 +41,12 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "VOICE_JOB_TTL_MS"
         value = tostring(var.voice_job_ttl_days * 24 * 60 * 60 * 1000)
+      }
+      env {
+        # Firestore TTL and the samples bucket lifecycle handle retention;
+        # an in-process setInterval would be throttled with cpu_idle = true.
+        name  = "VOICE_CLEANUP_ENABLED"
+        value = "false"
       }
       env {
         name  = "GCP_PROJECT_ID"
