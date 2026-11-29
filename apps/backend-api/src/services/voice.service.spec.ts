@@ -200,6 +200,60 @@ describe('VoiceService', () => {
       expect((await store.get(fresh.id))!.status).toBe('running');
       expect(restarted).toBeDefined();
     });
+
+    describe('when the job store fails', () => {
+      /** A new instance on its own store, as after a deploy. */
+      function startInstance(jobStore: InMemoryJobStore): VoiceService {
+        const database = new DatabaseService(jobStore);
+        const instance = new VoiceService(
+          storageService,
+          database,
+          new MetricsService(database),
+          { cleanupOldJobs: vi.fn().mockResolvedValue(0) } as unknown as CleanupService,
+          voiceInference,
+        );
+        // Read only after the first attempt fails, so this applies to it.
+        instance.startupRetryDelaysMs = [1, 1];
+        return instance;
+      }
+
+      const permissionDenied = () => new Error('7 PERMISSION_DENIED: Missing or insufficient permissions.');
+
+      it('retries loading jobs at startup and then processes them', async () => {
+        const jobStore = new InMemoryJobStore();
+        const queued = await jobStore.create({ ...request, status: 'queued' });
+        vi.spyOn(jobStore, 'list').mockRejectedValueOnce(permissionDenied());
+
+        startInstance(jobStore);
+
+        await vi.waitFor(async () => {
+          expect((await jobStore.get(queued.id))!.status).toBe('completed');
+        });
+      });
+
+      it('gives up loading jobs at startup without crashing', async () => {
+        const jobStore = new InMemoryJobStore();
+        const list = vi.spyOn(jobStore, 'list').mockRejectedValue(permissionDenied());
+
+        startInstance(jobStore);
+
+        // The first attempt and both retries; an unhandled rejection would fail the run.
+        await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(list).toHaveBeenCalledTimes(3);
+      });
+
+      it('keeps processing the queue when reading a job fails', async () => {
+        vi.spyOn(store, 'get').mockRejectedValueOnce(permissionDenied());
+
+        const first = await voiceService.cloneVoice(request);
+        const second = await voiceService.cloneVoice(request);
+
+        await waitForJob(second.jobId, 'completed');
+        expect((await store.get(first.jobId))!.status).toBe('queued');
+        expect(voiceInference.clone).toHaveBeenCalledTimes(1);
+      });
+    });
   });
 
   describe('downloadResult', () => {
