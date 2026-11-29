@@ -34,15 +34,35 @@ resource "google_storage_bucket_iam_member" "voice_inference_models_reader" {
   member = "serviceAccount:${google_service_account.voice_inference_sa.email}"
 }
 
-# The Cloud Run job downloads samples and uploads generated WAVs to the same
-# bucket the API's /voice/results endpoint reads from.
-resource "google_storage_bucket_iam_member" "voice_inference_samples_admin" {
-  bucket = google_storage_bucket.samples.name
-  role   = "roles/storage.objectAdmin"
-  member = "serviceAccount:${google_service_account.voice_inference_sa.email}"
+# 4. The Cloud Run job has its own identity. The HTTP service must not inherit
+# sample, Firestore or Pub/Sub permissions just because it shares an image.
+resource "google_service_account" "voice_clone_sa" {
+  account_id   = "echoforge-voice-clone-sa"
+  display_name = "EchoForge Voice Clone Job Identity"
+  description  = "Used by the Cloud Run job that runs one clone per execution"
 }
 
-# Both the API and the worker read and write job documents.
+resource "google_storage_bucket_iam_member" "voice_clone_models_reader" {
+  bucket = google_storage_bucket.models.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.voice_clone_sa.email}"
+}
+
+# The job reads the uploaded sample and writes the generated WAV, but must not
+# be able to delete objects in the samples bucket.
+resource "google_storage_bucket_iam_member" "voice_clone_samples_viewer" {
+  bucket = google_storage_bucket.samples.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.voice_clone_sa.email}"
+}
+
+resource "google_storage_bucket_iam_member" "voice_clone_samples_creator" {
+  bucket = google_storage_bucket.samples.name
+  role   = "roles/storage.objectCreator"
+  member = "serviceAccount:${google_service_account.voice_clone_sa.email}"
+}
+
+# The API and the job both read and write job documents.
 resource "google_project_iam_member" "backend_sa_firestore_user" {
   project = var.gcp_project_id
   role    = "roles/datastore.user"
@@ -51,10 +71,10 @@ resource "google_project_iam_member" "backend_sa_firestore_user" {
   depends_on = [google_firestore_database.voice_jobs]
 }
 
-resource "google_project_iam_member" "voice_inference_sa_firestore_user" {
+resource "google_project_iam_member" "voice_clone_sa_firestore_user" {
   project = var.gcp_project_id
   role    = "roles/datastore.user"
-  member  = "serviceAccount:${google_service_account.voice_inference_sa.email}"
+  member  = "serviceAccount:${google_service_account.voice_clone_sa.email}"
 
   depends_on = [google_firestore_database.voice_jobs]
 }

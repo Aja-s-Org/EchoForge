@@ -48,7 +48,12 @@ class Engine(Protocol):
 
     def load(self) -> None: ...
 
-    def transcribe(self, sample_path: Path, language: str | None = None) -> str: ...
+    def prepare_reference(
+        self,
+        sample_path: Path,
+        ref_text: str = "",
+        language: str | None = None,
+    ) -> tuple[Path, str]: ...
 
     def clone(self, request: CloneRequest) -> CloneResult: ...
 
@@ -73,6 +78,14 @@ class ProgressHook:
 
 def _quiet(*_args: Any, **_kwargs: Any) -> None:
     """F5-TTS prints progress and the reference transcript; keep that out of logs."""
+
+
+def _with_reference_punctuation(text: str) -> str:
+    """Match the punctuation F5-TTS adds when it transcribes a reference."""
+    text = text.strip()
+    if text.endswith(". ") or text.endswith("。"):
+        return text.rstrip()
+    return text if text.endswith(".") else f"{text}."
 
 
 class F5Engine:
@@ -112,12 +125,13 @@ class F5Engine:
         logger.info("Using %d CPU threads", threads)
 
         # Pinned F5-TTS 1.1.23 uses an unbounded ThreadPoolExecutor for text
-        # chunks (utils_infer.py:546). Bound it to the vCPU count so a 5000-char
-        # request cannot create hundreds of contending inference threads.
+        # chunks (utils_infer.py:546). Each chunk already uses PyTorch's thread
+        # pool, so allow only one chunk at a time: 4 vCPU means 4 PyTorch
+        # threads, not 16 contending ones.
         try:
             from f5_tts.infer import utils_infer
 
-            utils_infer.ThreadPoolExecutor = partial(ThreadPoolExecutor, max_workers=threads)
+            utils_infer.ThreadPoolExecutor = partial(ThreadPoolExecutor, max_workers=1)
         except ImportError:
             pass
 
@@ -131,16 +145,37 @@ class F5Engine:
         )
         logger.info("Model loaded")
 
-    def transcribe(self, sample_path: Path, language: str | None = None) -> str:
-        """Transcribe the sample with Whisper before F5-TTS runs."""
+    def prepare_reference(
+        self,
+        sample_path: Path,
+        ref_text: str = "",
+        language: str | None = None,
+    ) -> tuple[Path, str]:
+        """Clip the sample exactly as F5-TTS will, then transcribe that clip.
+
+        Calling ``transcribe`` on the original sample leaves a long transcript
+        paired with the ~12 s clip F5-TTS makes later, which speeds up speech
+        and garbles it. The pinned helper does both steps together and caches
+        the temporary clip for the following ``clone`` call.
+        """
         if self._tts is None:
             raise EngineNotReadyError("Model is still loading")
         with self._lock:
             try:
+                from f5_tts.infer import utils_infer
+
                 with contextlib.redirect_stdout(io.StringIO()):
-                    return str(self._tts.transcribe(str(sample_path), language)).strip()
-            finally:
+                    audio_path, prepared_text = utils_infer.preprocess_ref_audio_text(
+                        str(sample_path), ref_text, show_info=_quiet
+                    )
+                    if not ref_text.strip() and language:
+                        # The helper has no language argument; re-transcribe the
+                        # already-clipped audio when the job specifies one.
+                        prepared_text = str(self._tts.transcribe(str(audio_path), language))
+                return Path(audio_path), _with_reference_punctuation(str(prepared_text))
+            except Exception:
                 _clear_reference_caches()
+                raise
 
     def clone(self, request: CloneRequest) -> CloneResult:
         if self._tts is None:

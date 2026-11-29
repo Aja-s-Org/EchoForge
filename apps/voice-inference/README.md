@@ -25,17 +25,22 @@ One instance runs one clone at a time; CPU inference already uses every core.
 ## Cloud Run job
 
 `python -m voice_inference.worker` claims the `JOB_ID` document with
-`CLOUD_RUN_EXECUTION` as `executionName`, then downloads the sample, optionally
-transcribes it with Whisper, generates the WAV and uploads it to the samples
+`CLOUD_RUN_EXECUTION` as `executionName`, then downloads the sample, clips it
+with F5-TTS's own preprocessing and transcribes that clip with Whisper when no
+`sampleTranscript` was supplied, generates the WAV and uploads it to the samples
 bucket. A lost claim publishes nothing and exits 0. The worker heartbeats
 straight to Firestore every 30 seconds and publishes ordered events to
 `JOB_EVENTS_TOPIC` using `jobId` as the Pub/Sub ordering key.
 
-Events use [`docs/job-event-schema.json`](../../docs/job-event-schema.json) and
-the job document uses [`docs/job-schema.json`](../../docs/job-schema.json).
-Request text is never logged or written into event errors. Terminal events are
-awaited with retries; if Pub/Sub is still down, the final status is written
-directly to the store.
+Events are the source of truth for job state: the worker does not write stages
+or progress to Firestore. #32's event handler owns those updates (including
+`lastEventSeq`). Only the claim, the heartbeat and a final fallback are written
+by the worker; the fallback runs when a terminal event still cannot be published
+after retries. Events use
+[`docs/job-event-schema.json`](../../docs/job-event-schema.json) and the job
+document uses [`docs/job-schema.json`](../../docs/job-schema.json). Request text
+is never logged or written into event errors. Generation uses one F5-TTS chunk
+at a time on top of PyTorch's `TORCH_NUM_THREADS` threads.
 
 ## Model files
 
@@ -66,9 +71,10 @@ with Whisper transcription), seconds:
 
 The mounted run used a local bind mount, not GCS FUSE: it is an optimistic proxy
 for a warm FUSE cache and does not include Cloud Storage network latency. It is
-about 18 s faster end to end locally, but the copy-at-startup path is retained
-until the real FUSE mount is measured on GCP; both paths produce the same peak
-memory.
+about 18 s faster end to end locally, but the copy-at-startup path is retained.
+Real FUSE latency and cold-start numbers must be measured on GCP; if that is not
+done with this change, the FUSE switch is a follow-up. Both paths produced the
+same peak memory locally.
 
 `models.json` pins each of these to a Hugging Face commit. To fill a bucket:
 

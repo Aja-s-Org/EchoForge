@@ -44,6 +44,7 @@ class FakeEngine:
         self.error: Exception | None = None
         self.load_error: Exception | None = None
         self.transcriptions: list[tuple[Path, str | None]] = []
+        self.references: list[tuple[Path, str, str | None]] = []
         self.release_load = threading.Event()
         self.release_load.set()
 
@@ -60,6 +61,17 @@ class FakeEngine:
     def transcribe(self, sample_path: Path, language: str | None = None) -> str:
         self.transcriptions.append((sample_path, language))
         return "fake sample transcript"
+
+    def prepare_reference(
+        self,
+        sample_path: Path,
+        ref_text: str = "",
+        language: str | None = None,
+    ) -> tuple[Path, str]:
+        self.references.append((sample_path, ref_text, language))
+        clipped = sample_path.with_name(f"{sample_path.stem}.clipped{sample_path.suffix}")
+        clipped.write_bytes(sample_path.read_bytes() if sample_path.exists() else b"clipped")
+        return clipped, ref_text or "fake sample transcript"
 
     def clone(self, request: CloneRequest) -> CloneResult:
         self.requests.append(request)
@@ -122,6 +134,27 @@ def fake_f5_tts(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     utils = types.ModuleType("f5_tts.infer.utils_infer")
     utils._ref_audio_cache = {}
     utils._ref_text_cache = {}
+
+    def preprocess_ref_audio_text(ref_audio_orig, ref_text, show_info=print):
+        """Mimic the pinned helper: clip first, then transcribe the clip."""
+        original = Path(ref_audio_orig)
+        clipped = original.with_name(f"{original.stem}.clipped{original.suffix}")
+        clipped.write_bytes(b"clipped")
+        utils._ref_audio_cache["hash"] = str(clipped)
+        text = str(ref_text)
+        if not text.strip():
+            text = str(FakeF5TTS.instances[-1].transcribe(str(clipped))).strip()
+            if not text.endswith("."):
+                text += ". "
+            utils._ref_text_cache["hash"] = text
+        elif not text.endswith("."):
+            text += ". "
+        # The real helper prints the reference text; the engine must suppress it.
+        show_info("ref_text", text)
+        print("ref_text", text)
+        return str(clipped), text
+
+    utils.preprocess_ref_audio_text = preprocess_ref_audio_text
     infer.utils_infer = utils
     package.api = api
     package.infer = infer
@@ -147,9 +180,18 @@ class FakeStore(InMemoryJobStore):
         super().__init__()
         self.heartbeats: list[str] = []
         self.heartbeat_event = threading.Event()
+        self.claims: list[tuple[str, str, bool]] = []
+        self.updates: list[dict[str, Any]] = []
         self._heartbeat_lock = threading.Lock()
 
+    def claim(self, job_id: str, owner_id: str) -> bool:
+        claimed = super().claim(job_id, owner_id)
+        self.claims.append((job_id, owner_id, claimed))
+        return claimed
+
     def update(self, job_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+        if any(key != "heartbeatAt" for key in patch):
+            self.updates.append(dict(patch))
         updated = super().update(job_id, patch)
         if "heartbeatAt" in patch:
             with self._heartbeat_lock:

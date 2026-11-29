@@ -7,12 +7,13 @@ from typing import Any
 
 import pytest
 
+from voice_inference import worker
 from voice_inference.config import Settings
 from voice_inference.engine import F5Engine
 from voice_inference.job_schema import validate_event, validate_job
 from voice_inference.worker import run_job
 
-from .conftest import FakePublisher, FakeSampleStorage, FakeStore, FakeF5TTS
+from .conftest import FakeEngine, FakePublisher, FakeSampleStorage, FakeStore, FakeF5TTS
 
 
 @pytest.fixture
@@ -79,10 +80,11 @@ def test_lost_claim_publishes_nothing_and_exits_zero(
 
     assert run(fake_store, fake_publisher, fake_samples, worker_settings, must_not_load) == 0
     assert fake_publisher.events == []
+    assert fake_store.updates == []
     assert calls == []
 
 
-def test_success_emits_ordered_events_and_completes_the_job(
+def test_success_emits_ordered_events_without_writing_stages_to_firestore(
     fake_store: FakeStore,
     fake_publisher: FakePublisher,
     fake_samples: FakeSampleStorage,
@@ -125,17 +127,21 @@ def test_success_emits_ordered_events_and_completes_the_job(
     for event in events:
         validate_event(event)
 
+    # Events are the source of truth: the worker only claims, heartbeats and
+    # falls back to Firestore when a terminal event cannot be published.
     document = fake_store.get(worker_job["id"])
     assert document is not None
     validate_job(document)
-    assert document["status"] == "completed"
-    assert document["outputFile"] == events[-1]["outputFile"]
-    assert "lastEventSeq" not in document  # #32's event handler owns this field
+    assert document["status"] == "running"
+    assert document["executionName"] == "exec-1"
+    assert "outputFile" not in document
+    assert "lastEventSeq" not in document
+    assert fake_store.updates == []
     assert len(fake_samples.uploads) == 1
     assert fake_publisher.closed is True
 
 
-def test_only_whisper_transcribes_when_no_sample_transcript(
+def test_reference_is_clipped_before_whisper_transcribes_it(
     fake_store: FakeStore,
     fake_publisher: FakePublisher,
     fake_samples: FakeSampleStorage,
@@ -153,10 +159,36 @@ def test_only_whisper_transcribes_when_no_sample_transcript(
 
     f5 = FakeF5TTS.instances[0]
     assert len(f5.transcriptions) == 1
-    assert f5.calls[0]["ref_text"] == "sample words"
+    assert f5.transcriptions[0][0].endswith("sample.clipped.wav")
+    assert f5.calls[0]["ref_file"].endswith("sample.clipped.wav")
+    assert f5.calls[0]["ref_text"] == "sample words."
 
 
-def test_inference_failure_redacts_request_text(
+def test_supplied_reference_text_is_kept_on_the_clipped_audio(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+) -> None:
+    fake_store.update(worker_job["id"], {"sampleTranscript": "User supplied"})
+
+    assert run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        engine_factory(worker_settings),
+    ) == 0
+
+    f5 = FakeF5TTS.instances[0]
+    assert f5.transcriptions == []
+    assert f5.calls[0]["ref_file"].endswith("sample.clipped.wav")
+    assert f5.calls[0]["ref_text"] == "User supplied."
+
+
+def test_inference_failure_redacts_request_text_and_publishes_failed(
     fake_store: FakeStore,
     fake_publisher: FakePublisher,
     fake_samples: FakeSampleStorage,
@@ -184,17 +216,68 @@ def test_inference_failure_redacts_request_text(
     assert failed[0]["error"]
     assert "secret request words" not in failed[0]["error"]
     validate_event(failed[0])
+    assert fake_store.updates == []  # the failed event owns the final status
+    assert "secret request words" not in caplog.text
+    assert fake_samples.uploads == []
+
+
+def test_failed_terminal_publish_falls_back_to_firestore(
+    fake_store: FakeStore,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(self: FakeF5TTS, **kwargs: Any) -> None:
+        raise RuntimeError("inference failed")
+
+    monkeypatch.setattr(FakeF5TTS, "infer", fail)
+
+    assert run(
+        fake_store,
+        FakePublisher({"failed"}),
+        fake_samples,
+        worker_settings,
+        engine_factory(worker_settings),
+    ) == 1
 
     document = fake_store.get(worker_job["id"])
     assert document is not None
     validate_job(document)
     assert document["status"] == "failed"
-    assert "secret request words" not in document["error"]
-    assert "secret request words" not in caplog.text
-    assert fake_samples.uploads == []
+    assert document["error"].startswith("RuntimeError")
+    assert fake_store.updates[-1]["status"] == "failed"
 
 
-def test_terminal_publish_failure_still_writes_final_status(
+def test_document_read_failure_is_generic_and_does_not_echo_request_text(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def raise_with_request_text(job_id: str) -> Any:
+        raise ValueError("bad document contains secret request words")
+
+    monkeypatch.setattr(fake_store, "get", raise_with_request_text)
+
+    assert run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        engine_factory(worker_settings),
+    ) == 1
+
+    failed = [event for event in fake_publisher.events if event["type"] == "failed"]
+    assert len(failed) == 1
+    assert failed[0]["error"] == "RuntimeError: Voice job document could not be read"
+    assert fake_store.updates == []
+
+
+def test_terminal_publish_failure_still_writes_completed_status(
     fake_store: FakeStore,
     fake_samples: FakeSampleStorage,
     worker_settings: Settings,
@@ -217,6 +300,7 @@ def test_terminal_publish_failure_still_writes_final_status(
     assert document["status"] == "completed"
     assert document["outputFile"].startswith("voice_results/")
     validate_job(document)
+    assert fake_store.updates[-1]["status"] == "completed"
 
 
 def test_heartbeat_runs_while_generation_is_blocked(
@@ -246,6 +330,7 @@ def test_heartbeat_runs_while_generation_is_blocked(
     ) == 0
 
     assert fake_store.heartbeats
+    assert fake_store.updates == []
 
 
 def test_progress_events_are_throttled_but_always_end_at_n_over_n(
@@ -271,3 +356,34 @@ def test_progress_events_are_throttled_but_always_end_at_n_over_n(
         if event["type"] == "generating"
     ]
     assert progress == [(1, 3), (3, 3)]
+
+
+def test_main_uses_the_same_claim_and_execution_path(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_job: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("JOB_ID", "a" * 32)
+    monkeypatch.setenv("CLOUD_RUN_EXECUTION", "exec-main")
+    monkeypatch.setattr(worker, "create_job_store", lambda env: fake_store)
+    monkeypatch.setattr(worker, "create_event_publisher", lambda env: fake_publisher)
+    monkeypatch.setattr(worker, "GcsSampleStorage", lambda bucket: fake_samples)
+    engine = FakeEngine()
+    monkeypatch.setattr(worker, "prepare_engine", lambda settings: engine)
+
+    assert worker.main([]) == 0
+
+    assert fake_store.claims == [("a" * 32, "exec-main", True)]
+    assert fake_publisher.events[0]["executionName"] == "exec-main"
+    assert [event["type"] for event in fake_publisher.events] == [
+        "running",
+        "transcribing",
+        "generating",
+        "uploading",
+        "completed",
+    ]
+    assert engine.references
+    assert engine.requests
+    assert fake_store.updates == []

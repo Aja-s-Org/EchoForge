@@ -88,6 +88,37 @@ def test_missing_transcript_asks_f5_tts_to_transcribe(model_settings, fake_f5_tt
     assert FakeF5TTS.instances[0].calls[0]["ref_text"] == ""
 
 
+def test_prepare_reference_clips_audio_before_transcribing(model_settings, fake_f5_tts, tmp_path):
+    engine = F5Engine(model_settings)
+    engine.load()
+
+    path, text = engine.prepare_reference(sample(tmp_path))
+
+    clipped = tmp_path / "sample.clipped.wav"
+    assert path == clipped
+    assert text == "sample words."
+    assert FakeF5TTS.instances[0].transcriptions == [(str(clipped), None)]
+
+    # The clipped path and its matching transcript are what inference receives.
+    engine.clone(CloneRequest(sample_path=path, text="Hello", sample_transcript=text))
+    call = FakeF5TTS.instances[0].calls[0]
+    assert call["ref_file"] == str(clipped)
+    assert call["ref_text"] == text
+
+
+def test_prepare_reference_uses_supplied_text_without_transcribing(
+    model_settings, fake_f5_tts, tmp_path
+):
+    engine = F5Engine(model_settings)
+    engine.load()
+
+    path, text = engine.prepare_reference(sample(tmp_path), "User supplied", "en")
+
+    assert path == tmp_path / "sample.clipped.wav"
+    assert text == "User supplied."
+    assert FakeF5TTS.instances[0].transcriptions == []
+
+
 def test_clears_f5_tts_reference_caches_after_each_clone(model_settings, fake_f5_tts, tmp_path):
     engine = F5Engine(model_settings)
     engine.load()
@@ -118,7 +149,8 @@ def test_load_bounds_torch_and_f5_tts_chunk_threads(model_settings, fake_f5_tts,
     assert fake_f5_tts.torch.threads == [3]
     pool = fake_f5_tts.ThreadPoolExecutor()
     assert isinstance(pool, ThreadPoolExecutor)
-    assert pool._max_workers == 3
+    # One chunk at a time: each chunk already uses PyTorch's thread pool.
+    assert pool._max_workers == 1
     pool.shutdown()
 
 
