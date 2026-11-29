@@ -10,11 +10,10 @@ resource "google_cloud_run_v2_service" "api" {
     # NEW: Tell Cloud Run to assume this specific identity!
     service_account = var.service_account_email
 
-    # Execution is dispatched through Pub/Sub/Cloud Run jobs. Keep one
-    # always-on instance until #33 scales the API to zero.
+    # Execution is dispatched through Pub/Sub and Cloud Run jobs, so the API
+    # holds no background work and can scale to zero between requests.
     scaling {
-      min_instance_count = 1
-      max_instance_count = 1
+      min_instance_count = 0
     }
 
     containers {
@@ -40,20 +39,6 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "VOICE_JOB_TTL_MS"
         value = tostring(var.voice_job_ttl_days * 24 * 60 * 60 * 1000)
-      }
-      env {
-        name  = "VOICE_INFERENCE_URL"
-        value = var.voice_inference_url
-      }
-      env {
-        # Call the private inference service with this service account's identity token
-        name  = "VOICE_INFERENCE_AUTH"
-        value = "gcp-id-token"
-      }
-      env {
-        # Wait as long as the inference service allows a request to run
-        name  = "VOICE_INFERENCE_TIMEOUT_MS"
-        value = tostring(var.voice_inference_timeout_seconds * 1000)
       }
       env {
         name  = "GCP_PROJECT_ID"
@@ -95,8 +80,8 @@ resource "google_cloud_run_v2_service" "api" {
           cpu    = "1"
           memory = "512Mi"
         }
-        # Keep CPU allocated outside requests for background job processing.
-        cpu_idle = false
+        # CPU is throttled between requests; cloned work runs in Cloud Run jobs.
+        cpu_idle = true
       }
     }
   }

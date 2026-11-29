@@ -29,10 +29,10 @@ resource "google_storage_bucket" "samples" {
   }
 }
 
-# Model files for the voice inference service (F5-TTS, Vocos vocoder, Whisper),
-# staged with `nx run voice-inference:stage-models`. Unlike samples, these are
-# kept: no lifecycle rule. Regional, in the same region as Cloud Run, so the
-# service copies them quickly at startup.
+# Model files for the voice-clone job (F5-TTS, Vocos vocoder, Whisper), staged
+# with `nx run voice-inference:stage-models`. Unlike samples, these are kept:
+# no lifecycle rule. Regional, in the same region as Cloud Run, so each job
+# execution copies them quickly at startup.
 resource "google_storage_bucket" "models" {
   name                        = "echoforge-models-${random_id.bucket_suffix.hex}"
   location                    = upper(var.gcp_region)

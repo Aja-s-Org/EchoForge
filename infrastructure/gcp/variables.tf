@@ -31,8 +31,8 @@ variable "voice_inference_model_prefix" {
   description = "Prefix of the staged model files in the models bucket"
 }
 
-# Sizing for CPU inference, from a local run of the image with the real models
-# (16 s of generated speech from a 5 s sample):
+# Sizing for the voice-clone Cloud Run job, from a local run of the image with
+# the real models (16 s of generated speech from a 5 s sample):
 #
 #   4 vCPU: 318 s per clone (343 s when Whisper transcribes the sample)
 #   8 vCPU: 229 s per clone (250 s with Whisper), 1.4x faster for 2x the CPU
@@ -43,8 +43,7 @@ variable "voice_inference_model_prefix" {
 # ran out (signal 9) as soon as Whisper loaded. 16 GiB is the most 4 vCPU allows.
 #
 # 4 vCPU is the cheaper option per clone; 8 vCPU (Cloud Run's maximum) gives
-# lower latency. Generation runs at about 20x real time on 4 vCPU, so the
-# request timeout covers roughly 3 minutes of generated speech.
+# lower latency. The job has a 3-hour task timeout, so long texts are covered.
 variable "voice_inference_cpu" {
   type    = string
   default = "4"
@@ -53,22 +52,6 @@ variable "voice_inference_cpu" {
 variable "voice_inference_memory" {
   type    = string
   default = "16Gi"
-}
-
-variable "voice_inference_min_instances" {
-  type        = number
-  default     = 0
-  description = "0 scales to zero when idle; the first request then waits for a cold start (model copy and load)"
-}
-
-variable "voice_inference_max_instances" {
-  type    = number
-  default = 2
-}
-
-variable "voice_inference_request_timeout_seconds" {
-  type    = number
-  default = 3600
 }
 
 variable "firestore_collection" {
