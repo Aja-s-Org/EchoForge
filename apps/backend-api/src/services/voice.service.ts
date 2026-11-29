@@ -57,8 +57,32 @@ export class VoiceService {
       this.logger.warn('VOICE_INFERENCE_URL is not set; voice cloning jobs will fail until it is');
     }
 
-    // Start background processing
-    this.startBackgroundProcessing();
+    // Resume work left by a previous instance. Not awaited, so it must never reject.
+    void this.resumeJobsOnStartup();
+  }
+
+  /**
+   * Waits before each retry of loading jobs at startup. A new revision can
+   * start before its Firestore access has propagated; without retries, queued
+   * jobs would only be picked up by the next restart.
+   */
+  startupRetryDelaysMs = [5_000, 15_000, 30_000, 60_000];
+
+  private async resumeJobsOnStartup(): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.startBackgroundProcessing();
+        return;
+      } catch (error) {
+        const delayMs = this.startupRetryDelaysMs[attempt];
+        if (delayMs === undefined) {
+          this.logger.error(`Could not load jobs at startup; giving up: ${errorMessage(error)}`);
+          return;
+        }
+        this.logger.warn(`Could not load jobs at startup; retrying in ${delayMs}ms: ${errorMessage(error)}`);
+        await new Promise((resolve) => setTimeout(resolve, delayMs).unref());
+      }
+    }
   }
 
   async cloneVoice(request: CloneVoiceRequest, clientIp?: string): Promise<CloneVoiceResponse> {
@@ -184,12 +208,21 @@ export class VoiceService {
 
     this.isProcessing = true;
 
-    while (this.processingQueue.length > 0) {
-      const jobId = this.processingQueue.shift()!;
-      await this.processJob(jobId);
+    try {
+      while (this.processingQueue.length > 0) {
+        const jobId = this.processingQueue.shift()!;
+        try {
+          await this.processJob(jobId);
+        } catch (error) {
+          // processJob handles inference errors itself; this catches the job
+          // store failing (reading, claiming or marking the job failed). Nobody
+          // awaits this loop, so an escaped rejection would crash the process.
+          this.logger.error(`Could not process job ${jobId}: ${errorMessage(error)}`);
+        }
+      }
+    } finally {
+      this.isProcessing = false;
     }
-
-    this.isProcessing = false;
   }
 
   private async processJob(jobId: string): Promise<void> {
@@ -356,6 +389,11 @@ export class VoiceService {
     }
   }
 }
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /**
  * Duration of a PCM WAV file in seconds, read from its fmt and data chunks.
  * Returns undefined if the buffer isn't a WAV file it can read.

@@ -12,6 +12,10 @@ module "gcp_api" {
   voice_inference_timeout_seconds = var.voice_inference_request_timeout_seconds
   firestore_collection            = var.firestore_collection
   voice_job_ttl_days              = var.voice_job_ttl_days
+
+  # Start a new revision only once its Firestore database and access exist.
+  # IAM can still take a minute to propagate; the API retries at startup.
+  depends_on = [google_project_iam_member.backend_sa_firestore_user]
 }
 
 # The private F5-TTS service the API sends clone jobs to
