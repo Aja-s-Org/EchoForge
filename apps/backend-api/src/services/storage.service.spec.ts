@@ -56,7 +56,7 @@ describe('StorageService', () => {
             method: 'PUT',
             uploadHeaders: {
               'Content-Type': 'audio/wav',
-              'x-goog-content-length-range': '0,52428800',
+              'x-goog-content-length-range': '1,52428800',
             },
             expiresAt: expiresAt instanceof Date ? expiresAt : new Date(expiresAt),
           }) as any
@@ -74,7 +74,7 @@ describe('StorageService', () => {
       expect(result.method).toBe('PUT');
       expect(result.uploadHeaders).toEqual({
         'Content-Type': 'audio/wav',
-        'x-goog-content-length-range': '0,52428800',
+        'x-goog-content-length-range': '1,52428800',
       });
       expect(result.expiresAt).toBe(new Date(now + 300_000).toISOString());
       expect(getPresignedUpload).toHaveBeenCalledWith(

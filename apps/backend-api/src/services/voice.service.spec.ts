@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { PayloadTooLargeException, UnprocessableEntityException } from '@nestjs/common';
+import {
+  PayloadTooLargeException,
+  ServiceUnavailableException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import { VoiceService, wavDurationSeconds } from './voice.service';
 import { StorageService } from './storage.service';
 import { DatabaseService } from './database.service';
@@ -101,6 +105,18 @@ describe('VoiceService', () => {
     expect(queue.published).toEqual([]);
   });
 
+  it('rejects an empty sample with 422 before queuing', async () => {
+    vi.mocked(storageService.getObjectMetadata).mockResolvedValueOnce({
+      size: 0,
+      contentType: 'audio/wav',
+    });
+
+    await expect(voiceService.cloneVoice(request)).rejects.toBeInstanceOf(
+      UnprocessableEntityException,
+    );
+    expect(queue.published).toEqual([]);
+  });
+
   it('rejects a sample over VOICE_SAMPLE_MAX_BYTES with 413 before queuing', async () => {
     vi.mocked(storageService.getObjectMetadata).mockResolvedValueOnce({
       size: 50 * 1024 * 1024 + 1,
@@ -181,6 +197,38 @@ describe('VoiceService', () => {
     expect(storageService.getDownloadUrl).toHaveBeenCalledWith(
       'voice_results/result.wav',
       completed.id,
+    );
+  });
+
+  it('omits the download URL when signing fails during a status read', async () => {
+    const completed = await store.create(request);
+    await store.update(completed.id, {
+      status: 'completed',
+      outputFile: 'voice_results/result.wav',
+    });
+    vi.mocked(storageService.getDownloadUrl).mockRejectedValueOnce(
+      new Error("Permission 'iam.serviceAccounts.signBlob' denied"),
+    );
+
+    const status = await voiceService.getJobStatus(completed.id);
+
+    expect(status).toMatchObject({ jobId: completed.id, status: 'completed' });
+    expect(status).not.toHaveProperty('downloadUrl');
+    expect(status).not.toHaveProperty('expiresAt');
+  });
+
+  it('returns 503 when signing fails for a result download', async () => {
+    const completed = await store.create(request);
+    await store.update(completed.id, {
+      status: 'completed',
+      outputFile: 'voice_results/result.wav',
+    });
+    vi.mocked(storageService.getDownloadUrl).mockRejectedValueOnce(
+      new Error("Permission 'iam.serviceAccounts.signBlob' denied"),
+    );
+
+    await expect(voiceService.getResultDownload(completed.id)).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
     );
   });
 

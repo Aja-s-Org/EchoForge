@@ -30,7 +30,7 @@ resource "aws_iam_role_policy" "storage_policy" {
           "s3:AbortMultipartUpload"
         ]
         # Notice we use .arn here, not .id! AWS policies require ARNs.
-        Resource = "${aws_s3_bucket.samples.arn}/*" 
+        Resource = "${aws_s3_bucket.samples.arn}/*"
       }
     ]
   })

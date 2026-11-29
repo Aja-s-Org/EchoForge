@@ -20,7 +20,7 @@ terraform {
 # This was the missing piece for symmetry!
 provider "aws" {
   region = var.aws_region
-  
+
   # Optional: Professional touch to tag all resources automatically
   default_tags {
     tags = {

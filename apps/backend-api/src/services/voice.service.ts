@@ -2,6 +2,7 @@ import {
   Injectable,
   Logger,
   PayloadTooLargeException,
+  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import {
@@ -76,6 +77,10 @@ export class VoiceService {
       );
     }
 
+    if (object.size === 0) {
+      throw new UnprocessableEntityException('Voice sample file is empty');
+    }
+
     const maxBytes = getVoiceSampleMaxBytes();
     if (object.size > maxBytes) {
       throw new PayloadTooLargeException(
@@ -122,10 +127,20 @@ export class VoiceService {
       throw new Error(`Job not found: ${jobId}`);
     }
 
-    const download =
-      job.status === 'completed' && job.outputFile
-        ? await this.storageService.getDownloadUrl(job.outputFile, job.id)
-        : undefined;
+    let download: ResultDownload | undefined;
+    if (job.status === 'completed' && job.outputFile) {
+      try {
+        download = await this.storageService.getDownloadUrl(job.outputFile, job.id);
+      } catch (error) {
+        // Signing is IAM-dependent and can briefly fail after a deploy. Status
+        // reads must still work; the client can retry /results/{jobId}.
+        this.logger.warn(
+          `Could not sign the result download for job ${job.id}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
 
     return {
       jobId: job.id,
@@ -149,7 +164,19 @@ export class VoiceService {
       throw new Error(`Job not completed or no output available: ${jobId}`);
     }
 
-    return this.storageService.getDownloadUrl(job.outputFile, job.id);
+    try {
+      return await this.storageService.getDownloadUrl(job.outputFile, job.id);
+    } catch (error) {
+      // Do not let a storage signing/IAM error fall through the generic error
+      // handler: messages such as "permission denied" would become a 401 and
+      // imply the caller's API key is invalid.
+      this.logger.warn(
+        `Could not sign the result download for job ${job.id}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw new ServiceUnavailableException('Result download is temporarily unavailable');
+    }
   }
 
   async cleanupOldJobs(maxAgeHours = 24): Promise<void> {

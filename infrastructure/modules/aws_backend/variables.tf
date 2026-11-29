@@ -13,7 +13,7 @@ variable "voice_sample_max_bytes" {
 }
 
 variable "docker_image" {
-  type = string
+  type        = string
   description = "The URI of the Docker image from ECR"
 }
 

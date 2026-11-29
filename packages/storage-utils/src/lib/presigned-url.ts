@@ -103,7 +103,9 @@ export async function getPresignedUpload(
   const { expiryDate, expiresInSeconds } = expiryFrom(expiresAt);
 
   if (provider === 'gcp') {
-    const lengthRange = `0,${maxBytes}`;
+    // Reject empty objects at the storage boundary; the API also rejects them
+    // before queuing so a zero-byte upload cannot waste a worker cold start.
+    const lengthRange = `1,${maxBytes}`;
     const storage = new Storage();
     const [uploadUrl] = await storage.bucket(bucket).file(key).getSignedUrl({
       version: 'v4',
@@ -130,7 +132,7 @@ export async function getPresignedUpload(
     Expires: expiresInSeconds,
     Fields: { 'Content-Type': contentType },
     Conditions: [
-      ['content-length-range', 0, maxBytes],
+      ['content-length-range', 1, maxBytes],
       ['eq', '$Content-Type', contentType],
     ],
   });

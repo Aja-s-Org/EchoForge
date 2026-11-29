@@ -124,6 +124,12 @@ export class VoiceController {
     try {
       return await this.voiceService.getResultDownload(params.jobId);
     } catch (error) {
+      // Explicit HTTP errors (e.g. a transient signing 503) already have the
+      // right status; the generic handler would misclassify them.
+      if (error instanceof HttpException) {
+        throw error;
+      }
+
       // Use error handler service for consistent error handling
       throw this.errorHandler.createHttpException(error, {
         endpoint: 'downloadResult',

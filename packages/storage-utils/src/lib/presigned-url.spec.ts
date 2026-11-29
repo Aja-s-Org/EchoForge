@@ -343,14 +343,14 @@ describe('getPresignedUpload', () => {
       action: 'write',
       expires: expiresAt,
       contentType: 'audio/wav',
-      extensionHeaders: { 'x-goog-content-length-range': '0,52428800' },
+      extensionHeaders: { 'x-goog-content-length-range': '1,52428800' },
     });
     expect(result).toEqual({
       uploadUrl: 'https://gcs.presigned.url/upload',
       method: 'PUT',
       uploadHeaders: {
         'Content-Type': 'audio/wav',
-        'x-goog-content-length-range': '0,52428800',
+        'x-goog-content-length-range': '1,52428800',
       },
       uploadFields: undefined,
       expiresAt,
@@ -382,7 +382,7 @@ describe('getPresignedUpload', () => {
         Key: 'uploads/sample.wav',
         Fields: { 'Content-Type': 'audio/flac' },
         Conditions: [
-          ['content-length-range', 0, 1024],
+          ['content-length-range', 1, 1024],
           ['eq', '$Content-Type', 'audio/flac'],
         ],
       }),

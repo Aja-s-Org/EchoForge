@@ -51,9 +51,10 @@ form.append('file', audioFile);
 await fetch(upload.uploadUrl, { method: upload.method, body: form });
 ```
 
-GCS signs `x-goog-content-length-range: 0,<maxBytes>` as a V4 extension header.
-S3 cannot enforce a range on a presigned PUT, so it uses
-`createPresignedPost` with `['content-length-range', 0, maxBytes]`.
+GCS signs `x-goog-content-length-range: 1,<maxBytes>` as a V4 extension header,
+so empty bodies are rejected by storage. S3 cannot enforce a range on a
+presigned PUT, so it uses `createPresignedPost` with
+`['content-length-range', 1, maxBytes]`.
 
 ## Signed download
 

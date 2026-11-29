@@ -34,16 +34,16 @@ resource "aws_s3_bucket_cors_configuration" "samples_cors" {
   cors_rule {
     # Allow all headers (necessary because browsers send things like Content-Type)
     allowed_headers = ["*"]
-    
+
     # PUT is critical for the pre-signed upload. OPTIONS is for the pre-flight check.
     allowed_methods = ["GET", "PUT", "POST"]
-    
+
     # Configured by var.cors_origins; presigned POST keeps POST preflight.
     allowed_origins = var.cors_origins
-    
+
     # Let the browser read the ETag to confirm upload success
-    expose_headers  = ["ETag"]
-    
+    expose_headers = ["ETag"]
+
     # Cache the pre-flight response for 1 hour to save network requests
     max_age_seconds = 3600
   }

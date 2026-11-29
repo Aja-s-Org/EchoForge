@@ -1,17 +1,17 @@
 # To deploy to GCP
 module "gcp_api" {
-  source                = "../modules/gcp_backend"
-  app_name              = var.app_name
-  docker_image          = var.gcp_docker_image
-  bucket_name           = google_storage_bucket.samples.name
-  gcp_region            = var.gcp_region
+  source                 = "../modules/gcp_backend"
+  app_name               = var.app_name
+  docker_image           = var.gcp_docker_image
+  bucket_name            = google_storage_bucket.samples.name
+  gcp_region             = var.gcp_region
   voice_sample_max_bytes = var.voice_sample_max_bytes
-  service_account_email = google_service_account.backend_sa.email
-  firestore_collection  = var.firestore_collection
-  voice_job_ttl_days    = var.voice_job_ttl_days
-  gcp_project_id        = var.gcp_project_id
-  clone_jobs_topic      = google_pubsub_topic.clone_jobs.name
-  voice_clone_job_name  = google_cloud_run_v2_job.voice_clone.name
+  service_account_email  = google_service_account.backend_sa.email
+  firestore_collection   = var.firestore_collection
+  voice_job_ttl_days     = var.voice_job_ttl_days
+  gcp_project_id         = var.gcp_project_id
+  clone_jobs_topic       = google_pubsub_topic.clone_jobs.name
+  voice_clone_job_name   = google_cloud_run_v2_job.voice_clone.name
   internal_service_accounts = join(",", [
     google_service_account.push_sa.email,
     google_service_account.scheduler_sa.email,
