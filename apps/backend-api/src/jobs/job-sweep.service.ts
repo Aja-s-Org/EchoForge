@@ -11,7 +11,9 @@ export interface SweepSummary {
 }
 
 const DEFAULT_HEARTBEAT_TIMEOUT_MS = 3 * 60 * 1000;
-const DEFAULT_REPUBLISH_AFTER_MS = 3 * 60 * 1000;
+// Pub/Sub already redelivers waiting clone messages with up to 10 minutes of
+// backoff. Republishing more often would add redundant copies at the cap.
+const DEFAULT_REPUBLISH_AFTER_MS = 30 * 60 * 1000;
 
 @Injectable()
 export class JobSweepService {
@@ -78,11 +80,17 @@ export class JobSweepService {
   }
 
   private get heartbeatTimeoutMs(): number {
-    return positiveEnv('VOICE_JOB_HEARTBEAT_TIMEOUT_MS', DEFAULT_HEARTBEAT_TIMEOUT_MS);
+    return positiveEnv(
+      'VOICE_JOB_HEARTBEAT_TIMEOUT_MS',
+      DEFAULT_HEARTBEAT_TIMEOUT_MS
+    );
   }
 
   private get republishAfterMs(): number {
-    return positiveEnv('VOICE_JOB_REPUBLISH_AFTER_MS', DEFAULT_REPUBLISH_AFTER_MS);
+    return positiveEnv(
+      'VOICE_JOB_REPUBLISH_AFTER_MS',
+      DEFAULT_REPUBLISH_AFTER_MS
+    );
   }
 }
 

@@ -41,7 +41,9 @@ resource "google_pubsub_subscription" "clone_jobs_dispatcher" {
   name  = "${var.app_name}-clone-jobs-dispatcher"
   topic = google_pubsub_topic.clone_jobs.name
 
-  ack_deadline_seconds       = 20
+  # A cold API start plus the slot transaction and Cloud Run job launch can
+  # take longer than Pub/Sub's 20 s default ack deadline.
+  ack_deadline_seconds       = 60
   message_retention_duration = "604800s" # 7 days
 
   push_config {
@@ -76,6 +78,11 @@ resource "google_pubsub_subscription" "job_events_handler" {
       service_account_email = google_service_account.push_sa.email
       audience              = local.job_events_url
     }
+  }
+
+  retry_policy {
+    minimum_backoff = "10s"
+    maximum_backoff = "600s"
   }
 
   dead_letter_policy {

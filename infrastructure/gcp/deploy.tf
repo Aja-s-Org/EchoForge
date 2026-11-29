@@ -19,14 +19,8 @@ module "gcp_api" {
     google_service_account.push_sa.email,
     google_service_account.scheduler_sa.email,
   ])
-  voice_job_max_concurrent = var.voice_job_max_concurrent
-
-  # Start a new revision only once its Firestore database and access exist.
-  depends_on = [
-    google_project_iam_member.backend_sa_firestore_user,
-    google_pubsub_topic_iam_member.api_clone_jobs_publisher,
-    google_cloud_run_v2_job_iam_member.api_job_executor,
-  ]
+  voice_job_max_concurrent     = var.voice_job_max_concurrent
+  voice_job_republish_after_ms = var.voice_job_republish_after_ms
 }
 
 # The private F5-TTS service the API sends clone jobs to
