@@ -82,7 +82,13 @@ export class VoiceController {
       throw this.errorHandler.createHttpException(error, {
         endpoint: 'clone',
         clientIp: req.ip || req.connection.remoteAddress,
-        requestBody: body,
+        // Log only non-sensitive metadata. Transcripts are user text and must
+        // not be copied into error logs.
+        requestBody: {
+          voiceSampleFile: body.voiceSampleFile,
+          language: body.language,
+          speed: body.speed,
+        },
       });
     }
   }

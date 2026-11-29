@@ -1,0 +1,123 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://echoforge.local/schemas/job-schema.json",
+  "title": "EchoForge voice job document",
+  "description": "One document in the Firestore voice-jobs collection. TypeScript and Python tests validate against this shared contract.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "voiceSampleFile",
+    "transcription",
+    "status",
+    "createdAt",
+    "updatedAt",
+    "expiresAt"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{32}$"
+    },
+    "voiceSampleFile": {
+      "type": "string",
+      "minLength": 1
+    },
+    "transcription": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sampleTranscript": {
+      "type": "string"
+    },
+    "language": {
+      "type": "string",
+      "pattern": "^[a-z]{2,3}$"
+    },
+    "speed": {
+      "type": "number",
+      "minimum": 0.5,
+      "maximum": 2
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "dispatched",
+        "running",
+        "transcribing",
+        "generating",
+        "uploading",
+        "completed",
+        "failed",
+        "pending",
+        "processing",
+        "starting"
+      ]
+    },
+    "progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stage"],
+      "properties": {
+        "stage": {
+          "type": "string",
+          "minLength": 1
+        },
+        "current": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "outputFile": {
+      "type": "string",
+      "minLength": 1
+    },
+    "error": {
+      "type": "string"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "executionName": {
+      "type": "string",
+      "minLength": 1
+    },
+    "leaseUntil": {
+      "type": "string"
+    },
+    "dispatchedAt": {
+      "type": "string"
+    },
+    "heartbeatAt": {
+      "type": "string"
+    },
+    "lastEventSeq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "lastQueuedPublishAt": {
+      "type": "string"
+    },
+    "createdAt": {
+      "type": "string"
+    },
+    "startedAt": {
+      "type": "string"
+    },
+    "completedAt": {
+      "type": "string"
+    },
+    "updatedAt": {
+      "type": "string"
+    },
+    "expiresAt": {
+      "type": "string"
+    }
+  }
+}

@@ -1,22 +1,14 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { randomBytes } from 'crypto';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { JOB_STORE } from '../jobs/job-store.factory';
+import {
+  JobStore,
+  ListJobsOptions as JobStoreListOptions,
+  NewVoiceJob,
+  VoiceJob,
+} from '../jobs/job-store';
 
-export interface DatabaseVoiceCloningJob {
-  id: string;
-  voiceSampleFile: string;
-  transcription: string;
-  sampleTranscript?: string;
-  language?: string;
-  speed?: number;
-  status: 'pending' | 'processing' | 'completed' | 'failed';
-  outputFile?: string;
-  error?: string;
-  metadata?: Record<string, any>;
-  createdAt: Date;
-  startedAt?: Date;
-  completedAt?: Date;
-  updatedAt: Date;
-}
+/** Kept as an alias so existing callers do not need to change imports. */
+export type DatabaseVoiceCloningJob = VoiceJob;
 
 export interface VoiceCloningJobMetrics {
   jobId: string;
@@ -39,113 +31,66 @@ export interface VoiceCloningOperationMetrics {
 @Injectable()
 export class DatabaseService {
   private readonly logger = new Logger(DatabaseService.name);
-  
-  // In-memory database for now - in a real implementation, this would connect to
-  // PostgreSQL, MySQL, MongoDB, etc.
-  private jobs: Map<string, DatabaseVoiceCloningJob> = new Map();
   private jobMetrics: Map<string, VoiceCloningJobMetrics[]> = new Map();
   private operationMetrics: VoiceCloningOperationMetrics[] = [];
 
-  async createJob(job: Omit<DatabaseVoiceCloningJob, 'id' | 'createdAt' | 'updatedAt'>): Promise<DatabaseVoiceCloningJob> {
-    const id = this.generateId();
-    const now = new Date();
-    
-    const fullJob: DatabaseVoiceCloningJob = {
-      ...job,
-      id,
-      createdAt: now,
-      updatedAt: now,
-    };
+  constructor(@Inject(JOB_STORE) private readonly jobStore: JobStore) {}
 
-    this.jobs.set(id, fullJob);
-    this.logger.log(`Created voice cloning job ${id}`);
-    
-    this.recordOperation('createJob', true, 0, { jobId: id, status: job.status });
-    
-    return fullJob;
+  async createJob(job: NewVoiceJob): Promise<DatabaseVoiceCloningJob> {
+    const created = await this.jobStore.create(job);
+    this.recordOperation('createJob', true, 0, {
+      jobId: created.id,
+      status: created.status,
+    });
+    return created;
   }
 
   async getJob(jobId: string): Promise<DatabaseVoiceCloningJob | null> {
-    const job = this.jobs.get(jobId);
+    const job = await this.jobStore.get(jobId);
     this.recordOperation('getJob', !!job, 0, { jobId });
-    return job || null;
+    return job;
   }
 
-  async updateJob(jobId: string, updates: Partial<DatabaseVoiceCloningJob>): Promise<DatabaseVoiceCloningJob | null> {
+  async updateJob(
+    jobId: string,
+    updates: Partial<DatabaseVoiceCloningJob>
+  ): Promise<DatabaseVoiceCloningJob | null> {
     const startTime = Date.now();
-    const job = this.jobs.get(jobId);
-    
-    if (!job) {
-      this.recordOperation('updateJob', false, Date.now() - startTime, { jobId, error: 'Job not found' });
-      return null;
-    }
+    const updated = await this.jobStore.update(jobId, updates);
 
-    const updatedJob: DatabaseVoiceCloningJob = {
-      ...job,
-      ...updates,
-      updatedAt: new Date(),
-    };
-
-    this.jobs.set(jobId, updatedJob);
-    
-    const duration = Date.now() - startTime;
-    this.recordOperation('updateJob', true, duration, { jobId, status: updates.status });
-    
-    return updatedJob;
+    this.recordOperation('updateJob', !!updated, Date.now() - startTime, {
+      jobId,
+      status: updates.status,
+    });
+    return updated;
   }
 
   async deleteJob(jobId: string): Promise<boolean> {
     const startTime = Date.now();
-    const deleted = this.jobs.delete(jobId);
-    
-    const duration = Date.now() - startTime;
-    this.recordOperation('deleteJob', deleted, duration, { jobId });
-    
+    const deleted = await this.jobStore.delete(jobId);
+
+    this.recordOperation('deleteJob', deleted, Date.now() - startTime, {
+      jobId,
+    });
     return deleted;
   }
 
-  async listJobs(options?: {
-    status?: DatabaseVoiceCloningJob['status'];
-    limit?: number;
-    offset?: number;
-    fromDate?: Date;
-    toDate?: Date;
-  }): Promise<DatabaseVoiceCloningJob[]> {
+  async listJobs(
+    options?: JobStoreListOptions
+  ): Promise<DatabaseVoiceCloningJob[]> {
     const startTime = Date.now();
-    let jobs = Array.from(this.jobs.values());
-    
-    // Apply filters
-    if (options?.status) {
-      jobs = jobs.filter(job => job.status === options.status);
-    }
-    
-    if (options?.fromDate) {
-      jobs = jobs.filter(job => job.createdAt >= options.fromDate!);
-    }
-    
-    if (options?.toDate) {
-      jobs = jobs.filter(job => job.createdAt <= options.toDate!);
-    }
-    
-    // Sort by creation date (newest first)
-    jobs.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-    
-    // Apply pagination
-    const offset = options?.offset || 0;
-    const limit = options?.limit || jobs.length;
-    const paginatedJobs = jobs.slice(offset, offset + limit);
-    
-    const duration = Date.now() - startTime;
-    this.recordOperation('listJobs', true, duration, { 
-      count: paginatedJobs.length, 
-      total: jobs.length,
-      filters: options 
+    const jobs = await this.jobStore.list(options);
+
+    this.recordOperation('listJobs', true, Date.now() - startTime, {
+      count: jobs.length,
+      filters: options,
     });
-    
-    return paginatedJobs;
+    return jobs;
   }
 
-  async addJobMetrics(metrics: Omit<VoiceCloningJobMetrics, 'createdAt'>): Promise<void> {
+  async addJobMetrics(
+    metrics: Omit<VoiceCloningJobMetrics, 'createdAt'>
+  ): Promise<void> {
     const fullMetrics: VoiceCloningJobMetrics = {
       ...metrics,
       createdAt: new Date(),
@@ -154,13 +99,16 @@ export class DatabaseService {
     const existingMetrics = this.jobMetrics.get(metrics.jobId) || [];
     existingMetrics.push(fullMetrics);
     this.jobMetrics.set(metrics.jobId, existingMetrics);
-    
+
     this.recordOperation('addJobMetrics', true, 0, { jobId: metrics.jobId });
   }
 
   async getJobMetrics(jobId: string): Promise<VoiceCloningJobMetrics[]> {
     const metrics = this.jobMetrics.get(jobId) || [];
-    this.recordOperation('getJobMetrics', true, 0, { jobId, count: metrics.length });
+    this.recordOperation('getJobMetrics', true, 0, {
+      jobId,
+      count: metrics.length,
+    });
     return metrics;
   }
 
@@ -177,9 +125,9 @@ export class DatabaseService {
       timestamp: new Date(),
       details,
     };
-    
+
     this.operationMetrics.push(metric);
-    
+
     // Keep only last 1000 metrics in memory
     if (this.operationMetrics.length > 1000) {
       this.operationMetrics = this.operationMetrics.slice(-1000);
@@ -193,22 +141,22 @@ export class DatabaseService {
     limit?: number;
   }): Promise<VoiceCloningOperationMetrics[]> {
     let metrics = [...this.operationMetrics];
-    
+
     if (options?.operation) {
-      metrics = metrics.filter(m => m.operation === options.operation);
+      metrics = metrics.filter((m) => m.operation === options.operation);
     }
-    
+
     if (options?.fromDate) {
-      metrics = metrics.filter(m => m.timestamp >= options.fromDate!);
+      metrics = metrics.filter((m) => m.timestamp >= options.fromDate!);
     }
-    
+
     if (options?.toDate) {
-      metrics = metrics.filter(m => m.timestamp <= options.toDate!);
+      metrics = metrics.filter((m) => m.timestamp <= options.toDate!);
     }
-    
+
     // Sort by timestamp (newest first)
     metrics.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
-    
+
     const limit = options?.limit || metrics.length;
     return metrics.slice(0, limit);
   }
@@ -221,27 +169,37 @@ export class DatabaseService {
     successRate: number;
     recentOperations: VoiceCloningOperationMetrics[];
   }> {
-    const jobs = Array.from(this.jobs.values());
+    const jobs = await this.listJobs();
     const now = new Date();
-    const cutoffDate = fromDate || new Date(now.getTime() - 24 * 60 * 60 * 1000); // Last 24 hours by default
+    const cutoffDate =
+      fromDate || new Date(now.getTime() - 24 * 60 * 60 * 1000); // Last 24 hours by default
 
-    const recentJobs = jobs.filter(job => job.createdAt >= cutoffDate);
-    const recentMetrics = this.operationMetrics.filter(m => m.timestamp >= cutoffDate);
+    const recentJobs = jobs.filter((job) => job.createdAt >= cutoffDate);
+    const recentMetrics = this.operationMetrics.filter(
+      (m) => m.timestamp >= cutoffDate
+    );
 
-    const completedJobs = recentJobs.filter(job => job.status === 'completed').length;
-    const failedJobs = recentJobs.filter(job => job.status === 'failed').length;
-    
+    const completedJobs = recentJobs.filter(
+      (job) => job.status === 'completed'
+    ).length;
+    const failedJobs = recentJobs.filter(
+      (job) => job.status === 'failed'
+    ).length;
+
     const completedJobMetrics = recentJobs
-      .filter(job => job.status === 'completed' && job.startedAt && job.completedAt)
-      .map(job => job.completedAt!.getTime() - job.startedAt!.getTime());
-    
-    const averageProcessingTimeMs = completedJobMetrics.length > 0
-      ? completedJobMetrics.reduce((sum, time) => sum + time, 0) / completedJobMetrics.length
-      : 0;
+      .filter(
+        (job) => job.status === 'completed' && job.startedAt && job.completedAt
+      )
+      .map((job) => job.completedAt!.getTime() - job.startedAt!.getTime());
 
-    const successRate = recentJobs.length > 0
-      ? (completedJobs / recentJobs.length) * 100
-      : 100;
+    const averageProcessingTimeMs =
+      completedJobMetrics.length > 0
+        ? completedJobMetrics.reduce((sum, time) => sum + time, 0) /
+          completedJobMetrics.length
+        : 0;
+
+    const successRate =
+      recentJobs.length > 0 ? (completedJobs / recentJobs.length) * 100 : 100;
 
     return {
       totalJobs: recentJobs.length,
@@ -258,12 +216,13 @@ export class DatabaseService {
     const cutoffTime = new Date();
     cutoffTime.setHours(cutoffTime.getHours() - maxAgeHours);
 
-    const oldJobs = Array.from(this.jobs.entries())
-      .filter(([_, job]) => job.createdAt < cutoffTime);
+    const oldJobs = (await this.listJobs()).filter(
+      (job) => job.createdAt < cutoffTime
+    );
 
-    for (const [jobId, _] of oldJobs) {
-      this.jobs.delete(jobId);
-      this.jobMetrics.delete(jobId);
+    for (const job of oldJobs) {
+      await this.jobStore.delete(job.id);
+      this.jobMetrics.delete(job.id);
     }
 
     const duration = Date.now() - startTime;
@@ -272,13 +231,9 @@ export class DatabaseService {
       maxAgeHours,
     });
 
-    this.logger.log(`Cleaned up ${oldJobs.length} voice cloning jobs older than ${maxAgeHours} hours`);
+    this.logger.log(
+      `Cleaned up ${oldJobs.length} voice cloning jobs older than ${maxAgeHours} hours`
+    );
     return oldJobs.length;
-  }
-
-  private generateId(): string {
-    // 32 hex characters, the format the job endpoints validate; unguessable,
-    // since a job ID is all that is needed to fetch its result.
-    return randomBytes(16).toString('hex');
   }
 }

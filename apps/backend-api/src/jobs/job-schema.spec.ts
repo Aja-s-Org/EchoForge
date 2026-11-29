@@ -1,0 +1,147 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { InMemoryJobStore } from './in-memory-job-store';
+import { VoiceJob } from './job-store';
+
+type JsonSchema = {
+  type?: string;
+  required?: string[];
+  properties?: Record<string, JsonSchema>;
+  additionalProperties?: boolean | JsonSchema;
+  enum?: unknown[];
+  pattern?: string;
+  minLength?: number;
+  minimum?: number;
+  maximum?: number;
+};
+
+const schema = JSON.parse(
+  readFileSync(resolve(process.cwd(), 'docs/job-schema.json'), 'utf8')
+) as JsonSchema;
+
+/**
+ * Small validator for the subset of JSON Schema used by job-schema.json. It
+ * lets both the TypeScript and Python suites check the same file without
+ * adding a test-only dependency that could drift from CI.
+ */
+function validate(schema: JsonSchema, value: unknown, path = '$'): string[] {
+  const errors: string[] = [];
+  const type = schema.type;
+
+  if (schema.enum && !schema.enum.includes(value)) {
+    errors.push(`${path} must be one of ${schema.enum.join(', ')}`);
+  }
+
+  if (type === 'object') {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      return [...errors, `${path} must be an object`];
+    }
+    const object = value as Record<string, unknown>;
+    for (const key of schema.required ?? []) {
+      if (!(key in object)) {
+        errors.push(`${path}.${key} is required`);
+      }
+    }
+    for (const [key, nested] of Object.entries(object)) {
+      const nestedSchema = schema.properties?.[key];
+      if (nestedSchema) {
+        errors.push(...validate(nestedSchema, nested, `${path}.${key}`));
+      } else if (schema.additionalProperties === false) {
+        errors.push(`${path}.${key} is not allowed`);
+      } else if (typeof schema.additionalProperties === 'object') {
+        errors.push(
+          ...validate(schema.additionalProperties, nested, `${path}.${key}`)
+        );
+      }
+    }
+    return errors;
+  }
+
+  if (type === 'string') {
+    if (typeof value !== 'string') {
+      return [...errors, `${path} must be a string`];
+    }
+    if (schema.minLength !== undefined && value.length < schema.minLength) {
+      errors.push(`${path} is shorter than ${schema.minLength}`);
+    }
+    if (schema.pattern && !new RegExp(schema.pattern).test(value)) {
+      errors.push(`${path} does not match ${schema.pattern}`);
+    }
+    return errors;
+  }
+
+  if (type === 'number' || type === 'integer') {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      return [...errors, `${path} must be a number`];
+    }
+    if (type === 'integer' && !Number.isInteger(value)) {
+      errors.push(`${path} must be an integer`);
+    }
+    if (schema.minimum !== undefined && value < schema.minimum) {
+      errors.push(`${path} is below ${schema.minimum}`);
+    }
+    if (schema.maximum !== undefined && value > schema.maximum) {
+      errors.push(`${path} is above ${schema.maximum}`);
+    }
+    return errors;
+  }
+
+  return errors;
+}
+
+function toJsonJob(job: VoiceJob): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(job)) {
+    if (value === undefined) {
+      continue;
+    }
+    result[key] = value instanceof Date ? value.toISOString() : value;
+  }
+  return result;
+}
+
+describe('shared job schema', () => {
+  it('validates a job produced by the in-memory store', async () => {
+    const store = new InMemoryJobStore();
+    const job = await store.create({
+      voiceSampleFile: 'uploads/1234567890-audio.wav',
+      transcription: 'Hello, this is a test.',
+      sampleTranscript: 'My voice sample.',
+      language: 'en',
+      speed: 1.2,
+      status: 'queued',
+      progress: { stage: 'generating', current: 2, total: 5 },
+    });
+
+    expect(validate(schema, toJsonJob(job))).toEqual([]);
+  });
+
+  it('accepts queue and worker fields', async () => {
+    const store = new InMemoryJobStore();
+    const job = await store.create({
+      voiceSampleFile: 'uploads/1234567890-audio.wav',
+      transcription: 'Hello, this is a test.',
+      status: 'dispatched',
+      executionName: 'projects/p/locations/l/jobs/j/executions/e',
+      leaseUntil: new Date(),
+      dispatchedAt: new Date(),
+      heartbeatAt: new Date(),
+      lastEventSeq: 3,
+    });
+
+    expect(validate(schema, toJsonJob(job))).toEqual([]);
+  });
+
+  it('rejects a job without an expiry', async () => {
+    const store = new InMemoryJobStore();
+    const job = await store.create({
+      voiceSampleFile: 'uploads/1234567890-audio.wav',
+      transcription: 'Hello, this is a test.',
+    });
+    const json = toJsonJob(job);
+    delete json.expiresAt;
+
+    expect(validate(schema, json)).toContain('$.expiresAt is required');
+  });
+});

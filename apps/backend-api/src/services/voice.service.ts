@@ -4,6 +4,7 @@ import { DatabaseService, DatabaseVoiceCloningJob } from './database.service';
 import { MetricsService } from './metrics.service';
 import { CleanupService } from './cleanup.service';
 import { VoiceInferenceService } from './voice-inference.service';
+import { VoiceJobStatus } from '../jobs/job-store';
 
 // Re-export database interfaces for backwards compatibility
 export type VoiceCloningJob = DatabaseVoiceCloningJob;
@@ -26,8 +27,8 @@ export interface CloneVoiceResponse {
 
 export interface JobStatusResponse {
   jobId: string;
-  status: 'pending' | 'processing' | 'completed' | 'failed';
-  progress?: number;
+  status: VoiceJobStatus;
+  progress?: { stage: string; current?: number; total?: number };
   outputFile?: string;
   error?: string;
   createdAt: Date;
@@ -81,7 +82,7 @@ export class VoiceService {
       sampleTranscript: request.sampleTranscript?.trim() || undefined,
       language: request.language || 'en',
       speed: request.speed || 1.0,
-      status: 'pending',
+      status: 'queued',
     });
     const jobId = job.id;
 
@@ -111,6 +112,7 @@ export class VoiceService {
     return {
       jobId: job.id,
       status: job.status,
+      progress: job.progress,
       outputFile: job.outputFile,
       error: job.error,
       createdAt: job.createdAt,
@@ -199,7 +201,7 @@ export class VoiceService {
     try {
       // Update job status to processing
       await this.databaseService.updateJob(jobId, {
-        status: 'processing',
+        status: 'running',
         startedAt: new Date(),
       });
       
@@ -279,10 +281,18 @@ export class VoiceService {
   async getQueueStats() {
     const allJobs = await this.databaseService.listJobs();
     
+    const queuedJobs = allJobs.filter(j => j.status === 'queued').length;
+    const runningJobs = allJobs.filter(j =>
+      ['dispatched', 'running', 'transcribing', 'generating', 'uploading'].includes(j.status),
+    ).length;
+
     return {
       totalJobs: allJobs.length,
-      pendingJobs: allJobs.filter(j => j.status === 'pending').length,
-      processingJobs: allJobs.filter(j => j.status === 'processing').length,
+      queuedJobs,
+      runningJobs,
+      // Legacy keys kept for the existing admin endpoints.
+      pendingJobs: queuedJobs,
+      processingJobs: runningJobs,
       completedJobs: allJobs.filter(j => j.status === 'completed').length,
       failedJobs: allJobs.filter(j => j.status === 'failed').length,
       queueLength: this.processingQueue.length,
@@ -304,7 +314,7 @@ export class VoiceService {
   private async startBackgroundProcessing(): Promise<void> {
     // Load pending jobs from database on startup
     const pendingJobs = await this.databaseService.listJobs({
-      status: 'pending',
+      status: 'queued',
     });
 
     for (const job of pendingJobs) {

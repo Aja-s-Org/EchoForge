@@ -5,6 +5,7 @@ import { DatabaseService } from './database.service';
 import { MetricsService } from './metrics.service';
 import { CleanupService } from './cleanup.service';
 import { VoiceInferenceError, VoiceInferenceService } from './voice-inference.service';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store';
 
 /** A minimal 16-bit mono PCM WAV file. */
 function wavFile(sampleRate: number, samples: number): Buffer {
@@ -63,7 +64,7 @@ describe('VoiceService', () => {
 
     // DatabaseService and MetricsService are in-memory, so use the real ones.
     // CleanupService starts a timer on construction, so it is stubbed.
-    const databaseService = new DatabaseService();
+    const databaseService = new DatabaseService(new InMemoryJobStore());
     const metricsService = new MetricsService(databaseService);
     const cleanupService = { cleanupOldJobs: vi.fn().mockResolvedValue(0) } as unknown as CleanupService;
 
@@ -188,7 +189,7 @@ describe('VoiceService', () => {
       const status = await voiceService.getJobStatus(jobId);
 
       expect(status.jobId).toBe(jobId);
-      expect(['pending', 'processing', 'completed', 'failed']).toContain(status.status);
+      expect(['queued', 'running', 'completed', 'failed']).toContain(status.status);
       expect(status.createdAt).toBeInstanceOf(Date);
     });
 

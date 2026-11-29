@@ -7,11 +7,13 @@ import { DatabaseService } from '../services/database.service';
 import { MetricsService } from '../services/metrics.service';
 import { StorageService } from '../services/storage.service';
 import { UploadAndCloneSchema } from './dto/voice-cloning.schemas';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store';
 
 describe('VoiceController', () => {
   let voiceController: VoiceController;
   let voiceService: VoiceService;
   let storageService: StorageService;
+  let errorHandler: ErrorHandlerService;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -24,8 +26,8 @@ describe('VoiceController', () => {
 
     // The real error handler maps errors to HTTP statuses; its database and
     // metrics services are in-memory.
-    const databaseService = new DatabaseService();
-    const errorHandler = new ErrorHandlerService(databaseService, new MetricsService(databaseService));
+    const databaseService = new DatabaseService(new InMemoryJobStore());
+    errorHandler = new ErrorHandlerService(databaseService, new MetricsService(databaseService));
 
     voiceController = new VoiceController(voiceService, errorHandler, storageService);
   });
@@ -92,6 +94,37 @@ describe('VoiceController', () => {
           status: 429,
         }),
       );
+    });
+
+    it('does not include request text in error context', async () => {
+      const mockRequest = {
+        voiceSampleFile: 'uploads/1234567890-audio.wav',
+        transcription: 'Hello, this is a test.',
+        sampleTranscript: 'Private sample transcript.',
+        language: 'en',
+        speed: 1.0,
+      };
+      vi.mocked(voiceService.cloneVoice).mockRejectedValue(
+        new Error('Rate limit exceeded'),
+      );
+      const createHttpException = vi.spyOn(errorHandler, 'createHttpException');
+
+      await expect(
+        voiceController.cloneVoice(mockRequest, {
+          ip: '127.0.0.1',
+          connection: { remoteAddress: '127.0.0.1' },
+        } as any),
+      ).rejects.toThrow();
+
+      const context = createHttpException.mock.calls[0]?.[1];
+      expect(JSON.stringify(context)).not.toContain('Hello, this is a test.');
+      expect(JSON.stringify(context)).not.toContain('Private sample transcript.');
+      expect(context?.['requestBody']).toEqual({
+        voiceSampleFile: 'uploads/1234567890-audio.wav',
+        language: 'en',
+        speed: 1.0,
+      });
+      createHttpException.mockRestore();
     });
   });
 

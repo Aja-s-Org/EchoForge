@@ -6,8 +6,14 @@ Terraform for the GCP deployment:
 |---|---|
 | `google_cloud_run_v2_service.api` (`modules/gcp_backend`) | `backend-api`, public |
 | `google_cloud_run_v2_service.inference` (`modules/gcp_voice_inference`) | `voice-inference` (F5-TTS on CPU), private: only the API's service account can call it |
+| `google_firestore_database.voice_jobs` | Native Firestore `voice-jobs` collection, with a 1-day TTL on `expiresAt` |
 | `google_storage_bucket.samples` | Uploaded voice samples and generated audio (deleted after 1 day) |
 | `google_storage_bucket.models` | Model files the inference service copies at startup |
+
+The API selects the Firestore store with `JOB_STORE=firestore`. Job documents
+share the schema in `docs/job-schema.json` with the future inference job.
+`apps/backend-api/JOB_STORE.md` documents the local in-memory mode and the
+Firestore emulator test command.
 
 ## Model licences
 
@@ -49,4 +55,4 @@ After that, `npx nx run backend-api:deploy -c gcp` builds and pushes both images
   | Peak memory | 5.6 GiB | 5.6 GiB |
 
   CPU inference runs at roughly 20× real time on 4 vCPU (14× on 8), so a one-hour request covers about 3 minutes of generated speech. Longer texts will time out; a GPU (Cloud Run supports NVIDIA L4) would be the way to go much faster.
-- **backend-api:** exactly one instance with CPU always allocated. Jobs live in memory and are processed in the background, so a second instance wouldn't see them, and background work would be throttled between requests. This stays until jobs move to a database and a queue.
+- **backend-api:** exactly one instance with CPU always allocated. Jobs now live in Firestore, but the current synchronous flow still processes them in-process in the background, and background work would be throttled between requests. The single instance stays until the queue dispatcher (#32) and scale-to-zero change (#33) land.
