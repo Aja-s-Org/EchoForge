@@ -12,10 +12,21 @@ module "gcp_api" {
   voice_inference_timeout_seconds = var.voice_inference_request_timeout_seconds
   firestore_collection            = var.firestore_collection
   voice_job_ttl_days              = var.voice_job_ttl_days
+  gcp_project_id                  = var.gcp_project_id
+  clone_jobs_topic                = google_pubsub_topic.clone_jobs.name
+  voice_clone_job_name            = google_cloud_run_v2_job.voice_clone.name
+  internal_service_accounts = join(",", [
+    google_service_account.push_sa.email,
+    google_service_account.scheduler_sa.email,
+  ])
+  voice_job_max_concurrent = var.voice_job_max_concurrent
 
   # Start a new revision only once its Firestore database and access exist.
-  # IAM can still take a minute to propagate; the API retries at startup.
-  depends_on = [google_project_iam_member.backend_sa_firestore_user]
+  depends_on = [
+    google_project_iam_member.backend_sa_firestore_user,
+    google_pubsub_topic_iam_member.api_clone_jobs_publisher,
+    google_cloud_run_v2_job_iam_member.api_job_executor,
+  ]
 }
 
 # The private F5-TTS service the API sends clone jobs to
@@ -59,4 +70,17 @@ output "voice_clone_job_name" {
 output "job_events_topic" {
   description = "Pub/Sub topic carrying voice job progress events"
   value       = google_pubsub_topic.job_events.name
+}
+
+output "clone_jobs_topic" {
+  description = "Pub/Sub topic carrying queued clone job IDs"
+  value       = google_pubsub_topic.clone_jobs.name
+}
+
+output "internal_service_accounts" {
+  description = "OIDC identities accepted by the internal API routes"
+  value = [
+    google_service_account.push_sa.email,
+    google_service_account.scheduler_sa.email,
+  ]
 }

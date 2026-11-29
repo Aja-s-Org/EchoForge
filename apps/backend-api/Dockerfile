@@ -15,6 +15,8 @@ RUN npm ci --omit=dev
 # 5. Copy the compiled NestJS application code
 COPY dist/packages/storage-utils ./node_modules/@echoforge/storage-utils
 COPY dist/apps/backend-api .
+# Event validation reads the shared schema used by the Python worker tests.
+COPY docs ./docs
 
 # 6. Expose the standard NestJS port
 EXPOSE 3000

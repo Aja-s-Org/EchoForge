@@ -18,6 +18,7 @@ async function clearCollection(firestore: Firestore): Promise<void> {
   const batch = firestore.batch();
   snapshot.docs.forEach((doc) => batch.delete(doc.ref));
   await batch.commit();
+  await firestore.collection('voice-job-slots').doc('active').delete();
 }
 
 /** JSON-safe copy with timestamps as ISO strings, for the shared schema. */
@@ -127,5 +128,135 @@ describe.skipIf(!emulatorHost)('FirestoreJobStore (emulator)', () => {
     expect(await store.delete(job.id)).toBe(true);
     expect(await store.get(job.id)).toBeNull();
     expect(await store.delete(job.id)).toBe(false);
+  });
+
+  it('lets exactly one of two dispatches reserve the last slot', async () => {
+    const first = await store.create(newJob);
+    const second = await store.create(newJob);
+    const leaseUntil = new Date(Date.now() + 10 * 60 * 1000);
+
+    const results = await Promise.all([
+      store.reserveDispatch({ jobId: first.id, maxConcurrent: 1, leaseUntil }),
+      store.reserveDispatch({ jobId: second.id, maxConcurrent: 1, leaseUntil }),
+    ]);
+
+    expect(results.map((result) => result.outcome).sort()).toEqual(['at-cap', 'reserved']);
+    const winner = results.find((result) => result.outcome === 'reserved')!.job!;
+    const loser = results.find((result) => result.outcome === 'at-cap')!.job!;
+    expect((await store.get(winner.id))!.status).toBe('dispatched');
+    expect((await store.get(loser.id))!.status).toBe('queued');
+  });
+
+  it('creates and applies a dispatched job, releases its slot and ignores old events', async () => {
+    const job = await store.create(newJob);
+    const leaseUntil = new Date(Date.now() + 10 * 60 * 1000);
+    const reservation = await store.reserveDispatch({
+      jobId: job.id,
+      maxConcurrent: 1,
+      leaseUntil,
+    });
+    expect(reservation.outcome).toBe('reserved');
+    await store.claim(job.id, 'execution-1');
+
+    const event = (seq: number, executionName = 'execution-1') => ({
+      jobId: job.id,
+      executionName,
+      seq,
+      type: 'generating' as const,
+      at: new Date().toISOString(),
+      current: 1,
+      total: 2,
+    });
+
+    expect((await store.applyEvent(event(2))).outcome).toBe('applied');
+    expect((await store.applyEvent(event(1)))).toMatchObject({
+      outcome: 'ignored',
+      reason: 'stale',
+    });
+    expect((await store.applyEvent(event(2)))).toMatchObject({
+      outcome: 'ignored',
+      reason: 'stale',
+    });
+    expect((await store.applyEvent(event(3, 'other')))).toMatchObject({
+      outcome: 'ignored',
+      reason: 'execution-mismatch',
+    });
+
+    const completed = await store.applyEvent({
+      jobId: job.id,
+      executionName: 'execution-1',
+      seq: 4,
+      type: 'completed',
+      at: new Date().toISOString(),
+      outputFile: 'voice_results/out.wav',
+    });
+    expect(completed.outcome).toBe('applied');
+    expect((await store.applyEvent(event(5)))).toMatchObject({
+      outcome: 'ignored',
+      reason: 'terminal',
+    });
+    expect((await store.get(job.id))!.lastEventSeq).toBe(4);
+
+    const next = await store.create(newJob);
+    expect(
+      (await store.reserveDispatch({ jobId: next.id, maxConcurrent: 1, leaseUntil })).outcome
+    ).toBe('reserved');
+  });
+
+  it('handles each sweep case', async () => {
+    const staleRunning = await store.create({
+      ...newJob,
+      status: 'running',
+      heartbeatAt: new Date(Date.now() - 5 * 60 * 1000),
+    });
+    const expired = await store.create({
+      ...newJob,
+      status: 'dispatched',
+      leaseUntil: new Date(Date.now() - 1000),
+    });
+    const staleQueued = await store.create({
+      ...newJob,
+      lastQueuedPublishAt: new Date(Date.now() - 10 * 60 * 1000),
+    });
+    const terminal = await store.create(newJob);
+    await store.reserveDispatch({
+      jobId: terminal.id,
+      maxConcurrent: 4,
+      leaseUntil: new Date(Date.now() + 10 * 60 * 1000),
+    });
+    await store.update(terminal.id, { status: 'completed' });
+
+    const cutoffs = {
+      heartbeatBefore: new Date(Date.now() - 3 * 60 * 1000),
+      leaseBefore: new Date(),
+      queuedBefore: new Date(Date.now() - 3 * 60 * 1000),
+    };
+    const candidates = await store.findSweepCandidates(cutoffs);
+    expect(candidates.staleRunning.map((job) => job.id)).toContain(staleRunning.id);
+    expect(candidates.expiredDispatched.map((job) => job.id)).toContain(expired.id);
+    expect(candidates.staleQueued.map((job) => job.id)).toContain(staleQueued.id);
+
+    expect(
+      await store.failStaleRunning({
+        jobId: staleRunning.id,
+        heartbeatBefore: cutoffs.heartbeatBefore,
+        error: 'heartbeat timed out',
+      })
+    ).toBe(true);
+    expect((await store.get(staleRunning.id))!.status).toBe('failed');
+
+    expect(
+      await store.requeueExpiredDispatch({ jobId: expired.id, leaseBefore: cutoffs.leaseBefore })
+    ).toBe(true);
+    const requeued = await store.get(expired.id);
+    expect(requeued!.status).toBe('queued');
+    expect(requeued!.leaseUntil).toBeUndefined();
+
+    expect(
+      await store.markQueuedPublished({ jobId: staleQueued.id, publishedAt: new Date() })
+    ).toBe(true);
+    expect((await store.get(staleQueued.id))!.lastQueuedPublishAt).toBeInstanceOf(Date);
+
+    expect(await store.releaseTerminalSlots()).toBe(1);
   });
 });

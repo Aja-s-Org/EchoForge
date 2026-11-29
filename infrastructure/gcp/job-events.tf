@@ -1,5 +1,5 @@
-# Progress events for one clone job execution. The push subscription, its
-# dead-letter topic and the API route are deliberately left to #32.
+# Progress events for one clone job execution. The worker publishes with the
+# job ID as ordering key; the push subscription enables ordered delivery.
 resource "google_pubsub_topic" "job_events" {
   name = "${var.app_name}-job-events"
 }
