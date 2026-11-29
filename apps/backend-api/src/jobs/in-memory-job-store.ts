@@ -1,19 +1,29 @@
+import { JobEvent } from './job-event';
 import {
   VoiceJob,
+  JobSlot,
   JobStore,
   ListJobsOptions,
   NewVoiceJob,
+  DispatchReservation,
+  EventApplication,
+  SweepCandidates,
+  SweepCutoffs,
   VOICE_JOB_TTL_MS,
   claimTransition,
   cloneJob,
+  eventTransition,
   filterAndPaginateJobs,
   generateJobId,
   isRunningStatus,
+  isTerminalStatus,
+  isWorkerActiveStatus,
 } from './job-store';
 
 /** Local/test implementation. Mutations are synchronous so claims are atomic. */
 export class InMemoryJobStore implements JobStore {
   private readonly jobs = new Map<string, VoiceJob>();
+  private readonly slots = new Map<string, JobSlot>();
 
   constructor(
     private readonly options: {
@@ -114,4 +124,189 @@ export class InMemoryJobStore implements JobStore {
     }
     return count;
   }
+
+  async reserveDispatch(input: {
+    jobId: string;
+    maxConcurrent: number;
+    leaseUntil: Date;
+    now?: Date;
+  }): Promise<DispatchReservation> {
+    const job = this.jobs.get(input.jobId);
+    if (!job) return { outcome: 'not-found' };
+    if (job.status !== 'queued') return { outcome: 'already-active', job: cloneJob(job) };
+
+    const others = [...this.slots.keys()].filter((id) => id !== input.jobId);
+    if (others.length >= input.maxConcurrent) {
+      return { outcome: 'at-cap', job: cloneJob(job) };
+    }
+
+    const now = input.now ?? new Date();
+    this.slots.set(input.jobId, { leaseUntil: new Date(input.leaseUntil) });
+    const updated = applyPatch(job, {
+      status: 'dispatched',
+      dispatchedAt: now,
+      leaseUntil: input.leaseUntil,
+      updatedAt: now,
+    });
+    this.jobs.set(input.jobId, updated);
+    return { outcome: 'reserved', job: cloneJob(updated) };
+  }
+
+  async releaseDispatch(jobId: string): Promise<void> {
+    this.slots.delete(jobId);
+    const job = this.jobs.get(jobId);
+    if (!job || job.status !== 'dispatched') return;
+
+    this.jobs.set(
+      jobId,
+      applyPatch(job, {
+        status: 'queued',
+        dispatchedAt: undefined,
+        leaseUntil: undefined,
+        updatedAt: new Date(),
+      })
+    );
+  }
+
+  async applyEvent(event: JobEvent): Promise<EventApplication> {
+    const job = this.jobs.get(event.jobId);
+    if (!job) return { outcome: 'not-found' };
+
+    const transition = eventTransition(job, event);
+    if (!transition) {
+      let reason: EventApplication['reason'];
+      if (isTerminalStatus(job.status)) reason = 'terminal';
+      else if (job.executionName !== event.executionName) reason = 'execution-mismatch';
+      else reason = 'stale';
+      return { outcome: 'ignored', reason, job: cloneJob(job) };
+    }
+
+    if (transition.releaseSlot) this.slots.delete(event.jobId);
+    const updated = applyPatch(job, transition.patch);
+    this.jobs.set(event.jobId, updated);
+    return { outcome: 'applied', job: cloneJob(updated) };
+  }
+
+  async findSweepCandidates(cutoffs: SweepCutoffs): Promise<SweepCandidates> {
+    const jobs = [...this.jobs.values()];
+    return {
+      staleRunning: jobs
+        .filter((job) => {
+          if (!isWorkerActiveStatus(job.status)) return false;
+          const heartbeat = job.heartbeatAt ?? job.startedAt ?? job.updatedAt;
+          return heartbeat.getTime() < cutoffs.heartbeatBefore.getTime();
+        })
+        .map(cloneJob),
+      expiredDispatched: jobs
+        .filter(
+          (job) =>
+            job.status === 'dispatched' &&
+            job.leaseUntil !== undefined &&
+            job.leaseUntil.getTime() <= cutoffs.leaseBefore.getTime()
+        )
+        .map(cloneJob),
+      staleQueued: jobs
+        .filter((job) => {
+          if (job.status !== 'queued') return false;
+          const lastPublish = job.lastQueuedPublishAt ?? job.createdAt;
+          return lastPublish.getTime() <= cutoffs.queuedBefore.getTime();
+        })
+        .map(cloneJob),
+    };
+  }
+
+  async failStaleRunning(input: {
+    jobId: string;
+    heartbeatBefore: Date;
+    error: string;
+    now?: Date;
+  }): Promise<boolean> {
+    const job = this.jobs.get(input.jobId);
+    if (!job || !isWorkerActiveStatus(job.status)) return false;
+
+    const heartbeat = job.heartbeatAt ?? job.startedAt ?? job.updatedAt;
+    if (heartbeat.getTime() >= input.heartbeatBefore.getTime()) return false;
+
+    const now = input.now ?? new Date();
+    this.slots.delete(input.jobId);
+    this.jobs.set(
+      input.jobId,
+      applyPatch(job, {
+        status: 'failed',
+        error: input.error,
+        completedAt: now,
+        updatedAt: now,
+      })
+    );
+    return true;
+  }
+
+  async requeueExpiredDispatch(input: {
+    jobId: string;
+    leaseBefore: Date;
+    now?: Date;
+  }): Promise<boolean> {
+    const job = this.jobs.get(input.jobId);
+    if (
+      !job ||
+      job.status !== 'dispatched' ||
+      !job.leaseUntil ||
+      job.leaseUntil.getTime() > input.leaseBefore.getTime()
+    ) {
+      return false;
+    }
+
+    const now = input.now ?? new Date();
+    this.slots.delete(input.jobId);
+    this.jobs.set(
+      input.jobId,
+      applyPatch(job, {
+        status: 'queued',
+        dispatchedAt: undefined,
+        leaseUntil: undefined,
+        updatedAt: now,
+      })
+    );
+    return true;
+  }
+
+  async markQueuedPublished(input: {
+    jobId: string;
+    publishedAt: Date;
+    now?: Date;
+  }): Promise<boolean> {
+    const job = this.jobs.get(input.jobId);
+    if (!job || job.status !== 'queued') return false;
+
+    this.jobs.set(
+      input.jobId,
+      applyPatch(job, {
+        lastQueuedPublishAt: input.publishedAt,
+        updatedAt: input.now ?? new Date(),
+      })
+    );
+    return true;
+  }
+
+  async releaseTerminalSlots(): Promise<number> {
+    let freed = 0;
+    for (const jobId of [...this.slots.keys()]) {
+      const job = this.jobs.get(jobId);
+      if (job && isTerminalStatus(job.status)) {
+        this.slots.delete(jobId);
+        freed += 1;
+      }
+    }
+    return freed;
+  }
+}
+
+/** Merge a patch, deleting fields explicitly set to `undefined`. */
+function applyPatch(job: VoiceJob, patch: Partial<VoiceJob>): VoiceJob {
+  const next: Record<string, unknown> = { ...job };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) delete next[key];
+    else next[key] = value instanceof Date ? new Date(value) : value;
+  }
+  return next as unknown as VoiceJob;
 }

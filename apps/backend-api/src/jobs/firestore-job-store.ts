@@ -1,22 +1,35 @@
 import { Injectable, Logger } from '@nestjs/common';
 import {
   DocumentData,
+  DocumentReference,
   DocumentSnapshot,
   FieldValue,
   Firestore,
   Query,
   Timestamp,
+  Transaction,
 } from '@google-cloud/firestore';
+import { JobEvent } from './job-event';
 import {
+  JobSlot,
   JobStore,
+  JOB_SLOTS_COLLECTION,
+  JOB_SLOTS_DOCUMENT,
   ListJobsOptions,
   NewVoiceJob,
-  VOICE_JOB_TTL_MS,
   VoiceJob,
+  DispatchReservation,
+  EventApplication,
+  SweepCandidates,
+  SweepCutoffs,
+  VOICE_JOB_TTL_MS,
   claimTransition,
+  eventTransition,
   filterAndPaginateJobs,
   generateJobId,
   isRunningStatus,
+  isTerminalStatus,
+  isWorkerActiveStatus,
 } from './job-store';
 
 export interface FirestoreJobStoreOptions {
@@ -159,6 +172,298 @@ export class FirestoreJobStore implements JobStore {
   async countRunning(): Promise<number> {
     const jobs = await this.list();
     return jobs.filter((job) => isRunningStatus(job.status)).length;
+  }
+
+  async reserveDispatch(input: {
+    jobId: string;
+    maxConcurrent: number;
+    leaseUntil: Date;
+    now?: Date;
+  }): Promise<DispatchReservation> {
+    const ref = this.collection.doc(input.jobId);
+    return this.firestore.runTransaction(async (transaction) => {
+      const jobSnapshot = await transaction.get(ref);
+      if (!jobSnapshot.exists) return { outcome: 'not-found' };
+
+      const job = this.deserializeDocument(jobSnapshot);
+      if (job.status !== 'queued') {
+        return { outcome: 'already-active', job };
+      }
+
+      const slots = this.deserializeSlots(await transaction.get(this.slotRef()));
+      const others = Object.keys(slots).filter((id) => id !== input.jobId);
+      if (others.length >= input.maxConcurrent) {
+        return { outcome: 'at-cap', job };
+      }
+
+      const now = input.now ?? new Date();
+      slots[input.jobId] = { leaseUntil: new Date(input.leaseUntil) };
+      const patch: Partial<VoiceJob> = {
+        status: 'dispatched',
+        dispatchedAt: now,
+        leaseUntil: input.leaseUntil,
+        updatedAt: now,
+      };
+      transaction.update(ref, this.serializePatch(patch));
+      this.writeSlots(transaction, slots);
+
+      const updated: VoiceJob = { ...job, ...patch, id: job.id, createdAt: job.createdAt };
+      return { outcome: 'reserved', job: updated };
+    });
+  }
+
+  async releaseDispatch(jobId: string): Promise<void> {
+    const ref = this.collection.doc(jobId);
+    await this.firestore.runTransaction(async (transaction) => {
+      const [jobSnapshot, slotSnapshot] = await Promise.all([
+        transaction.get(ref),
+        transaction.get(this.slotRef()),
+      ]);
+      const slots = this.deserializeSlots(slotSnapshot);
+      delete slots[jobId];
+      this.writeSlots(transaction, slots);
+
+      if (jobSnapshot.exists) {
+        const job = this.deserializeDocument(jobSnapshot);
+        if (job.status === 'dispatched') {
+          transaction.update(
+            ref,
+            this.serializePatch({
+              status: 'queued',
+              dispatchedAt: undefined,
+              leaseUntil: undefined,
+              updatedAt: new Date(),
+            })
+          );
+        }
+      }
+    });
+  }
+
+  async applyEvent(event: JobEvent): Promise<EventApplication> {
+    const ref = this.collection.doc(event.jobId);
+    return this.firestore.runTransaction(async (transaction) => {
+      const [jobSnapshot, slotSnapshot] = await Promise.all([
+        transaction.get(ref),
+        transaction.get(this.slotRef()),
+      ]);
+      if (!jobSnapshot.exists) return { outcome: 'not-found' };
+
+      const job = this.deserializeDocument(jobSnapshot);
+      const transition = eventTransition(job, event);
+      if (!transition) {
+        let reason: EventApplication['reason'];
+        if (isTerminalStatus(job.status)) reason = 'terminal';
+        else if (job.executionName !== event.executionName) reason = 'execution-mismatch';
+        else reason = 'stale';
+        return { outcome: 'ignored', reason, job };
+      }
+
+      transaction.update(ref, this.serializePatch(transition.patch));
+      if (transition.releaseSlot) {
+        const slots = this.deserializeSlots(slotSnapshot);
+        delete slots[event.jobId];
+        this.writeSlots(transaction, slots);
+      }
+
+      const updated: VoiceJob = {
+        ...job,
+        ...transition.patch,
+        id: job.id,
+        createdAt: job.createdAt,
+      };
+      return { outcome: 'applied', job: updated };
+    });
+  }
+
+  async findSweepCandidates(cutoffs: SweepCutoffs): Promise<SweepCandidates> {
+    const [runningSnapshot, dispatchedSnapshot, queuedSnapshot] = await Promise.all([
+      this.collection
+        .where('status', 'in', ['running', 'transcribing', 'generating', 'uploading'])
+        .get(),
+      this.collection.where('status', '==', 'dispatched').get(),
+      this.collection.where('status', '==', 'queued').get(),
+    ]);
+
+    return {
+      staleRunning: runningSnapshot.docs
+        .map((doc) => this.deserializeDocument(doc))
+        .filter((job) => {
+          const heartbeat = job.heartbeatAt ?? job.startedAt ?? job.updatedAt;
+          return heartbeat.getTime() < cutoffs.heartbeatBefore.getTime();
+        }),
+      expiredDispatched: dispatchedSnapshot.docs
+        .map((doc) => this.deserializeDocument(doc))
+        .filter(
+          (job) =>
+            job.leaseUntil !== undefined &&
+            job.leaseUntil.getTime() <= cutoffs.leaseBefore.getTime()
+        ),
+      staleQueued: queuedSnapshot.docs
+        .map((doc) => this.deserializeDocument(doc))
+        .filter((job) => {
+          const lastPublish = job.lastQueuedPublishAt ?? job.createdAt;
+          return lastPublish.getTime() <= cutoffs.queuedBefore.getTime();
+        }),
+    };
+  }
+
+  async failStaleRunning(input: {
+    jobId: string;
+    heartbeatBefore: Date;
+    error: string;
+    now?: Date;
+  }): Promise<boolean> {
+    const ref = this.collection.doc(input.jobId);
+    return this.firestore.runTransaction(async (transaction) => {
+      const [jobSnapshot, slotSnapshot] = await Promise.all([
+        transaction.get(ref),
+        transaction.get(this.slotRef()),
+      ]);
+      if (!jobSnapshot.exists) return false;
+
+      const job = this.deserializeDocument(jobSnapshot);
+      if (!isWorkerActiveStatus(job.status)) return false;
+      const heartbeat = job.heartbeatAt ?? job.startedAt ?? job.updatedAt;
+      if (heartbeat.getTime() >= input.heartbeatBefore.getTime()) return false;
+
+      const now = input.now ?? new Date();
+      transaction.update(
+        ref,
+        this.serializePatch({
+          status: 'failed',
+          error: input.error,
+          completedAt: now,
+          updatedAt: now,
+        })
+      );
+      this.removeSlot(transaction, slotSnapshot, input.jobId);
+      return true;
+    });
+  }
+
+  async requeueExpiredDispatch(input: {
+    jobId: string;
+    leaseBefore: Date;
+    now?: Date;
+  }): Promise<boolean> {
+    const ref = this.collection.doc(input.jobId);
+    return this.firestore.runTransaction(async (transaction) => {
+      const [jobSnapshot, slotSnapshot] = await Promise.all([
+        transaction.get(ref),
+        transaction.get(this.slotRef()),
+      ]);
+      if (!jobSnapshot.exists) return false;
+
+      const job = this.deserializeDocument(jobSnapshot);
+      if (
+        job.status !== 'dispatched' ||
+        !job.leaseUntil ||
+        job.leaseUntil.getTime() > input.leaseBefore.getTime()
+      ) {
+        return false;
+      }
+
+      transaction.update(
+        ref,
+        this.serializePatch({
+          status: 'queued',
+          dispatchedAt: undefined,
+          leaseUntil: undefined,
+          updatedAt: input.now ?? new Date(),
+        })
+      );
+      this.removeSlot(transaction, slotSnapshot, input.jobId);
+      return true;
+    });
+  }
+
+  async markQueuedPublished(input: {
+    jobId: string;
+    publishedAt: Date;
+    now?: Date;
+  }): Promise<boolean> {
+    const ref = this.collection.doc(input.jobId);
+    return this.firestore.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(ref);
+      if (!snapshot.exists) return false;
+
+      const job = this.deserializeDocument(snapshot);
+      if (job.status !== 'queued') return false;
+
+      transaction.update(
+        ref,
+        this.serializePatch({
+          lastQueuedPublishAt: input.publishedAt,
+          updatedAt: input.now ?? new Date(),
+        })
+      );
+      return true;
+    });
+  }
+
+  async releaseTerminalSlots(): Promise<number> {
+    return this.firestore.runTransaction(async (transaction) => {
+      const slotSnapshot = await transaction.get(this.slotRef());
+      if (!slotSnapshot.exists) return 0;
+
+      const slots = this.deserializeSlots(slotSnapshot);
+      const ids = Object.keys(slots);
+      const jobSnapshots = await Promise.all(
+        ids.map((id) => transaction.get(this.collection.doc(id)))
+      );
+
+      let freed = 0;
+      jobSnapshots.forEach((snapshot, index) => {
+        if (snapshot.exists && isTerminalStatus(this.deserializeDocument(snapshot).status)) {
+          delete slots[ids[index]!];
+          freed += 1;
+        }
+      });
+      if (freed > 0) this.writeSlots(transaction, slots);
+      return freed;
+    });
+  }
+
+  private slotRef(): DocumentReference {
+    return this.firestore.collection(JOB_SLOTS_COLLECTION).doc(JOB_SLOTS_DOCUMENT);
+  }
+
+  private deserializeSlots(snapshot: DocumentSnapshot): Record<string, JobSlot> {
+    const data = snapshot.data();
+    const entries = this.deserializeValue(data?.['entries']) as
+      | Record<string, JobSlot>
+      | undefined;
+    const result: Record<string, JobSlot> = {};
+    for (const [jobId, slot] of Object.entries(entries ?? {})) {
+      result[jobId] = { leaseUntil: new Date(slot.leaseUntil) };
+    }
+    return result;
+  }
+
+  private serializeSlots(slots: Record<string, JobSlot>): DocumentData {
+    const entries: Record<string, unknown> = {};
+    for (const [jobId, slot] of Object.entries(slots)) {
+      entries[jobId] = { leaseUntil: this.serializeValue(slot.leaseUntil) };
+    }
+    return { entries };
+  }
+
+  private writeSlots(transaction: Transaction, slots: Record<string, JobSlot>): void {
+    transaction.set(this.slotRef(), this.serializeSlots(slots), { merge: true });
+  }
+
+  private removeSlot(
+    transaction: Transaction,
+    slotSnapshot: DocumentSnapshot,
+    jobId: string
+  ): void {
+    if (!slotSnapshot.exists) return;
+    const slots = this.deserializeSlots(slotSnapshot);
+    if (slots[jobId]) {
+      delete slots[jobId];
+      this.writeSlots(transaction, slots);
+    }
   }
 
   private get collection() {

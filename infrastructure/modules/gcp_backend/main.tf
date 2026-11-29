@@ -56,6 +56,30 @@ resource "google_cloud_run_v2_service" "api" {
         name  = "VOICE_INFERENCE_TIMEOUT_MS"
         value = tostring(var.voice_inference_timeout_seconds * 1000)
       }
+      env {
+        name  = "GCP_PROJECT_ID"
+        value = var.gcp_project_id
+      }
+      env {
+        name  = "GCP_REGION"
+        value = var.gcp_region
+      }
+      env {
+        name  = "CLONE_JOBS_TOPIC"
+        value = var.clone_jobs_topic
+      }
+      env {
+        name  = "VOICE_CLONE_JOB_NAME"
+        value = var.voice_clone_job_name
+      }
+      env {
+        name  = "VOICE_JOB_MAX_CONCURRENT"
+        value = tostring(var.voice_job_max_concurrent)
+      }
+      env {
+        name  = "INTERNAL_SERVICE_ACCOUNTS"
+        value = var.internal_service_accounts
+      }
 
       # Standard port for NestJS
       ports {

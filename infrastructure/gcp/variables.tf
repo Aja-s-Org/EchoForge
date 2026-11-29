@@ -88,3 +88,9 @@ variable "voice_job_task_timeout_seconds" {
   default     = 10800
   description = "Cloud Run job task timeout; covers the worst-case long-text clone (#35)"
 }
+
+variable "voice_job_max_concurrent" {
+  type        = number
+  default     = 2
+  description = "Maximum number of entries in the shared voice-job-slots document"
+}

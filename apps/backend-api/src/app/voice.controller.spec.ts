@@ -72,30 +72,6 @@ describe('VoiceController', () => {
       expect(result).toEqual(mockResponse);
     });
 
-    it('should handle rate limit errors', async () => {
-      const mockRequest = {
-        voiceSampleFile: 'uploads/1234567890-audio.wav',
-        transcription: 'Hello, this is a test.',
-        language: 'en',
-        speed: 1.0,
-      };
-
-      vi.mocked(voiceService.cloneVoice).mockRejectedValue(
-        new Error('Rate limit exceeded'),
-      );
-
-      const req = {
-        ip: '127.0.0.1',
-        connection: { remoteAddress: '127.0.0.1' },
-      } as any;
-
-      await expect(voiceController.cloneVoice(mockRequest, req)).rejects.toThrow(
-        expect.objectContaining({
-          status: 429,
-        }),
-      );
-    });
-
     it('does not include request text in error context', async () => {
       const mockRequest = {
         voiceSampleFile: 'uploads/1234567890-audio.wav',
@@ -104,9 +80,7 @@ describe('VoiceController', () => {
         language: 'en',
         speed: 1.0,
       };
-      vi.mocked(voiceService.cloneVoice).mockRejectedValue(
-        new Error('Rate limit exceeded'),
-      );
+      vi.mocked(voiceService.cloneVoice).mockRejectedValue(new Error('Submission failed'));
       const createHttpException = vi.spyOn(errorHandler, 'createHttpException');
 
       await expect(

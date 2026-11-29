@@ -43,3 +43,29 @@ variable "voice_job_ttl_days" {
   default     = 1
   description = "Retention passed to the API; Firestore TTL deletes expired documents"
 }
+
+variable "gcp_project_id" {
+  type        = string
+  description = "Project used for Pub/Sub publish and Cloud Run job execution"
+}
+
+variable "clone_jobs_topic" {
+  type        = string
+  description = "Pub/Sub topic carrying { jobId } messages for the dispatcher"
+}
+
+variable "voice_clone_job_name" {
+  type        = string
+  description = "Cloud Run job launched with JOB_ID set by the dispatcher"
+}
+
+variable "internal_service_accounts" {
+  type        = string
+  description = "Comma-separated OIDC service accounts allowed on /internal routes"
+}
+
+variable "voice_job_max_concurrent" {
+  type        = number
+  default     = 2
+  description = "Maximum concurrent voice clone executions from the shared slots document"
+}

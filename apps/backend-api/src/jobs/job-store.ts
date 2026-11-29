@@ -1,4 +1,5 @@
 import { randomBytes } from 'crypto';
+import { JobEvent } from './job-event';
 
 /**
  * Lifecycle of a voice job.
@@ -32,6 +33,17 @@ export interface VoiceJobProgress {
   current?: number;
   total?: number;
 }
+
+/** One entry in the single `voice-job-slots/active` document. */
+export interface JobSlot {
+  leaseUntil: Date;
+}
+
+export const JOB_SLOTS_COLLECTION = 'voice-job-slots';
+export const JOB_SLOTS_DOCUMENT = 'active';
+export const DEFAULT_VOICE_JOB_MAX_CONCURRENT = 2;
+/** Covers the measured ~50 s launch-to-claim window with room to spare. */
+export const DEFAULT_JOB_LEASE_MS = 10 * 60 * 1000;
 
 /** One Firestore document in the `voice-jobs` collection. */
 export interface VoiceJob {
@@ -87,9 +99,41 @@ export interface ListJobsOptions {
   toDate?: Date;
 }
 
+export type DispatchOutcome =
+  | 'reserved'
+  | 'already-active'
+  | 'at-cap'
+  | 'not-found';
+
+export interface DispatchReservation {
+  outcome: DispatchOutcome;
+  job?: VoiceJob;
+}
+
+export type EventIgnoreReason = 'terminal' | 'execution-mismatch' | 'stale';
+
+export interface EventApplication {
+  outcome: 'applied' | 'ignored' | 'not-found';
+  reason?: EventIgnoreReason;
+  job?: VoiceJob;
+}
+
+export interface SweepCutoffs {
+  heartbeatBefore: Date;
+  leaseBefore: Date;
+  queuedBefore: Date;
+}
+
+export interface SweepCandidates {
+  staleRunning: VoiceJob[];
+  expiredDispatched: VoiceJob[];
+  staleQueued: VoiceJob[];
+}
+
 /**
- * Persistence contract shared by the API and, in later PRs, the worker.
- * `claim` is atomic: exactly one caller can move a claimable job to `running`.
+ * Persistence contract shared by the API and the worker. Claims, dispatch
+ * reservations and event applications are atomic so two API instances cannot
+ * both win the same slot or apply the same event.
  */
 export interface JobStore {
   create(job: NewVoiceJob): Promise<VoiceJob>;
@@ -99,6 +143,37 @@ export interface JobStore {
   delete(jobId: string): Promise<boolean>;
   list(options?: ListJobsOptions): Promise<VoiceJob[]>;
   countRunning(): Promise<number>;
+
+  /** Atomically reserve a slot and move `queued` to `dispatched`. */
+  reserveDispatch(input: {
+    jobId: string;
+    maxConcurrent: number;
+    leaseUntil: Date;
+    now?: Date;
+  }): Promise<DispatchReservation>;
+  /** Undo a dispatch after the launcher failed. */
+  releaseDispatch(jobId: string): Promise<void>;
+  /** Apply one ordered worker event, ignoring stale/foreign/terminal events. */
+  applyEvent(event: JobEvent): Promise<EventApplication>;
+  findSweepCandidates(cutoffs: SweepCutoffs): Promise<SweepCandidates>;
+  failStaleRunning(input: {
+    jobId: string;
+    heartbeatBefore: Date;
+    error: string;
+    now?: Date;
+  }): Promise<boolean>;
+  requeueExpiredDispatch(input: {
+    jobId: string;
+    leaseBefore: Date;
+    now?: Date;
+  }): Promise<boolean>;
+  markQueuedPublished(input: {
+    jobId: string;
+    publishedAt: Date;
+    now?: Date;
+  }): Promise<boolean>;
+  /** Remove slots still held by completed/failed jobs. Returns the count freed. */
+  releaseTerminalSlots(): Promise<number>;
 }
 
 export const VOICE_JOB_TTL_MS = 24 * 60 * 60 * 1000;
@@ -148,6 +223,59 @@ export function claimTransition(
     heartbeatAt: now,
     updatedAt: now,
   };
+}
+
+export function isTerminalStatus(status: VoiceJobStatus): boolean {
+  return status === 'completed' || status === 'failed';
+}
+
+/** Statuses owned by a running worker that writes heartbeats. */
+export function isWorkerActiveStatus(status: VoiceJobStatus): boolean {
+  return (
+    status === 'running' ||
+    status === 'transcribing' ||
+    status === 'generating' ||
+    status === 'uploading'
+  );
+}
+
+/**
+ * Decide how an event changes a job. Shared so the in-memory and Firestore
+ * stores use identical ordering and terminal-state rules.
+ */
+export function eventTransition(
+  job: VoiceJob,
+  event: JobEvent,
+  now = new Date()
+): { patch: Partial<VoiceJob>; releaseSlot: boolean } | null {
+  if (isTerminalStatus(job.status)) return null;
+  if (job.executionName !== event.executionName) return null;
+  if (event.seq <= (job.lastEventSeq ?? 0)) return null;
+
+  const at = new Date(event.at);
+  const patch: Partial<VoiceJob> = {
+    status: event.type,
+    progress: {
+      stage: event.type,
+      ...(event.current !== undefined ? { current: event.current } : {}),
+      ...(event.total !== undefined ? { total: event.total } : {}),
+    },
+    lastEventSeq: event.seq,
+    updatedAt: now,
+  };
+
+  if (event.type === 'running' && !job.startedAt && !Number.isNaN(at.getTime())) {
+    patch.startedAt = at;
+  }
+  if (event.type === 'completed') {
+    patch.outputFile = event.outputFile;
+    patch.completedAt = Number.isNaN(at.getTime()) ? now : at;
+  } else if (event.type === 'failed') {
+    patch.error = event.error;
+    patch.completedAt = Number.isNaN(at.getTime()) ? now : at;
+  }
+
+  return { patch, releaseSlot: event.type === 'completed' || event.type === 'failed' };
 }
 
 /** Defensive copy so callers cannot mutate the stored job in place. */

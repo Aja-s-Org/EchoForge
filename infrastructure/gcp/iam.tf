@@ -78,3 +78,36 @@ resource "google_project_iam_member" "voice_clone_sa_firestore_user" {
 
   depends_on = [google_firestore_database.voice_jobs]
 }
+
+# 5. Pub/Sub uses this identity to mint the OIDC token attached to push
+# requests. Cloud Scheduler has its own identity so its calls are auditable and
+# can be rotated independently.
+resource "google_service_account" "push_sa" {
+  account_id   = "${var.app_name}-pubsub-push-sa"
+  display_name = "EchoForge Pub/Sub Push Identity"
+  description  = "OIDC identity for the internal clone-jobs and job-events push routes"
+}
+
+resource "google_service_account" "scheduler_sa" {
+  account_id   = "${var.app_name}-scheduler-sa"
+  display_name = "EchoForge Job Sweep Scheduler Identity"
+  description  = "OIDC identity for the Cloud Scheduler job sweep route"
+}
+
+# Pub/Sub and Cloud Scheduler impersonate their service accounts when creating
+# OIDC tokens. Without these grants, push and schedule calls fail with 403.
+data "google_project" "current" {
+  project_id = var.gcp_project_id
+}
+
+resource "google_service_account_iam_member" "pubsub_push_token_creator" {
+  service_account_id = google_service_account.push_sa.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-pubsub.iam.gserviceaccount.com"
+}
+
+resource "google_service_account_iam_member" "scheduler_token_creator" {
+  service_account_id = google_service_account.scheduler_sa.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-cloudscheduler.iam.gserviceaccount.com"
+}
