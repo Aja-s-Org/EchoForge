@@ -82,3 +82,9 @@ variable "voice_job_ttl_days" {
   default     = 1
   description = "Retention for voice job documents; matches the samples bucket lifecycle"
 }
+
+variable "voice_job_task_timeout_seconds" {
+  type        = number
+  default     = 10800
+  description = "Cloud Run job task timeout; covers the worst-case long-text clone (#35)"
+}

@@ -1,0 +1,273 @@
+"""Cloud Run job worker tests with fake F5-TTS, store, publisher and storage."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from voice_inference.config import Settings
+from voice_inference.engine import F5Engine
+from voice_inference.job_schema import validate_event, validate_job
+from voice_inference.worker import run_job
+
+from .conftest import FakePublisher, FakeSampleStorage, FakeStore, FakeF5TTS
+
+
+@pytest.fixture
+def worker_settings(tmp_path: Path) -> Settings:
+    settings = Settings.from_env(
+        {"MODEL_DIR": str(tmp_path / "models"), "MAX_SAMPLE_BYTES": "200000"}
+    )
+    settings.ckpt_file.parent.mkdir(parents=True)
+    settings.ckpt_file.write_bytes(b"weights")
+    settings.vocab_file.write_text("a\nb\n")
+    settings.vocoder_dir.mkdir(parents=True)
+    return settings
+
+
+def engine_factory(settings: Settings):
+    def create() -> F5Engine:
+        engine = F5Engine(settings)
+        engine.load()
+        return engine
+
+    return create
+
+
+def run(
+    store: FakeStore,
+    publisher: FakePublisher,
+    samples: FakeSampleStorage,
+    settings: Settings,
+    factory,
+    **options: Any,
+) -> int:
+    defaults: dict[str, Any] = {
+        "heartbeat_interval_seconds": 30.0,
+        "progress_interval_seconds": 0.0,
+        "publish_attempts": 1,
+        "retry_delay_seconds": 0.0,
+    }
+    defaults.update(options)
+    return run_job(
+        "a" * 32,
+        "exec-1",
+        store,
+        publisher,
+        samples,
+        factory,
+        settings,
+        **defaults,
+    )
+
+
+def test_lost_claim_publishes_nothing_and_exits_zero(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+) -> None:
+    assert fake_store.claim(worker_job["id"], "other-execution") is True
+    calls: list[bool] = []
+
+    def must_not_load() -> Any:
+        calls.append(True)
+        raise AssertionError("models must not load after a lost claim")
+
+    assert run(fake_store, fake_publisher, fake_samples, worker_settings, must_not_load) == 0
+    assert fake_publisher.events == []
+    assert calls == []
+
+
+def test_success_emits_ordered_events_and_completes_the_job(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        engine_factory(worker_settings),
+    ) == 0
+
+    # The fake F5-TTS prints gen_text like the real one; the engine must keep it
+    # off stdout so request text never reaches Cloud Logging.
+    assert "secret request words" not in capsys.readouterr().out
+
+    events = fake_publisher.events
+    assert [event["seq"] for event in events] == list(range(1, len(events) + 1))
+    types = [event["type"] for event in events]
+    assert types == [
+        "running",
+        "transcribing",
+        "generating",
+        "generating",
+        "generating",
+        "uploading",
+        "completed",
+    ]
+    progress = [event for event in events if event["type"] == "generating"]
+    assert [(event["current"], event["total"]) for event in progress] == [
+        (1, 3),
+        (2, 3),
+        (3, 3),
+    ]
+    assert events[-1]["outputFile"].startswith("voice_results/" + "a" * 32 + "-")
+    for event in events:
+        validate_event(event)
+
+    document = fake_store.get(worker_job["id"])
+    assert document is not None
+    validate_job(document)
+    assert document["status"] == "completed"
+    assert document["outputFile"] == events[-1]["outputFile"]
+    assert "lastEventSeq" not in document  # #32's event handler owns this field
+    assert len(fake_samples.uploads) == 1
+    assert fake_publisher.closed is True
+
+
+def test_only_whisper_transcribes_when_no_sample_transcript(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+) -> None:
+    assert run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        engine_factory(worker_settings),
+    ) == 0
+
+    f5 = FakeF5TTS.instances[0]
+    assert len(f5.transcriptions) == 1
+    assert f5.calls[0]["ref_text"] == "sample words"
+
+
+def test_inference_failure_redacts_request_text(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def fail(self: FakeF5TTS, **kwargs: Any) -> None:
+        raise RuntimeError(f"inference failed for {kwargs['gen_text']}")
+
+    monkeypatch.setattr(FakeF5TTS, "infer", fail)
+
+    assert run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        engine_factory(worker_settings),
+    ) == 1
+
+    failed = [event for event in fake_publisher.events if event["type"] == "failed"]
+    assert len(failed) == 1
+    assert failed[0]["error"]
+    assert "secret request words" not in failed[0]["error"]
+    validate_event(failed[0])
+
+    document = fake_store.get(worker_job["id"])
+    assert document is not None
+    validate_job(document)
+    assert document["status"] == "failed"
+    assert "secret request words" not in document["error"]
+    assert "secret request words" not in caplog.text
+    assert fake_samples.uploads == []
+
+
+def test_terminal_publish_failure_still_writes_final_status(
+    fake_store: FakeStore,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+) -> None:
+    publisher = FakePublisher({"completed"})
+
+    assert run(
+        fake_store,
+        publisher,
+        fake_samples,
+        worker_settings,
+        engine_factory(worker_settings),
+    ) == 0
+
+    assert not any(event["type"] == "completed" for event in publisher.events)
+    document = fake_store.get(worker_job["id"])
+    assert document is not None
+    assert document["status"] == "completed"
+    assert document["outputFile"].startswith("voice_results/")
+    validate_job(document)
+
+
+def test_heartbeat_runs_while_generation_is_blocked(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original_infer = FakeF5TTS.infer
+
+    def wait_for_heartbeat(self: FakeF5TTS, **kwargs: Any):
+        assert fake_store.heartbeat_event.wait(timeout=5), "heartbeat never ran"
+        return original_infer(self, **kwargs)
+
+    monkeypatch.setattr(FakeF5TTS, "infer", wait_for_heartbeat)
+
+    assert run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        engine_factory(worker_settings),
+        heartbeat_interval_seconds=0.01,
+    ) == 0
+
+    assert fake_store.heartbeats
+
+
+def test_progress_events_are_throttled_but_always_end_at_n_over_n(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+) -> None:
+    assert run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        engine_factory(worker_settings),
+        progress_interval_seconds=60.0,
+    ) == 0
+
+    progress = [
+        (event["current"], event["total"])
+        for event in fake_publisher.events
+        if event["type"] == "generating"
+    ]
+    assert progress == [(1, 3), (3, 3)]

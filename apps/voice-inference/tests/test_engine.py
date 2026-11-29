@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -110,10 +111,15 @@ def test_clears_caches_even_when_inference_fails(model_settings, fake_f5_tts, tm
     assert fake_f5_tts._ref_text_cache == {}
 
 
-def test_load_sets_torch_threads_to_the_cpu_limit(model_settings, fake_f5_tts, monkeypatch):
+def test_load_bounds_torch_and_f5_tts_chunk_threads(model_settings, fake_f5_tts, monkeypatch):
     monkeypatch.setenv("TORCH_NUM_THREADS", "3")
     F5Engine(model_settings).load()
+
     assert fake_f5_tts.torch.threads == [3]
+    pool = fake_f5_tts.ThreadPoolExecutor()
+    assert isinstance(pool, ThreadPoolExecutor)
+    assert pool._max_workers == 3
+    pool.shutdown()
 
 
 class TestCpuLimit:

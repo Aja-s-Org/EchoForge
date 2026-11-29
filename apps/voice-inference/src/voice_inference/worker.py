@@ -1,0 +1,337 @@
+"""Cloud Run job entrypoint: one voice clone per execution.
+
+    python -m voice_inference.worker
+
+``JOB_ID`` comes from the execution override and ``CLOUD_RUN_EXECUTION`` from
+the Cloud Run environment. The job claims its document before loading models;
+a lost claim publishes nothing and exits successfully so Cloud Run does not
+retry a job that another execution already owns.
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+import os
+import tempfile
+import time
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+import soundfile as sf
+
+from .config import Settings
+from .engine import CloneRequest, Engine, F5Engine
+from .events import EventEmitter, JobEvent, JobEventPublisher, create_event_publisher
+from .heartbeat import Heartbeat
+from .job_store import JobStore, create_job_store
+from .model_store import sync_from_gcs
+from .sample_store import GcsSampleStorage, SampleStorage
+
+logger = logging.getLogger(__name__)
+
+EngineFactory = Callable[[], Engine]
+
+
+def _safe_error(error: BaseException, secrets: list[str]) -> str:
+    """Keep request text out of event errors and logs."""
+    message = str(error) or "no message"
+    for secret in secrets:
+        if secret:
+            message = message.replace(secret, "[redacted]")
+    return f"{type(error).__name__}: {message[:500]}"
+
+
+def _set_stage(
+    store: JobStore,
+    emitter: EventEmitter,
+    job_id: str,
+    status: str,
+    stage: str,
+) -> None:
+    store.update(job_id, {"status": status, "progress": {"stage": stage}})
+    emitter.emit(status)
+
+
+class ProgressReporter:
+    """Throttled F5-TTS progress callback for a single generation."""
+
+    def __init__(
+        self,
+        store: JobStore,
+        emitter: EventEmitter,
+        job_id: str,
+        min_interval_seconds: float = 3.0,
+    ) -> None:
+        self._store = store
+        self._emitter = emitter
+        self._job_id = job_id
+        self._min_interval = max(0.0, min_interval_seconds)
+        self._last_at: float | None = None
+        self._last: tuple[int, int] | None = None
+
+    def report(self, current: int, total: int) -> None:
+        if total <= 0:
+            return
+        current = min(max(1, current), total)
+        if self._last == (current, total):
+            return
+
+        now = time.monotonic()
+        is_final = current == total
+        if (
+            not is_final
+            and self._last_at is not None
+            and now - self._last_at < self._min_interval
+        ):
+            return
+        self._last_at = now
+        self._last = (current, total)
+
+        # This callback runs on the generation thread; Pub/Sub publishing is
+        # fire-and-forget, but the store write is small and ordered by patch.
+        self._store.update(
+            self._job_id,
+            {
+                "status": "generating",
+                "progress": {"stage": "generating", "current": current, "total": total},
+            },
+        )
+        self._emitter.emit("generating", current=current, total=total)
+
+    def finish(self) -> None:
+        """Always end generation with n/n, even if the hook saw no chunks."""
+        total = self._last[1] if self._last else 1
+        self.report(total, total)
+
+
+class _DroppingPublisher:
+    """Used only when Pub/Sub cannot be configured after a successful claim."""
+
+    def publish(self, event: JobEvent) -> None:
+        raise RuntimeError("Job event publisher is unavailable")
+
+
+def prepare_engine(
+    settings: Settings,
+    sync: Callable[[str, Path], int] = sync_from_gcs,
+) -> Engine:
+    """Copy models when configured, then load them from the local directory."""
+    if settings.model_bucket:
+        count = sync(settings.model_bucket, settings.model_dir)
+        logger.info("Synced %d model files from %s", count, settings.model_bucket)
+    engine = F5Engine(settings)
+    engine.load()
+    return engine
+
+
+def _execute_claimed_job(
+    job_id: str,
+    execution_name: str,
+    store: JobStore,
+    publisher: JobEventPublisher,
+    samples: SampleStorage,
+    engine_factory: EngineFactory,
+    settings: Settings,
+    *,
+    heartbeat_interval_seconds: float = 30.0,
+    progress_interval_seconds: float = 3.0,
+    publish_attempts: int = 3,
+    retry_delay_seconds: float = 1.0,
+) -> int:
+    emitter = EventEmitter(
+        publisher,
+        job_id,
+        execution_name,
+        attempts=publish_attempts,
+        retry_delay_seconds=retry_delay_seconds,
+        min_progress_interval_seconds=progress_interval_seconds,
+    )
+    heartbeat = Heartbeat(store, job_id, heartbeat_interval_seconds)
+    heartbeat.start()
+
+    current = store.get(job_id) or {}
+    secrets = [str(current.get("transcription") or ""), str(current.get("sampleTranscript") or "")]
+    transcript = current.get("sampleTranscript")
+    exit_code = 1
+
+    try:
+        _set_stage(store, emitter, job_id, "running", "running")
+
+        engine = engine_factory()
+
+        with tempfile.TemporaryDirectory(prefix="voice-job-") as work_dir:
+            sample_key = current.get("voiceSampleFile")
+            if not sample_key:
+                raise ValueError("Job has no voiceSampleFile")
+            suffix = Path(str(sample_key)).suffix.lower() or ".wav"
+            sample_path = Path(work_dir) / f"sample{suffix}"
+            sample_bytes = samples.download(str(sample_key))
+            if len(sample_bytes) > settings.max_sample_bytes:
+                raise ValueError("Voice sample exceeds the configured limit")
+            sample_path.write_bytes(sample_bytes)
+
+            if not transcript:
+                _set_stage(store, emitter, job_id, "transcribing", "transcribing")
+                transcript = engine.transcribe(sample_path, current.get("language"))
+                if transcript:
+                    secrets.append(str(transcript))
+
+            # No bare generating event: every `generating` event carries k/n
+            # from F5-TTS's per-chunk progress hook.
+            store.update(job_id, {"status": "generating", "progress": {"stage": "generating"}})
+            progress = ProgressReporter(
+                store, emitter, job_id, progress_interval_seconds
+            )
+            result = engine.clone(
+                CloneRequest(
+                    sample_path=sample_path,
+                    text=str(current.get("transcription") or ""),
+                    sample_transcript=str(transcript) if transcript else None,
+                    speed=float(current.get("speed") or 1.0),
+                    progress=progress.report,
+                )
+            )
+            progress.finish()
+
+            _set_stage(store, emitter, job_id, "uploading", "uploading")
+            output_file = f"voice_results/{job_id}-{int(time.time() * 1000)}.wav"
+            wav = io.BytesIO()
+            sf.write(wav, result.audio, result.sample_rate, format="WAV", subtype="PCM_16")
+            samples.upload(output_file, wav.getvalue(), "audio/wav")
+
+            store.update(
+                job_id,
+                {
+                    "status": "completed",
+                    "progress": {"stage": "completed"},
+                    "outputFile": output_file,
+                    "completedAt": _utc_now_iso(),
+                },
+            )
+            emitter.emit("completed", outputFile=output_file, terminal=True)
+            exit_code = 0
+    except Exception as error:
+        safe_error = _safe_error(error, secrets)
+        try:
+            store.update(
+                job_id,
+                {
+                    "status": "failed",
+                    "progress": {"stage": "failed"},
+                    "error": safe_error,
+                    "completedAt": _utc_now_iso(),
+                },
+            )
+        except Exception:
+            # No exception details: a validation error could echo the document.
+            logger.error("Could not write failed status for job %s", job_id)
+        emitter.emit("failed", error=safe_error, terminal=True)
+        logger.error("Voice job %s failed: %s", job_id, safe_error)
+    finally:
+        heartbeat.stop()
+        emitter.close()
+
+    return exit_code
+
+
+def _utc_now_iso() -> str:
+    from datetime import datetime, timezone
+
+    return (
+        datetime.now(timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
+
+
+def run_job(
+    job_id: str,
+    execution_name: str,
+    store: JobStore,
+    publisher: JobEventPublisher,
+    samples: SampleStorage,
+    engine_factory: EngineFactory,
+    settings: Settings,
+    **options: Any,
+) -> int:
+    """Claim first; a lost claim intentionally returns 0 without events."""
+    if not store.claim(job_id, execution_name):
+        logger.info("Job %s was already claimed or finished; exiting", job_id)
+        return 0
+    return _execute_claimed_job(
+        job_id,
+        execution_name,
+        store,
+        publisher,
+        samples,
+        engine_factory,
+        settings,
+        **options,
+    )
+
+
+def _positive_float(env: Mapping[str, str], name: str, default: float) -> float:
+    try:
+        value = float(env.get(name, default))
+    except ValueError:
+        logger.warning("Ignoring invalid %s; using %s", name, default)
+        return default
+    return value if value > 0 else default
+
+
+def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    del argv  # reserved for a local `--job-id` override
+    env = os.environ
+    job_id = env.get("JOB_ID", "").strip()
+    execution_name = (
+        env.get("CLOUD_RUN_EXECUTION")
+        or env.get("VOICE_JOB_EXECUTION_NAME")
+        or ""
+    ).strip()
+    if not job_id or not execution_name:
+        logger.error("JOB_ID and CLOUD_RUN_EXECUTION are required")
+        return 2
+
+    settings = Settings.from_env()
+    store = create_job_store(env)
+    if not store.claim(job_id, execution_name):
+        logger.info("Job %s was already claimed or finished; exiting", job_id)
+        return 0
+
+    try:
+        publisher = create_event_publisher(env)
+    except Exception:
+        logger.exception("Job events publisher unavailable for job %s", job_id)
+        publisher = _DroppingPublisher()
+    samples = GcsSampleStorage(env.get("ECHOFORGE_SAMPLES_BUCKET", ""))
+
+    def engine_factory() -> Engine:
+        return prepare_engine(settings)
+
+    return _execute_claimed_job(
+        job_id,
+        execution_name,
+        store,
+        publisher,
+        samples,
+        engine_factory,
+        settings,
+        heartbeat_interval_seconds=_positive_float(
+            env, "VOICE_JOB_HEARTBEAT_SECONDS", 30.0
+        ),
+        progress_interval_seconds=_positive_float(
+            env, "JOB_EVENT_MIN_INTERVAL_SECONDS", 3.0
+        ),
+        publish_attempts=3,
+        retry_delay_seconds=1.0,
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

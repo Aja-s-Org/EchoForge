@@ -46,3 +46,13 @@ output "voice_inference_model_bucket" {
   description = "MODEL_BUCKET for `nx run voice-inference:stage-models`"
   value       = "gs://${google_storage_bucket.models.name}/${var.voice_inference_model_prefix}"
 }
+
+output "voice_clone_job_name" {
+  description = "Cloud Run job to execute with JOB_ID set to a queued document"
+  value       = google_cloud_run_v2_job.voice_clone.name
+}
+
+output "job_events_topic" {
+  description = "Pub/Sub topic carrying voice job progress events"
+  value       = google_pubsub_topic.job_events.name
+}

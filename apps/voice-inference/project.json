@@ -31,6 +31,8 @@
         "{projectRoot}/tests/**/*",
         "{projectRoot}/f5-tts.json",
         "{projectRoot}/models.json",
+        "{workspaceRoot}/docs/job-schema.json",
+        "{workspaceRoot}/docs/job-event-schema.json",
         "{projectRoot}/requirements-test.txt",
         "{projectRoot}/pyproject.toml",
         "{projectRoot}/scripts/test.sh",

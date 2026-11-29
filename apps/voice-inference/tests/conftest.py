@@ -3,11 +3,13 @@ fake engine, and the engine tests install a fake f5_tts package."""
 
 from __future__ import annotations
 
+import copy
 import io
 import sys
 import threading
 import types
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -15,6 +17,8 @@ import soundfile as sf
 
 from voice_inference.config import Settings
 from voice_inference.engine import CloneRequest, CloneResult
+from voice_inference.events import JobEvent
+from voice_inference.job_store import InMemoryJobStore
 
 
 def wav_bytes(seconds: float = 0.5, sample_rate: int = 16000) -> bytes:
@@ -39,6 +43,7 @@ class FakeEngine:
         self.sample_existed: list[bool] = []
         self.error: Exception | None = None
         self.load_error: Exception | None = None
+        self.transcriptions: list[tuple[Path, str | None]] = []
         self.release_load = threading.Event()
         self.release_load.set()
 
@@ -52,9 +57,15 @@ class FakeEngine:
             raise self.load_error
         self.loaded = True
 
+    def transcribe(self, sample_path: Path, language: str | None = None) -> str:
+        self.transcriptions.append((sample_path, language))
+        return "fake sample transcript"
+
     def clone(self, request: CloneRequest) -> CloneResult:
         self.requests.append(request)
         self.sample_existed.append(request.sample_path.exists())
+        if request.progress is not None:
+            request.progress(1, 1)
         if self.error:
             raise self.error
         return CloneResult(audio=np.zeros(2400, dtype=np.float32), sample_rate=24000)
@@ -73,12 +84,25 @@ class FakeF5TTS:
     def __init__(self, **kwargs: object) -> None:
         self.kwargs = kwargs
         self.calls: list[dict[str, object]] = []
+        self.transcriptions: list[tuple[str, str | None]] = []
         FakeF5TTS.instances.append(self)
+
+    def transcribe(self, ref_audio: str, language: str | None = None) -> str:
+        self.transcriptions.append((ref_audio, language))
+        return "sample words"
 
     def infer(self, **kwargs: object):
         # Like F5-TTS, print the request text to stdout.
         print("gen_text", kwargs["gen_text"], "ref_text", kwargs["ref_text"])
         self.calls.append(kwargs)
+
+        # Pinned F5-TTS hands futures to progress.tqdm(); each yielded future is
+        # one text chunk. Three chunks keep the worker progress test precise.
+        progress = kwargs.get("progress")
+        if progress is not None and hasattr(progress, "tqdm"):
+            for _ in progress.tqdm(range(3)):
+                pass
+
         # Simulate F5-TTS caching the processed sample as a temp file.
         utils = sys.modules["f5_tts.infer.utils_infer"]
         cached = Path(str(kwargs["ref_file"])).with_suffix(".processed.wav")
@@ -114,3 +138,82 @@ def fake_f5_tts(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     }.items():
         monkeypatch.setitem(sys.modules, name, module)
     return utils
+
+
+class FakeStore(InMemoryJobStore):
+    """In-memory store that records heartbeats for the worker tests."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.heartbeats: list[str] = []
+        self.heartbeat_event = threading.Event()
+        self._heartbeat_lock = threading.Lock()
+
+    def update(self, job_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+        updated = super().update(job_id, patch)
+        if "heartbeatAt" in patch:
+            with self._heartbeat_lock:
+                self.heartbeats.append(str(patch["heartbeatAt"]))
+            self.heartbeat_event.set()
+        return updated
+
+
+class FakePublisher:
+    """Records events; can fail selected terminal types."""
+
+    def __init__(self, fail_on: set[str] | None = None) -> None:
+        self.events: list[JobEvent] = []
+        self.fail_on = fail_on or set()
+        self.closed = False
+        self._lock = threading.Lock()
+
+    def publish(self, event: JobEvent) -> None:
+        if event["type"] in self.fail_on:
+            raise RuntimeError("pubsub unavailable")
+        with self._lock:
+            self.events.append(copy.deepcopy(event))
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeSampleStorage:
+    """Returns one sample WAV and records uploaded result objects."""
+
+    def __init__(self, sample: bytes) -> None:
+        self.sample = sample
+        self.uploads: list[tuple[str, bytes, str]] = []
+
+    def download(self, key: str) -> bytes:
+        return self.sample
+
+    def upload(self, key: str, data: bytes, content_type: str) -> None:
+        self.uploads.append((key, data, content_type))
+
+
+@pytest.fixture
+def fake_store() -> FakeStore:
+    return FakeStore()
+
+
+@pytest.fixture
+def fake_publisher() -> FakePublisher:
+    return FakePublisher()
+
+
+@pytest.fixture
+def fake_samples() -> FakeSampleStorage:
+    return FakeSampleStorage(wav_bytes())
+
+
+@pytest.fixture
+def worker_job(fake_store: FakeStore) -> dict[str, Any]:
+    return fake_store.create(
+        {
+            "id": "a" * 32,
+            "voiceSampleFile": "uploads/sample.wav",
+            "transcription": "secret request words",
+            "status": "queued",
+            "speed": 1.0,
+        }
+    )
