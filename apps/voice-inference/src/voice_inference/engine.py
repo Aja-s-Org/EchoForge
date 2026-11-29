@@ -155,23 +155,26 @@ class F5Engine:
 
         Calling ``transcribe`` on the original sample leaves a long transcript
         paired with the ~12 s clip F5-TTS makes later, which speeds up speech
-        and garbles it. The pinned helper does both steps together and caches
-        the temporary clip for the following ``clone`` call.
+        and garbles it. When the job supplies a language, the helper is given a
+        placeholder transcript so it only clips the audio; Whisper then runs
+        once on the clip with the requested language.
         """
         if self._tts is None:
             raise EngineNotReadyError("Model is still loading")
+        supplied = str(ref_text or "").strip()
+        use_language = bool(language) and not supplied
+        # The helper only skips its own Whisper call for non-empty ref_text.
+        helper_text = "placeholder" if use_language else supplied
         with self._lock:
             try:
                 from f5_tts.infer import utils_infer
 
                 with contextlib.redirect_stdout(io.StringIO()):
                     audio_path, prepared_text = utils_infer.preprocess_ref_audio_text(
-                        str(sample_path), ref_text, show_info=_quiet
+                        str(sample_path), helper_text, show_info=_quiet
                     )
-                    if not ref_text.strip() and language:
-                        # The helper has no language argument; re-transcribe the
-                        # already-clipped audio when the job specifies one.
-                        prepared_text = str(self._tts.transcribe(str(audio_path), language))
+                    if use_language:
+                        prepared_text = self._tts.transcribe(str(audio_path), language)
                 return Path(audio_path), _with_reference_punctuation(str(prepared_text))
             except Exception:
                 _clear_reference_caches()

@@ -119,6 +119,19 @@ def test_prepare_reference_uses_supplied_text_without_transcribing(
     assert FakeF5TTS.instances[0].transcriptions == []
 
 
+def test_language_transcribes_the_clip_only_once(model_settings, fake_f5_tts, tmp_path):
+    engine = F5Engine(model_settings)
+    engine.load()
+
+    path, text = engine.prepare_reference(sample(tmp_path), "", "en")
+
+    assert path == tmp_path / "sample.clipped.wav"
+    assert text == "sample words."
+    assert FakeF5TTS.instances[0].transcriptions == [
+        (str(tmp_path / "sample.clipped.wav"), "en")
+    ]
+
+
 def test_clears_f5_tts_reference_caches_after_each_clone(model_settings, fake_f5_tts, tmp_path):
     engine = F5Engine(model_settings)
     engine.load()
