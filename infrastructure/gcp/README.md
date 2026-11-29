@@ -14,6 +14,27 @@ public API only handles requests and Firestore state, so it can scale to zero.
 | `google_storage_bucket.samples` | Uploaded voice samples and generated audio (deleted after 1 day) |
 | `google_storage_bucket.models` | Model files each job copies at startup |
 
+## Presigned uploads and downloads
+
+Clients upload samples directly to `google_storage_bucket.samples`. The API
+signs a five-minute GCS V4 `PUT` that includes
+`x-goog-content-length-range: 0,voice_sample_max_bytes`, and returns the exact
+headers to send. Completed results are signed for 15 minutes with a fixed
+`attachment; filename="<jobId>.wav"` disposition; the API no longer streams WAV
+bytes. Results and samples are deleted after one day by bucket lifecycle.
+
+V4 signing on Cloud Run uses the API service account's own
+`iam.serviceAccounts.signBlob` permission. Terraform enables
+`iamcredentials.googleapis.com` and grants `roles/iam.serviceAccountTokenCreator`
+**only on the backend service account** (self-impersonation), not project-wide,
+so the API cannot sign as the Pub/Sub, Scheduler, or worker identities.
+
+The samples bucket CORS is controlled by `cors_origins` (default
+`http://localhost:4200`) and permits `PUT`/`GET` with `Content-Type` and
+`x-goog-content-length-range`. The shared sample limit is
+`voice_sample_max_bytes` (default `52428800`); it is passed to both the API and
+the Cloud Run job as `VOICE_SAMPLE_MAX_BYTES`. Set both variables in `terraform.tfvars` for production.
+
 ## Job flow
 
 1. A public API request writes a job document to Firestore and publishes

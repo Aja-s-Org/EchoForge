@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  ALLOWED_AUDIO_CONTENT_TYPES,
+  isAllowedAudioContentType,
+} from '../../config/voice-constants';
 
 export const RequestUploadSchema = z.object({
   fileName: z
@@ -9,11 +13,13 @@ export const RequestUploadSchema = z.object({
     .refine((v) => !v.includes('\0'), 'fileName must not contain null bytes'),
 
   contentType: z
-    .string({ required_error: 'contentType is required' })
-    .min(1, 'contentType must not be empty')
-    .regex(
-      /^[\w-]+\/[\w\-+.]+(\s*;.*)?$/,
-      'contentType must be a valid MIME type (e.g. audio/wav)',
+    .string({
+      required_error: 'contentType is required',
+      invalid_type_error: 'contentType must be a valid MIME type (e.g. audio/wav)',
+    })
+    .refine(
+      isAllowedAudioContentType,
+      `contentType must be one of: ${ALLOWED_AUDIO_CONTENT_TYPES.join(', ')}`,
     ),
 });
 

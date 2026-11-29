@@ -31,7 +31,9 @@ def wav_bytes(seconds: float = 0.5, sample_rate: int = 16000) -> bytes:
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
-    return Settings.from_env({"MODEL_DIR": str(tmp_path / "models"), "MAX_SAMPLE_BYTES": "200000"})
+    return Settings.from_env(
+        {"MODEL_DIR": str(tmp_path / "models"), "VOICE_SAMPLE_MAX_BYTES": "200000"}
+    )
 
 
 class FakeEngine:

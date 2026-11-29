@@ -28,6 +28,10 @@ resource "google_cloud_run_v2_job" "voice_clone" {
           value = var.firestore_collection
         }
         env {
+          name  = "VOICE_SAMPLE_MAX_BYTES"
+          value = tostring(var.voice_sample_max_bytes)
+        }
+        env {
           name  = "JOB_EVENTS_TOPIC"
           value = google_pubsub_topic.job_events.name
         }

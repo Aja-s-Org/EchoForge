@@ -1,7 +1,13 @@
 import { HeadObjectCommand, S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
-import { getUniversalPresignedUrl } from '@echoforge/storage-utils';
+import { getPresignedDownload, getPresignedUpload } from '@echoforge/storage-utils';
 import { Injectable, Logger } from '@nestjs/common';
 import { Storage } from '@google-cloud/storage';
+import {
+  DOWNLOAD_URL_TTL_MS,
+  getVoiceSampleMaxBytes,
+  resultContentDisposition,
+  UPLOAD_URL_TTL_MS,
+} from '../config/voice-constants';
 
 @Injectable()
 export class StorageService {
@@ -32,17 +38,71 @@ export class StorageService {
 
   async getUploadUrl(fileName: string, contentType: string) {
     const storedFileName = `uploads/${Date.now()}-${this.sanitizeFileName(fileName)}`;
-
-    const url = await getUniversalPresignedUrl(
+    const signed = await getPresignedUpload(
       this.provider,
       this.bucket,
       storedFileName,
-      'write',
-      Date.now() + 300 * 1000,
-      contentType
+      Date.now() + UPLOAD_URL_TTL_MS,
+      contentType,
+      getVoiceSampleMaxBytes()
     );
 
-    return { uploadUrl: url, fileName: storedFileName };
+    return {
+      uploadUrl: signed.uploadUrl,
+      fileName: storedFileName,
+      uploadHeaders: signed.uploadHeaders,
+      uploadFields: signed.uploadFields,
+      method: signed.method,
+      expiresAt: signed.expiresAt.toISOString(),
+    };
+  }
+
+  async getDownloadUrl(key: string, jobId: string) {
+    const signed = await getPresignedDownload(
+      this.provider,
+      this.bucket,
+      key,
+      Date.now() + DOWNLOAD_URL_TTL_MS,
+      resultContentDisposition(jobId)
+    );
+    return {
+      downloadUrl: signed.downloadUrl,
+      expiresAt: signed.expiresAt.toISOString(),
+    };
+  }
+
+  async getObjectMetadata(key: string): Promise<{ size: number; contentType?: string } | undefined> {
+    if (this.provider === 'aws') {
+      const s3 = new S3Client({ region: process.env['AWS_REGION'] ?? 'us-east-1' });
+      try {
+        const response = await s3.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
+        return {
+          size: response.ContentLength ?? 0,
+          contentType: response.ContentType,
+        };
+      } catch (err: unknown) {
+        const code = (err as { name?: string })?.name;
+        if (code === 'NotFound' || code === 'NoSuchKey') return undefined;
+        throw err;
+      }
+    }
+
+    if (this.provider === 'gcp') {
+      const storage = new Storage();
+      try {
+        const [metadata] = await storage.bucket(this.bucket).file(key).getMetadata();
+        return {
+          size: Number(metadata.size ?? 0),
+          ...(metadata.contentType ? { contentType: String(metadata.contentType) } : {}),
+        };
+      } catch (err: unknown) {
+        const code = (err as { code?: number })?.code;
+        if (code === 404) return undefined;
+        throw err;
+      }
+    }
+
+    throw new Error(`Cloud provider ${this.provider} not supported.`);
   }
 
   async fileExists(key: string): Promise<boolean> {

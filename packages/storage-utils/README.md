@@ -1,51 +1,87 @@
 # @echoforge/storage-utils
 
-Universal cloud storage utility library providing a consistent interface for AWS S3 and Google Cloud Storage operations.
+Cloud storage signing helpers shared by EchoForge's API. AWS S3 and Google Cloud
+Storage are both supported, with storage-enforced upload size limits and
+filename-controlled downloads.
 
-## Features
-
-- **Unified API**: Single function interface for both AWS and GCP
-- **Presigned URLs**: Generate time-limited upload/download URLs
-- **Type Safety**: Full TypeScript support
-- **Flexible Expiration**: Accepts both Date objects and Unix timestamps
-- **Environment-Aware**: Configurable via environment variables
-
-## Installation
-
-This is a workspace-internal package. Import it in other workspace projects:
+## Exports
 
 ```typescript
-import { getUniversalPresignedUrl } from '@echoforge/storage-utils';
+import {
+  getUniversalPresignedUrl,
+  getPresignedUpload,
+  getPresignedDownload,
+} from '@echoforge/storage-utils';
+import type { PresignedUpload, PresignedDownload } from '@echoforge/storage-utils';
 ```
 
-## Usage
+- `getUniversalPresignedUrl` — the original simple string-returning helper for
+  read/write URLs without an enforced size range.
+- `getPresignedUpload` — signs a bounded upload and returns the URL, HTTP
+  method, expiry, and the exact headers (GCS) or form fields (S3) the client
+  must send.
+- `getPresignedDownload` — signs a GET with `response-content-disposition` so
+  the browser downloads the result under the job id.
 
-### Generate Presigned URL
+## Bounded upload
 
 ```typescript
-import { getUniversalPresignedUrl } from '@echoforge/storage-utils';
-
-// AWS S3 - Upload URL
-const uploadUrl = await getUniversalPresignedUrl(
-  'aws',                              // provider
-  'my-bucket',                        // bucket name
-  'uploads/audio.wav',                // object key
-  'write',                            // operation: 'read' | 'write'
-  Date.now() + 300_000,               // expires in 5 minutes
-  'audio/wav'                         // content type (optional, for writes)
+const upload = await getPresignedUpload(
+  'gcp',                    // or 'aws'
+  'samples-bucket',
+  'uploads/1730000000000-audio.wav',
+  Date.now() + 300_000,
+  'audio/wav',
+  50 * 1024 * 1024,
 );
 
-// GCP Cloud Storage - Download URL
-const downloadUrl = await getUniversalPresignedUrl(
-  'gcp',                              // provider
-  'my-gcs-bucket',                    // bucket name
-  'uploads/audio.wav',                // object key
-  'read',                             // operation
-  new Date(Date.now() + 3600_000)     // expires in 1 hour (Date object)
+// GCS: PUT with exactly these headers. Storage enforces the range.
+await fetch(upload.uploadUrl, {
+  method: upload.method,             // 'PUT'
+  headers: upload.uploadHeaders,     // Content-Type + x-goog-content-length-range
+  body: audioFile,
+});
+
+// S3: multipart POST; upload.method is 'POST' and fields carry the policy.
+const form = new FormData();
+for (const [key, value] of Object.entries(upload.uploadFields ?? {})) {
+  form.append(key, value);
+}
+form.append('file', audioFile);
+await fetch(upload.uploadUrl, { method: upload.method, body: form });
+```
+
+GCS signs `x-goog-content-length-range: 0,<maxBytes>` as a V4 extension header.
+S3 cannot enforce a range on a presigned PUT, so it uses
+`createPresignedPost` with `['content-length-range', 0, maxBytes]`.
+
+## Signed download
+
+```typescript
+const signed = await getPresignedDownload(
+  'gcp',
+  'samples-bucket',
+  'voice_results/abc123.wav',
+  Date.now() + 900_000,
+  'attachment; filename="abc123.wav"',
+);
+// signed.downloadUrl, signed.expiresAt
+```
+
+## Simple helper (legacy)
+
+```typescript
+const url = await getUniversalPresignedUrl(
+  'aws',
+  'samples-bucket',
+  'uploads/audio.wav',
+  'write',
+  Date.now() + 300_000,
+  'audio/wav',
 );
 ```
 
-### Parameters
+Signature:
 
 ```typescript
 getUniversalPresignedUrl(
@@ -53,139 +89,29 @@ getUniversalPresignedUrl(
   bucket: string,
   key: string,
   operation: 'read' | 'write',
-  expiresAt: Date | number,          // Date object or Unix timestamp (ms)
-  contentType?: string               // Required for write operations
+  expiresAt: Date | number,
+  contentType?: string,
 ): Promise<string>
 ```
 
-### Environment Variables
+## Environment
 
-**AWS:**
-- `AWS_REGION`: AWS region (default: `us-east-1`)
-- AWS credentials are loaded from the standard credential chain (env vars, IAM roles, etc.)
+- `AWS_REGION`: AWS region (default `us-east-1`); credentials come from the
+  standard AWS provider chain.
+- GCP uses Application Default Credentials. On Cloud Run the API service account
+  signs with `iam.serviceAccounts.signBlob`; IAM Credentials API and the
+  self-only `roles/iam.serviceAccountTokenCreator` binding are provisioned by
+  Terraform.
 
-**GCP:**
-- `GOOGLE_APPLICATION_CREDENTIALS`: Path to service account JSON key file
-- Or use Application Default Credentials (ADC) in GCP environments
+Expiry must be in the future. Both helpers normalize `Date` and millisecond
+timestamps.
 
-## Examples
+## Tests
 
-### Upload Flow
-
-```typescript
-// 1. Backend: Generate presigned upload URL
-const { uploadUrl, fileName } = await storageService.getUploadUrl(
-  'audio.wav',
-  'audio/wav'
-);
-
-// 2. Client: Upload file directly to cloud storage
-await fetch(uploadUrl, {
-  method: 'PUT',
-  headers: { 'Content-Type': 'audio/wav' },
-  body: audioFile
-});
-
-// 3. Client: Notify backend that upload is complete
-await fetch('/api/voice/process', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ transcript, fileName })
-});
-```
-
-### Download Flow
-
-```typescript
-// Generate download URL
-const downloadUrl = await getUniversalPresignedUrl(
-  'gcp',
-  'storage-bucket',
-  'processed/result.mp3',
-  'read',
-  Date.now() + 3600_000  // 1 hour expiration
-);
-
-// Client can now download directly from cloud storage
-window.location.href = downloadUrl;
-```
-
-## Error Handling
-
-### Expired Timestamp
-```typescript
-try {
-  await getUniversalPresignedUrl(
-    'aws',
-    'bucket',
-    'file.txt',
-    'read',
-    Date.now() - 1000  // Past timestamp
-  );
-} catch (error) {
-  // Error: EchoForge Error: expiresAt must be in the future.
-}
-```
-
-## Testing
-
-The package includes 14 comprehensive unit tests covering:
-- AWS S3 presigned URL generation (read/write)
-- GCP Cloud Storage presigned URL generation (read/write)
-- Expiration validation (past timestamps, Date vs number)
-- Region handling (default vs custom)
-- Error cases (unsupported providers, invalid inputs)
-- Edge cases (special characters, long expirations)
-
-Run tests:
 ```bash
 npm test
-```
-
-Run with coverage:
-```bash
 npm run test:coverage
 ```
 
-Coverage: **97.5%** (40/41 lines)
-
-## Implementation Details
-
-### AWS S3
-- Uses `@aws-sdk/client-s3` with `GetObjectCommand` (read) or `PutObjectCommand` (write)
-- Uses `@aws-sdk/s3-request-presigner` for URL signing
-- Expiration is calculated as seconds from now
-- Region defaults to `us-east-1` if not specified
-
-### GCP Cloud Storage
-- Uses `@google-cloud/storage` SDK
-- Supports v4 signing
-- Accepts Date objects directly for expiration
-- Action parameter: `'read'` or `'write'`
-
-## Design Decisions
-
-### Why a Single Unified Function?
-
-Instead of separate provider-specific functions, we provide a single interface because:
-1. **Simplifies consumption**: Callers don't need provider-specific logic
-2. **Easy provider switching**: Change provider via config, not code
-3. **Consistent behavior**: Same validation and error handling across providers
-4. **Testable**: Mock the entire storage layer with one function
-
-### Why Support Both Date and Timestamp?
-
-Different parts of the system may work with different time representations:
-- Timestamps (numbers) are common in APIs and calculations
-- Date objects are easier to work with in some contexts
-- The function normalizes both to provider-specific formats internally
-
-## Future Enhancements
-
-- [ ] Add `deleteObject` operation
-- [ ] Add `listObjects` with pagination
-- [ ] Support for multipart uploads
-- [ ] Add Azure Blob Storage support
-- [ ] Streaming upload/download helpers
-- [ ] Automatic retry logic with exponential backoff
-- [ ] Metadata/tagging support
+Coverage includes GCS signed headers, S3 POST conditions, content disposition,
+and expiry validation in addition to the original read/write URL cases.

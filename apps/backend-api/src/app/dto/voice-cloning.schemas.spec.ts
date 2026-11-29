@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { CloneVoiceSchema, JobStatusSchema, UploadAndCloneSchema } from './voice-cloning.schemas';
+import {
+  ALLOWED_AUDIO_CONTENT_TYPES,
+  CLONE_WITH_UPLOAD_MAX_BYTES,
+} from '../../config/voice-constants';
+import {
+  CloneVoiceSchema,
+  JobStatusSchema,
+  UploadAndCloneSchema,
+  VoiceSampleFileSchema,
+} from './voice-cloning.schemas';
 
 const clone = { voiceSampleFile: 'uploads/1234567890-audio.wav', transcription: 'Hello' };
 
@@ -28,6 +37,31 @@ describe('UploadAndCloneSchema', () => {
     const body = UploadAndCloneSchema.parse({ transcription: 'Hello', sampleTranscript: 'My voice.' });
     expect(body.sampleTranscript).toBe('My voice.');
     expect(body.speed).toBe(1);
+  });
+});
+
+describe('VoiceSampleFileSchema', () => {
+  const file = {
+    fieldname: 'voiceSample',
+    originalname: 'sample.wav',
+    mimetype: 'audio/wav',
+    size: 1024,
+  };
+
+  it('accepts every type in the shared audio allowlist', () => {
+    for (const mimetype of ALLOWED_AUDIO_CONTENT_TYPES) {
+      expect(VoiceSampleFileSchema.safeParse({ ...file, mimetype }).success).toBe(true);
+    }
+  });
+
+  it('rejects unsupported types and files over the convenience limit', () => {
+    expect(VoiceSampleFileSchema.safeParse({ ...file, mimetype: 'video/mp4' }).success).toBe(false);
+    expect(
+      VoiceSampleFileSchema.safeParse({
+        ...file,
+        size: CLONE_WITH_UPLOAD_MAX_BYTES + 1,
+      }).success,
+    ).toBe(false);
   });
 });
 

@@ -37,20 +37,20 @@ describe('AppController', () => {
       expect(storageService.getUploadUrl).toHaveBeenCalledTimes(1);
     });
 
-    it('should handle different content types', async () => {
+    it('should handle different allowed content types', async () => {
       vi.mocked(storageService.getUploadUrl).mockResolvedValue({
         uploadUrl: 'https://url',
-        fileName: 'uploads/123-video.mp4',
+        fileName: 'uploads/123-audio.ogg',
       });
 
       const dto: RequestUploadDto = {
-        fileName: 'video.mp4',
-        contentType: 'video/mp4',
+        fileName: 'audio.ogg',
+        contentType: 'audio/ogg',
       };
 
       await controller.requestUpload(dto);
 
-      expect(storageService.getUploadUrl).toHaveBeenCalledWith('video.mp4', 'video/mp4');
+      expect(storageService.getUploadUrl).toHaveBeenCalledWith('audio.ogg', 'audio/ogg');
     });
 
     it('should handle file names with special characters', async () => {

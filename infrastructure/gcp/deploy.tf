@@ -5,6 +5,7 @@ module "gcp_api" {
   docker_image          = var.gcp_docker_image
   bucket_name           = google_storage_bucket.samples.name
   gcp_region            = var.gcp_region
+  voice_sample_max_bytes = var.voice_sample_max_bytes
   service_account_email = google_service_account.backend_sa.email
   firestore_collection  = var.firestore_collection
   voice_job_ttl_days    = var.voice_job_ttl_days

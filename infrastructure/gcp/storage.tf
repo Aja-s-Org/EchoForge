@@ -22,9 +22,9 @@ resource "google_storage_bucket" "samples" {
 
   # 3. CRITICAL: CORS configuration for your Frontend
   cors {
-    origin          = ["http://localhost:4200", "https://yourdomain.com"]
-    method          = ["GET", "PUT", "POST", "OPTIONS"]
-    response_header = ["*"]
+    origin          = var.cors_origins
+    method          = ["PUT", "GET"]
+    response_header = ["Content-Type", "x-goog-content-length-range"]
     max_age_seconds = 3600
   }
 }

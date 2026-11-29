@@ -1,3 +1,8 @@
-import { getUniversalPresignedUrl } from './presigned-url';
+import {
+  getPresignedDownload,
+  getPresignedUpload,
+  getUniversalPresignedUrl,
+} from './presigned-url';
 
-export { getUniversalPresignedUrl };
+export { getPresignedDownload, getPresignedUpload, getUniversalPresignedUrl };
+export type { PresignedDownload, PresignedUpload } from './presigned-url';

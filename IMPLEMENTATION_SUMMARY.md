@@ -1,5 +1,11 @@
 # Implementation Summary
 
+> Historical notes from the original upload/process implementation. For the
+> current contract, use [Voice Cloning API](./apps/backend-api/VOICE_CLONING_API.md)
+> and [backend API README](./apps/backend-api/README.md): presigned upload and
+> signed result download are now the primary flow, and `/voice/clone-with-upload`
+> is a 10 MB convenience path.
+
 Complete implementation of NestJS API with Zod validation, file existence checks, and comprehensive test coverage.
 
 ## 🎯 What Was Implemented

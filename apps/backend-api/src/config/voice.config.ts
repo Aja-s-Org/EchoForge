@@ -1,4 +1,8 @@
 import { Logger } from '@nestjs/common';
+import {
+  ALLOWED_AUDIO_CONTENT_TYPES,
+  getVoiceSampleMaxBytes,
+} from './voice-constants';
 
 export interface VoiceCloningConfig {
   // Core engine configuration
@@ -95,8 +99,10 @@ export class VoiceConfigManager {
       // API configuration
       rateLimitRequestsPerMinute: 10,
       maxTranscriptionLength: 5000,
-      maxAudioFileSizeMB: 100,
-      allowedAudioFormats: ['audio/wav', 'audio/mpeg', 'audio/ogg', 'audio/x-wav'],
+      // Mirror the shared constants instead of declaring a second limit or
+      // allowlist here. Live upload routes read the constants directly.
+      maxAudioFileSizeMB: Math.ceil(getVoiceSampleMaxBytes() / (1024 * 1024)),
+      allowedAudioFormats: [...ALLOWED_AUDIO_CONTENT_TYPES],
       
       // Storage configuration
       storageProvider: 'aws',
@@ -205,14 +211,10 @@ export class VoiceConfigManager {
       this.config.maxTranscriptionLength = parseInt(env['VOICE_CLONING_MAX_TRANSCRIPTION_LENGTH'], 10);
     }
     
-    if (env['VOICE_CLONING_MAX_AUDIO_FILE_SIZE_MB']) {
-      this.config.maxAudioFileSizeMB = parseInt(env['VOICE_CLONING_MAX_AUDIO_FILE_SIZE_MB'], 10);
-    }
-    
-    if (env['VOICE_CLONING_ALLOWED_AUDIO_FORMATS']) {
-      this.config.allowedAudioFormats = env['VOICE_CLONING_ALLOWED_AUDIO_FORMATS'].split(',');
-    }
-    
+    // Audio size and MIME rules deliberately stay owned by voice-constants;
+    // VOICE_CLONING_MAX_AUDIO_FILE_SIZE_MB and VOICE_CLONING_ALLOWED_AUDIO_FORMATS
+    // no longer create a conflicting second set of rules.
+
     // Storage configuration
     if (env['CLOUD_PROVIDER']) {
       const provider = env['CLOUD_PROVIDER'] as 'aws' | 'gcp' | 'local';

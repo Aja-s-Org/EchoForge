@@ -13,9 +13,9 @@ A small Python service that runs [F5-TTS](https://github.com/SWivid/F5-TTS) voic
 
 | Field | Required | Description |
 |---|---|---|
-| `voice_sample` | yes | Audio file of the voice to clone (WAV, FLAC, OGG or MP3), at most `MAX_SAMPLE_BYTES`. F5-TTS uses up to about 12 seconds of it. |
+| `voice_sample` | yes | Audio file of the voice to clone (WAV, FLAC, OGG or MP3), at most `VOICE_SAMPLE_MAX_BYTES`. F5-TTS uses up to about 12 seconds of it. |
 | `text` | yes | Text to speak, at most `MAX_TEXT_CHARS` characters. |
-| `sample_transcript` | no | What is said in `voice_sample`. Without it, F5-TTS transcribes the sample with Whisper, which is slower. |
+| `sample_transcript` | no | What is said in `voice_sample`. Only use it for samples of about 12 seconds or less; longer samples have it dropped with a warning and are transcribed from the clipped audio instead. |
 | `speed` | no | Speaking speed, `0.5` to `2.0` (default `1.0`). |
 
 Errors: `400` for invalid input, `413` for an oversized sample, `422` for missing fields, `503` (with `Retry-After`) while the model loads, `500` if inference fails. Request text is never logged.
@@ -25,12 +25,14 @@ One instance runs one clone at a time; CPU inference already uses every core.
 ## Cloud Run job
 
 `python -m voice_inference.worker` claims the `JOB_ID` document with
-`CLOUD_RUN_EXECUTION` as `executionName`, then downloads the sample, clips it
-with F5-TTS's own preprocessing and transcribes that clip once with Whisper when
-no `sampleTranscript` was supplied (honouring `language` without a second pass),
-generates the WAV and uploads it to the samples bucket. A supplied transcript
-skips Whisper and its `transcribing` event. A lost claim publishes nothing and
-exits 0. The worker heartbeats
+`CLOUD_RUN_EXECUTION` as `executionName`, then downloads the sample, re-checks
+`VOICE_SAMPLE_MAX_BYTES`, clips it with F5-TTS's own preprocessing and
+transcribes that clip once with Whisper when no usable `sampleTranscript` was
+supplied (honouring `language` without a second pass), generates the WAV and
+uploads it to the samples bucket. A supplied transcript skips Whisper and its
+`transcribing` event, but only for samples of about 12 seconds or less: longer
+samples drop the transcript with a warning so it cannot be paired with the
+clipped audio. A lost claim publishes nothing and exits 0. The worker heartbeats
 straight to Firestore every 30 seconds and publishes ordered events to
 `JOB_EVENTS_TOPIC` using `jobId` as the Pub/Sub ordering key.
 
@@ -94,7 +96,7 @@ This downloads about 3 GB into `dist/models-staging`, arranges it in the layout 
 | `MODEL_DIR` | `/models` | Local model directory. |
 | `F5TTS_MODEL` | `F5TTS_v1_Base` | F5-TTS model config name. |
 | `F5TTS_CKPT_FILE`, `F5TTS_VOCAB_FILE`, `VOCODER_DIR`, `HF_HOME` | under `MODEL_DIR` | Override individual paths. |
-| `MAX_SAMPLE_BYTES` | `10485760` | Largest accepted voice sample. |
+| `VOICE_SAMPLE_MAX_BYTES` | `52428800` | Largest accepted voice sample, shared with the API's signed uploads and clone checks. |
 | `MAX_TEXT_CHARS` | `5000` | Longest accepted text. |
 | `PORT` | `8080` | HTTP port (Cloud Run sets this). |
 | `JOB_ID` | none | Worker only: job document to claim. |

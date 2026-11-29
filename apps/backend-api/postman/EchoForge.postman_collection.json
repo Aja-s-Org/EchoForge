@@ -1,0 +1,361 @@
+{
+  "info": {
+    "name": "EchoForge Voice Cloning",
+    "description": "Primary presigned upload/download flow, the 10 MB convenience path, and validation failures. Set `baseUrl` and `apiKey`, then choose the GCS PUT or S3 POST upload request for your provider.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "apiKey", "value": "vc_replacewithyourapikey" },
+    { "key": "sampleFile", "value": "path/to/voice-sample.wav" },
+    { "key": "fileName", "value": "" },
+    { "key": "uploadUrl", "value": "" },
+    { "key": "uploadMethod", "value": "PUT" },
+    { "key": "expiresAt", "value": "" },
+    { "key": "uploadHeadersJson", "value": "{}" },
+    { "key": "uploadFieldsJson", "value": "{}" },
+    { "key": "jobId", "value": "" },
+    { "key": "downloadUrl", "value": "" },
+    { "key": "resultExpiresAt", "value": "" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{apiKey}}", "type": "string" }]
+  },
+  "item": [
+    {
+      "name": "Presigned flow",
+      "item": [
+        {
+          "name": "1. Request presigned upload",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 with signed upload details', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.uploadUrl).to.be.a('string');",
+                  "  pm.expect(json.fileName).to.match(/^uploads\\/\\d+-/);",
+                  "  pm.expect(json.expiresAt).to.be.a('string');",
+                  "  pm.collectionVariables.set('uploadUrl', json.uploadUrl);",
+                  "  pm.collectionVariables.set('fileName', json.fileName);",
+                  "  pm.collectionVariables.set('uploadMethod', json.method || 'PUT');",
+                  "  pm.collectionVariables.set('expiresAt', json.expiresAt);",
+                  "  pm.collectionVariables.set('uploadHeadersJson', JSON.stringify(json.uploadHeaders || {}));",
+                  "  pm.collectionVariables.set('uploadFieldsJson', JSON.stringify(json.uploadFields || {}));",
+                  "  Object.entries(json.uploadHeaders || {}).forEach(([key, value]) => {",
+                  "    pm.collectionVariables.set('uploadHeader_' + key, value);",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fileName\": \"voice-sample.wav\",\n  \"contentType\": \"audio/wav\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/voice/request-upload"
+          }
+        },
+        {
+          "name": "2a. Upload sample to GCS (PUT)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const headers = JSON.parse(pm.collectionVariables.get('uploadHeadersJson') || '{}');",
+                  "pm.request.headers.upsert({ key: 'Content-Type', value: headers['Content-Type'] || 'audio/wav' });",
+                  "if (headers['x-goog-content-length-range']) {",
+                  "  pm.request.headers.upsert({ key: 'x-goog-content-length-range', value: headers['x-goog-content-length-range'] });",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('storage accepted the upload', () => {", "  pm.expect(pm.response.code).to.be.within(200, 204);", "});"]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "{{uploadHeader_Content-Type}}" },
+              { "key": "x-goog-content-length-range", "value": "{{uploadHeader_x-goog-content-length-range}}" }
+            ],
+            "body": { "mode": "file", "file": { "src": "{{sampleFile}}" } },
+            "url": "{{uploadUrl}}"
+          }
+        },
+        {
+          "name": "2b. Upload sample to S3 (presigned POST)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const fields = JSON.parse(pm.collectionVariables.get('uploadFieldsJson') || '{}');",
+                  "pm.request.body.formdata = Object.entries(fields).map(([key, value]) => ({ key, value, type: 'text' }));",
+                  "pm.request.body.formdata.push({ key: 'file', type: 'file', src: pm.collectionVariables.get('sampleFile') });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('storage accepted the upload', () => {", "  pm.expect(pm.response.code).to.be.within(200, 204);", "});"]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [],
+            "body": { "mode": "formdata", "formdata": [{ "key": "file", "type": "file", "src": "{{sampleFile}}" }] },
+            "url": "{{uploadUrl}}"
+          }
+        },
+        {
+          "name": "3. Queue clone",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202 with a job id', () => {",
+                  "  pm.response.to.have.status(202);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.jobId).to.match(/^[a-f0-9]{32}$/);",
+                  "  pm.collectionVariables.set('jobId', json.jobId);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"voiceSampleFile\": \"{{fileName}}\",\n  \"transcription\": \"Hello, this is a test message.\",\n  \"language\": \"en\",\n  \"speed\": 1.0\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/voice/clone"
+          }
+        },
+        {
+          "name": "4. Poll job status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status response', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  if (json.status === 'completed') {",
+                  "    pm.expect(json.downloadUrl).to.be.a('string');",
+                  "    pm.expect(json.expiresAt).to.be.a('string');",
+                  "    pm.expect(json).to.not.have.property('outputFile');",
+                  "    pm.collectionVariables.set('downloadUrl', json.downloadUrl);",
+                  "    pm.collectionVariables.set('resultExpiresAt', json.expiresAt);",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/voice/jobs/{{jobId}}"
+          }
+        },
+        {
+          "name": "5. Download result via signed URL",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('signed download succeeded', () => {",
+                  "  pm.expect(pm.response.code).to.equal(200);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('audio/wav');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": { "auth": { "type": "noauth" }, "method": "GET", "header": [], "url": "{{downloadUrl}}" }
+        },
+        {
+          "name": "6. Get signed result URL",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('signed URL with expiry', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.downloadUrl).to.be.a('string');",
+                  "  pm.expect(json.expiresAt).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/voice/results/{{jobId}}" }
+        }
+      ]
+    },
+    {
+      "name": "Convenience path",
+      "item": [
+        {
+          "name": "Clone with multipart upload (10 MB max)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202 with a job id', () => {",
+                  "  pm.response.to.have.status(202);",
+                  "  pm.collectionVariables.set('jobId', pm.response.json().jobId);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "voiceSample", "type": "file", "src": "{{sampleFile}}" },
+                { "key": "transcription", "value": "Hello, this is a test message.", "type": "text" },
+                { "key": "language", "value": "en", "type": "text" },
+                { "key": "speed", "value": "1.0", "type": "text" }
+              ]
+            },
+            "url": "{{baseUrl}}/api/voice/clone-with-upload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Negative cases",
+      "item": [
+        {
+          "name": "Disallowed content type returns 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('400', () => {", "  pm.response.to.have.status(400);", "});"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fileName\": \"notes.txt\",\n  \"contentType\": \"text/plain\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/voice/request-upload"
+          }
+        },
+        {
+          "name": "Missing sample object returns 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('422', () => {", "  pm.response.to.have.status(422);", "});"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"voiceSampleFile\": \"uploads/0000000000-missing.wav\",\n  \"transcription\": \"Hello\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/voice/clone"
+          }
+        },
+        {
+          "name": "Wrong stored content type returns 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('422', () => {", "  pm.response.to.have.status(422);", "});"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"voiceSampleFile\": \"uploads/0000000000-wrong-type.json\",\n  \"transcription\": \"Hello\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/voice/clone"
+          }
+        },
+        {
+          "name": "Oversized stored object returns 413",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('413', () => {", "  pm.response.to.have.status(413);", "});"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"voiceSampleFile\": \"uploads/0000000000-too-large.wav\",\n  \"transcription\": \"Hello\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/voice/clone"
+          }
+        }
+      ]
+    }
+  ]
+}

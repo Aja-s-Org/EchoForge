@@ -7,6 +7,11 @@ variable "bucket_name" {
   description = "The name of the bucket where voice samples are stored"
 }
 
+variable "voice_sample_max_bytes" {
+  type        = number
+  description = "Maximum voice sample size for presigned uploads and clone checks"
+}
+
 variable "docker_image" {
   type = string
   description = "The URI of the Docker image from ECR"

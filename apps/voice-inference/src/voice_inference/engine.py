@@ -14,10 +14,43 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Protocol
 
 import numpy as np
+import soundfile as sf
 
 from .config import Settings
 
 logger = logging.getLogger(__name__)
+
+# F5-TTS 1.1.23 clips its reference audio to about this many seconds.
+REFERENCE_MAX_SECONDS = 12.0
+
+
+def transcript_for_reference(sample_path: Path, transcript: str) -> str:
+    """Drop a supplied transcript when its sample is longer than F5-TTS's clip.
+
+    Long audio is clipped to roughly 12 seconds while the caller's transcript
+    would otherwise be kept in full, producing a fast, garbled result. The
+    inference layer transcribes the clip instead when we drop the transcript.
+    """
+    supplied = (transcript or "").strip()
+    if not supplied:
+        return ""
+    try:
+        duration = sf.info(str(sample_path)).duration
+    except Exception:
+        # An unverifiable duration cannot prove the transcript matches the
+        # ~12s clip, so drop it and let inference transcribe the clip instead.
+        logger.warning(
+            "Dropping sampleTranscript: sample duration could not be verified"
+        )
+        return ""
+    if duration > REFERENCE_MAX_SECONDS:
+        logger.warning(
+            "Dropping sampleTranscript: %.1fs sample exceeds the %.0fs F5-TTS reference",
+            duration,
+            REFERENCE_MAX_SECONDS,
+        )
+        return ""
+    return supplied
 
 
 class EngineNotReadyError(RuntimeError):

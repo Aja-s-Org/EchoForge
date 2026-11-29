@@ -44,7 +44,7 @@ class Settings:
             vocab_file=Path(env.get("F5TTS_VOCAB_FILE", model_dir / "f5-tts" / "vocab.txt")),
             vocoder_dir=Path(env.get("VOCODER_DIR", model_dir / "vocos")),
             hf_home=Path(env.get("HF_HOME", model_dir / "huggingface")),
-            max_sample_bytes=int(env.get("MAX_SAMPLE_BYTES", 10 * 1024 * 1024)),
+            max_sample_bytes=int(env.get("VOICE_SAMPLE_MAX_BYTES", 50 * 1024 * 1024)),
             max_text_chars=int(env.get("MAX_TEXT_CHARS", 5000)),
             port=int(env.get("PORT", 8080)),
         )

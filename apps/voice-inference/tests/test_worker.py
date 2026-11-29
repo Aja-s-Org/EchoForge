@@ -13,13 +13,13 @@ from voice_inference.engine import F5Engine
 from voice_inference.job_schema import validate_event, validate_job
 from voice_inference.worker import run_job
 
-from .conftest import FakeEngine, FakePublisher, FakeSampleStorage, FakeStore, FakeF5TTS
+from .conftest import FakeEngine, FakePublisher, FakeSampleStorage, FakeStore, FakeF5TTS, wav_bytes
 
 
 @pytest.fixture
 def worker_settings(tmp_path: Path) -> Settings:
     settings = Settings.from_env(
-        {"MODEL_DIR": str(tmp_path / "models"), "MAX_SAMPLE_BYTES": "200000"}
+        {"MODEL_DIR": str(tmp_path / "models"), "VOICE_SAMPLE_MAX_BYTES": "2000000"}
     )
     settings.ckpt_file.parent.mkdir(parents=True)
     settings.ckpt_file.write_bytes(b"weights")
@@ -188,6 +188,78 @@ def test_supplied_reference_text_is_kept_on_the_clipped_audio(
     assert f5.calls[0]["ref_text"] == "User supplied."
     # No Whisper runs, so there is no transcribing stage to report.
     assert "transcribing" not in [event["type"] for event in fake_publisher.events]
+
+
+def test_long_sample_drops_the_supplied_transcript(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+) -> None:
+    fake_samples.sample = wav_bytes(seconds=15, sample_rate=8000)
+    fake_store.update(worker_job["id"], {"sampleTranscript": "A much longer transcript"})
+
+    assert run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        engine_factory(worker_settings),
+    ) == 0
+
+    f5 = FakeF5TTS.instances[0]
+    assert len(f5.transcriptions) == 1
+    assert f5.calls[0]["ref_text"] == "sample words."
+    assert "transcribing" in [event["type"] for event in fake_publisher.events]
+
+
+def test_long_sample_without_a_transcript_still_transcribes_once(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+) -> None:
+    fake_samples.sample = wav_bytes(seconds=15, sample_rate=8000)
+
+    assert run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        engine_factory(worker_settings),
+    ) == 0
+
+    f5 = FakeF5TTS.instances[0]
+    assert len(f5.transcriptions) == 1
+    assert f5.calls[0]["ref_text"] == "sample words."
+
+
+def test_oversized_sample_fails_before_inference(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+) -> None:
+    fake_samples.sample = b"x" * (worker_settings.max_sample_bytes + 1)
+
+    assert run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        engine_factory(worker_settings),
+    ) == 1
+
+    assert FakeF5TTS.instances[0].calls == []
+    assert FakeF5TTS.instances[0].transcriptions == []
+    assert fake_samples.uploads == []
+    assert [event["type"] for event in fake_publisher.events][-1] == "failed"
 
 
 def test_language_transcribes_the_clip_once_in_the_worker(
