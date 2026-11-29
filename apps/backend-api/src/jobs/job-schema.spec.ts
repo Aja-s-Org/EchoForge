@@ -17,7 +17,7 @@ type JsonSchema = {
 };
 
 const schema = JSON.parse(
-  readFileSync(resolve(process.cwd(), 'docs/job-schema.json'), 'utf8')
+  readFileSync(resolve(__dirname, '../../../../docs/job-schema.json'), 'utf8')
 ) as JsonSchema;
 
 /**

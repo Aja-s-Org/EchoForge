@@ -74,8 +74,8 @@ Check the status of a voice cloning job.
 ```json
 {
   "jobId": "414620dcabed6c687c360e54940dd1f4",
-  "status": "processing",
-  "progress": 50,
+  "status": "running",
+  "progress": { "stage": "generating", "current": 2, "total": 5 },
   "outputFile": "voice_results/414620dcabed6c687c360e54940dd1f4.wav",
   "createdAt": "2026-07-21T11:35:55.000Z",
   "startedAt": "2026-07-21T11:35:56.000Z",
@@ -84,8 +84,9 @@ Check the status of a voice cloning job.
 ```
 
 #### Status Values
-- `pending`: Job is waiting in queue
-- `processing`: Job is being processed
+- `queued`: Job is waiting to be claimed (legacy clients may see `pending`)
+- `dispatched`: Job is reserved for a worker
+- `running`, `transcribing`, `generating`, `uploading`: Job is being processed (legacy clients may see `processing`)
 - `completed`: Job completed successfully
 - `failed`: Job failed (check error field)
 

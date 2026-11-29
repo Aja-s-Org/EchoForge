@@ -9,9 +9,9 @@ The API persists voice jobs through the `JobStore` interface in
 | `firestore`        | `FirestoreJobStore` | GCP                  |
 
 GCP sets `JOB_STORE=firestore`. Jobs live in the native Firestore `voice-jobs`
-collection with one document per job ID. The document contract is shared with
-the Python worker in [`docs/job-schema.json`](../../docs/job-schema.json);
-both TypeScript and Python tests validate against it.
+collection with one document per job ID. The document contract is defined in
+[`docs/job-schema.json`](../../docs/job-schema.json) and validated by the
+TypeScript tests. The Python worker added in #31 will use the same schema.
 
 ## Lifecycle
 
@@ -20,9 +20,13 @@ queued → dispatched → running → transcribing/generating/uploading → comp
 ```
 
 `claim(jobId, ownerId)` is atomic and moves a claimable job to `running` only.
-Two callers racing for the same job produce exactly one winner. Terminal jobs
-cannot be claimed. The current synchronous flow still uses `queued` → `running`;
-the queue dispatcher will add `dispatched` in a later PR.
+Two callers racing for the same job produce exactly one winner, so a rolling
+deploy cannot process the same job twice. Terminal jobs cannot be claimed. The
+current synchronous flow still uses `queued` → `running`; the queue dispatcher
+will add `dispatched` in a later PR.
+
+On startup, jobs left in `running` for longer than the inference timeout are
+marked `failed` and stop counting as active work.
 
 ## Expiry
 
