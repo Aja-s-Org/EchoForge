@@ -1,0 +1,32 @@
+# Job store for the stateless API. Created in PR #30; Pub/Sub and the Cloud Run
+# job are added in later PRs.
+resource "google_project_service" "firestore" {
+  project            = var.gcp_project_id
+  service            = "firestore.googleapis.com"
+  disable_on_destroy = false
+}
+
+resource "google_firestore_database" "voice_jobs" {
+  project     = var.gcp_project_id
+  name        = "(default)"
+  location_id = var.gcp_region
+  type        = "FIRESTORE_NATIVE"
+
+  depends_on = [google_project_service.firestore]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# Match the samples bucket's one-day lifecycle. The API sets the expiresAt
+# field on every job; TTL deletes the document after that timestamp.
+resource "google_firestore_field" "voice_jobs_ttl" {
+  project    = var.gcp_project_id
+  database   = google_firestore_database.voice_jobs.name
+  collection = var.firestore_collection
+  field      = "expiresAt"
+
+  # An empty block enables TTL on the configured field.
+  ttl_config {}
+}

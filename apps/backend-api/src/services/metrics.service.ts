@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DatabaseService } from './database.service';
+import { isRunningStatus } from '../jobs/job-store';
 
 export interface VoiceCloningMetrics {
   // Job statistics
@@ -60,7 +61,7 @@ export class MetricsService {
     try {
       // Get job statistics from database
       const allJobs = await this.databaseService.listJobs();
-      const activeJobs = allJobs.filter(job => job.status === 'pending' || job.status === 'processing');
+      const activeJobs = allJobs.filter(job => isRunningStatus(job.status));
       const completedJobs = allJobs.filter(job => job.status === 'completed');
       const failedJobs = allJobs.filter(job => job.status === 'failed');
       

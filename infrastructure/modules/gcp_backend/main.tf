@@ -10,11 +10,9 @@ resource "google_cloud_run_v2_service" "api" {
     # NEW: Tell Cloud Run to assume this specific identity!
     service_account = var.service_account_email
 
-    # Jobs are kept in memory and processed in the background after the API
-    # answers 202, so (until there is a database and a queue) the API must be
-    # a single instance that keeps its CPU between requests. Otherwise a status
-    # request can land on an instance that doesn't know the job, and background
-    # processing is throttled once the request ends.
+    # Jobs are now persisted in Firestore, but the synchronous flow still runs
+    # its background worker in-process. Keep one always-on instance until PR
+    # #32 moves execution to Pub/Sub and #33 scales the API to zero.
     scaling {
       min_instance_count = 1
       max_instance_count = 1
@@ -31,6 +29,18 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "ECHOFORGE_SAMPLES_BUCKET"
         value = var.bucket_name
+      }
+      env {
+        name  = "JOB_STORE"
+        value = "firestore"
+      }
+      env {
+        name  = "FIRESTORE_COLLECTION"
+        value = var.firestore_collection
+      }
+      env {
+        name  = "VOICE_JOB_TTL_MS"
+        value = tostring(var.voice_job_ttl_days * 24 * 60 * 60 * 1000)
       }
       env {
         name  = "VOICE_INFERENCE_URL"

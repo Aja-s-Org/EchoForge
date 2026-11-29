@@ -31,3 +31,15 @@ variable "voice_inference_timeout_seconds" {
   type        = number
   description = "How long the API waits for one clone; matches the inference service's request timeout"
 }
+
+variable "firestore_collection" {
+  type        = string
+  default     = "voice-jobs"
+  description = "Firestore collection holding voice job documents"
+}
+
+variable "voice_job_ttl_days" {
+  type        = number
+  default     = 1
+  description = "Retention passed to the API; Firestore TTL deletes expired documents"
+}

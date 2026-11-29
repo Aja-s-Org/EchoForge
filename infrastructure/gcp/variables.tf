@@ -70,3 +70,15 @@ variable "voice_inference_request_timeout_seconds" {
   type    = number
   default = 3600
 }
+
+variable "firestore_collection" {
+  type        = string
+  default     = "voice-jobs"
+  description = "Firestore collection holding voice job documents"
+}
+
+variable "voice_job_ttl_days" {
+  type        = number
+  default     = 1
+  description = "Retention for voice job documents; matches the samples bucket lifecycle"
+}

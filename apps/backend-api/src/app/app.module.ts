@@ -10,11 +10,16 @@ import { CleanupService } from '../services/cleanup.service';
 import { ErrorHandlerService } from '../services/error-handler.service';
 import { VoiceInferenceService } from '../services/voice-inference.service';
 import { AuthMiddleware } from '../middleware/auth.middleware';
+import { createJobStore, JOB_STORE } from '../jobs/job-store.factory';
 
 @Module({
   imports: [],
   controllers: [AppController, VoiceController, VoiceAdminController],
   providers: [
+    {
+      provide: JOB_STORE,
+      useFactory: () => createJobStore(),
+    },
     StorageService,
     VoiceService,
     DatabaseService,

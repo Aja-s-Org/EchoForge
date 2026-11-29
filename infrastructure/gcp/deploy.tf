@@ -10,6 +10,8 @@ module "gcp_api" {
   voice_inference_url   = module.gcp_voice_inference.url
 
   voice_inference_timeout_seconds = var.voice_inference_request_timeout_seconds
+  firestore_collection            = var.firestore_collection
+  voice_job_ttl_days              = var.voice_job_ttl_days
 }
 
 # The private F5-TTS service the API sends clone jobs to

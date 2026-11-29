@@ -33,3 +33,22 @@ resource "google_storage_bucket_iam_member" "voice_inference_models_reader" {
   role   = "roles/storage.objectViewer"
   member = "serviceAccount:${google_service_account.voice_inference_sa.email}"
 }
+
+# Both the API and the inference worker read and write job documents. The
+# worker needs access now so the shared collection exists before it gains the
+# Cloud Run job in a later PR.
+resource "google_project_iam_member" "backend_sa_firestore_user" {
+  project = var.gcp_project_id
+  role    = "roles/datastore.user"
+  member  = "serviceAccount:${google_service_account.backend_sa.email}"
+
+  depends_on = [google_firestore_database.voice_jobs]
+}
+
+resource "google_project_iam_member" "voice_inference_sa_firestore_user" {
+  project = var.gcp_project_id
+  role    = "roles/datastore.user"
+  member  = "serviceAccount:${google_service_account.voice_inference_sa.email}"
+
+  depends_on = [google_firestore_database.voice_jobs]
+}
