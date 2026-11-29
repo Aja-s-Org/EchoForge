@@ -1,3 +1,6 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { Agent } from 'undici';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VoiceInferenceError, VoiceInferenceService } from './voice-inference.service';
 
@@ -66,6 +69,7 @@ describe('VoiceInferenceService', () => {
     expect(init.method).toBe('POST');
     expect(init.headers).toEqual({});
     expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(init.dispatcher).toBeInstanceOf(Agent);
     const form = init.body as FormData;
     expect(form.get('text')).toBe('Hello there');
     expect(form.get('sample_transcript')).toBe('This is my voice.');
@@ -111,6 +115,55 @@ describe('VoiceInferenceService', () => {
 
     await expect(service.clone(request)).rejects.toThrow('Voice inference failed (503): Model is still loading');
     expect(cloneCalls()).toHaveLength(service.maxAttempts);
+  });
+
+  it('reuses one connection pool per timeout', async () => {
+    fetchMock.mockImplementation(async () => audioResponse());
+
+    await service.clone(request);
+    await service.clone(request);
+    vi.stubEnv('VOICE_INFERENCE_TIMEOUT_MS', '1200000');
+    await service.clone(request);
+
+    const [first, second, third] = cloneCalls().map(([, init]) => init.dispatcher);
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
+  });
+
+  describe('against a real HTTP server', () => {
+    let server: Server;
+    let respondAfterMs: number;
+
+    beforeEach(async () => {
+      vi.unstubAllGlobals(); // use the real fetch
+      respondAfterMs = 0;
+      server = createServer((req, res) => {
+        req.resume();
+        req.on('end', () =>
+          setTimeout(() => res.writeHead(200, { 'X-Sample-Rate': '24000' }).end('wav bytes'), respondAfterMs),
+        );
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      vi.stubEnv('VOICE_INFERENCE_URL', `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    });
+
+    afterEach(async () => {
+      await new Promise((resolve) => server.close(resolve));
+    });
+
+    it('sends the request through the connection pool with the configured timeouts', async () => {
+      respondAfterMs = 300;
+      vi.stubEnv('VOICE_INFERENCE_TIMEOUT_MS', '5000');
+
+      await expect(service.clone(request)).resolves.toEqual({ audio: Buffer.from('wav bytes'), sampleRate: 24000 });
+    });
+
+    it('gives up when no response headers arrive within the timeout', async () => {
+      respondAfterMs = 2000;
+      vi.stubEnv('VOICE_INFERENCE_TIMEOUT_MS', '200');
+
+      await expect(service.clone(request)).rejects.toThrow();
+    });
   });
 
   describe('with Google identity tokens', () => {

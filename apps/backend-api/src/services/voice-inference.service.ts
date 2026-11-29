@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { Agent } from 'undici';
 
 /**
  * Client for the voice inference service (apps/voice-inference), which runs
@@ -9,7 +10,9 @@ import { Injectable, Logger } from '@nestjs/common';
  *   service is private on Cloud Run), or `none`. Defaults to `gcp-id-token`
  *   when CLOUD_PROVIDER=gcp, otherwise `none`.
  * - VOICE_INFERENCE_TIMEOUT_MS: per-request timeout (default 10 minutes; CPU
- *   inference is slow).
+ *   inference is slow). It also sets the connection's headers and body
+ *   timeouts, because the service only answers once the whole WAV is ready and
+ *   fetch would otherwise give up after undici's default of 5 minutes.
  */
 
 export interface InferenceCloneRequest {
@@ -46,6 +49,7 @@ const TOKEN_EXPIRY_MARGIN_MS = 5 * 60 * 1000;
 export class VoiceInferenceService {
   private readonly logger = new Logger(VoiceInferenceService.name);
   private cachedToken?: { value: string; expiresAt: number };
+  private dispatcher?: { timeoutMs: number; agent: Agent };
 
   /** Attempts made while the service answers 503 (model still loading). */
   maxAttempts = 3;
@@ -82,7 +86,8 @@ export class VoiceInferenceService {
         body: this.buildForm(request),
         headers: await this.authHeaders(baseUrl),
         signal: AbortSignal.timeout(this.timeoutMs),
-      });
+        dispatcher: this.inferenceDispatcher(),
+      } as RequestInit);
 
       if (response.ok) {
         const sampleRate = Number(response.headers.get('x-sample-rate'));
@@ -104,6 +109,16 @@ export class VoiceInferenceService {
         response.status,
       );
     }
+  }
+
+  /** Connection pool whose headers and body timeouts match VOICE_INFERENCE_TIMEOUT_MS. */
+  private inferenceDispatcher(): Agent {
+    const timeoutMs = this.timeoutMs;
+    if (this.dispatcher?.timeoutMs !== timeoutMs) {
+      void this.dispatcher?.agent.close();
+      this.dispatcher = { timeoutMs, agent: new Agent({ headersTimeout: timeoutMs, bodyTimeout: timeoutMs }) };
+    }
+    return this.dispatcher.agent;
   }
 
   private buildForm(request: InferenceCloneRequest): FormData {
