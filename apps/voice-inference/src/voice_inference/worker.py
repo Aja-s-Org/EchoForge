@@ -163,12 +163,14 @@ def _execute_claimed_job(
                 raise ValueError("Voice sample exceeds the configured limit")
             sample_path.write_bytes(sample_bytes)
 
-            _set_stage(emitter, "transcribing")
+            supplied_transcript = str(current.get("sampleTranscript") or "").strip()
+            if not supplied_transcript:
+                _set_stage(emitter, "transcribing")
             # F5-TTS clips the reference to ~12 s; prepare the clip and its
             # transcript together so their lengths still match at inference.
             reference_path, reference_text = engine.prepare_reference(
                 sample_path,
-                str(current.get("sampleTranscript") or ""),
+                supplied_transcript,
                 current.get("language"),
             )
             if reference_text:

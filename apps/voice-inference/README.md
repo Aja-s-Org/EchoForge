@@ -26,9 +26,11 @@ One instance runs one clone at a time; CPU inference already uses every core.
 
 `python -m voice_inference.worker` claims the `JOB_ID` document with
 `CLOUD_RUN_EXECUTION` as `executionName`, then downloads the sample, clips it
-with F5-TTS's own preprocessing and transcribes that clip with Whisper when no
-`sampleTranscript` was supplied, generates the WAV and uploads it to the samples
-bucket. A lost claim publishes nothing and exits 0. The worker heartbeats
+with F5-TTS's own preprocessing and transcribes that clip once with Whisper when
+no `sampleTranscript` was supplied (honouring `language` without a second pass),
+generates the WAV and uploads it to the samples bucket. A supplied transcript
+skips Whisper and its `transcribing` event. A lost claim publishes nothing and
+exits 0. The worker heartbeats
 straight to Firestore every 30 seconds and publishes ordered events to
 `JOB_EVENTS_TOPIC` using `jobId` as the Pub/Sub ordering key.
 

@@ -186,6 +186,34 @@ def test_supplied_reference_text_is_kept_on_the_clipped_audio(
     assert f5.transcriptions == []
     assert f5.calls[0]["ref_file"].endswith("sample.clipped.wav")
     assert f5.calls[0]["ref_text"] == "User supplied."
+    # No Whisper runs, so there is no transcribing stage to report.
+    assert "transcribing" not in [event["type"] for event in fake_publisher.events]
+
+
+def test_language_transcribes_the_clip_once_in_the_worker(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+) -> None:
+    fake_store.update(worker_job["id"], {"language": "en"})
+
+    assert run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        engine_factory(worker_settings),
+    ) == 0
+
+    f5 = FakeF5TTS.instances[0]
+    assert len(f5.transcriptions) == 1
+    assert f5.transcriptions[0][0].endswith("sample.clipped.wav")
+    assert f5.transcriptions[0][1] == "en"
+    # The API always sets a language, so Whisper still runs for the event.
+    assert "transcribing" in [event["type"] for event in fake_publisher.events]
 
 
 def test_inference_failure_redacts_request_text_and_publishes_failed(
