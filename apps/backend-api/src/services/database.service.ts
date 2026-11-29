@@ -51,6 +51,13 @@ export class DatabaseService {
     return job;
   }
 
+  /** Atomically reserve a job for one worker. False means another owner won. */
+  async claimJob(jobId: string, ownerId: string): Promise<boolean> {
+    const claimed = await this.jobStore.claim(jobId, ownerId);
+    this.recordOperation('claimJob', claimed, 0, { jobId });
+    return claimed;
+  }
+
   async updateJob(
     jobId: string,
     updates: Partial<DatabaseVoiceCloningJob>

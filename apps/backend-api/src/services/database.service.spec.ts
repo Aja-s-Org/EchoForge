@@ -21,6 +21,11 @@ describe('DatabaseService', () => {
     expect((await store.get(created.id))!.id).toBe(created.id);
     expect((await database.getJob(created.id))!.status).toBe('queued');
 
+    // A second instance must not be able to claim the same job.
+    expect(await database.claimJob(created.id, 'instance-a')).toBe(true);
+    expect(await database.claimJob(created.id, 'instance-b')).toBe(false);
+    expect((await store.get(created.id))!.status).toBe('running');
+
     await database.updateJob(created.id, { status: 'completed' });
     expect((await store.get(created.id))!.status).toBe('completed');
 

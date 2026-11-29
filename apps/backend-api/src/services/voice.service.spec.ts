@@ -38,6 +38,8 @@ describe('VoiceService', () => {
   let voiceService: VoiceService;
   let storageService: StorageService;
   let voiceInference: VoiceInferenceService;
+  let databaseService: DatabaseService;
+  let store: InMemoryJobStore;
   let files: Map<string, Buffer>;
   const generatedAudio = wavFile(24000, 48000); // 2 seconds
 
@@ -59,12 +61,14 @@ describe('VoiceService', () => {
 
     voiceInference = {
       isConfigured: true,
+      timeoutMs: 10 * 60 * 1000,
       clone: vi.fn().mockResolvedValue({ audio: generatedAudio, sampleRate: 24000 }),
     } as unknown as VoiceInferenceService;
 
     // DatabaseService and MetricsService are in-memory, so use the real ones.
     // CleanupService starts a timer on construction, so it is stubbed.
-    const databaseService = new DatabaseService(new InMemoryJobStore());
+    store = new InMemoryJobStore();
+    databaseService = new DatabaseService(store);
     const metricsService = new MetricsService(databaseService);
     const cleanupService = { cleanupOldJobs: vi.fn().mockResolvedValue(0) } as unknown as CleanupService;
 
@@ -159,6 +163,42 @@ describe('VoiceService', () => {
       await waitForJob(second.jobId, 'completed');
 
       expect(voiceInference.clone).toHaveBeenCalledTimes(2);
+    });
+
+    it('skips a job claimed by another instance', async () => {
+      const job = await store.create({
+        ...request,
+        status: 'running',
+        executionName: 'other-instance',
+      });
+
+      await (voiceService as any).processJob(job.id);
+
+      expect(voiceInference.clone).not.toHaveBeenCalled();
+      expect((await store.get(job.id))!.executionName).toBe('other-instance');
+    });
+
+    it('fails running jobs older than the inference timeout on startup', async () => {
+      const stale = await store.create({ ...request, status: 'running' });
+      await store.update(stale.id, {
+        startedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+      });
+      const fresh = await store.create({ ...request, status: 'running' });
+
+      const restarted = new VoiceService(
+        storageService,
+        databaseService,
+        new MetricsService(databaseService),
+        { cleanupOldJobs: vi.fn().mockResolvedValue(0) } as unknown as CleanupService,
+        voiceInference,
+      );
+
+      await vi.waitFor(async () => {
+        expect((await store.get(stale.id))!.status).toBe('failed');
+      });
+      expect((await store.get(stale.id))!.error).toContain('inference timeout');
+      expect((await store.get(fresh.id))!.status).toBe('running');
+      expect(restarted).toBeDefined();
     });
   });
 

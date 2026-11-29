@@ -1,10 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { StorageService } from './storage.service';
 import { DatabaseService, DatabaseVoiceCloningJob } from './database.service';
 import { MetricsService } from './metrics.service';
 import { CleanupService } from './cleanup.service';
 import { VoiceInferenceService } from './voice-inference.service';
-import { VoiceJobStatus } from '../jobs/job-store';
+import { isRunningStatus, VoiceJobStatus } from '../jobs/job-store';
 
 // Re-export database interfaces for backwards compatibility
 export type VoiceCloningJob = DatabaseVoiceCloningJob;
@@ -39,6 +40,8 @@ export interface JobStatusResponse {
 @Injectable()
 export class VoiceService {
   private readonly logger = new Logger(VoiceService.name);
+  /** Identifies this API instance so an atomic claim cannot be stolen. */
+  private readonly instanceId = randomUUID();
   private processingQueue: string[] = [];
   private isProcessing = false;
   private requestTimestamps: Map<string, number[]> = new Map();
@@ -196,15 +199,17 @@ export class VoiceService {
       return;
     }
 
+    // Claim before doing any expensive work. During a rolling deploy the old
+    // and new revisions can both hold the same job in memory; only the owner
+    // returned by this atomic claim may call inference.
+    if (!(await this.databaseService.claimJob(jobId, this.instanceId))) {
+      this.logger.warn(`Skipping job ${jobId}: claimed by another instance`);
+      return;
+    }
+
     const startTime = Date.now();
-    
+
     try {
-      // Update job status to processing
-      await this.databaseService.updateJob(jobId, {
-        status: 'running',
-        startedAt: new Date(),
-      });
-      
       this.logger.log(`Processing job ${jobId}: downloading voice sample`);
       const voiceSample = await this.storageService.downloadFile(job.voiceSampleFile);
 
@@ -281,10 +286,8 @@ export class VoiceService {
   async getQueueStats() {
     const allJobs = await this.databaseService.listJobs();
     
-    const queuedJobs = allJobs.filter(j => j.status === 'queued').length;
-    const runningJobs = allJobs.filter(j =>
-      ['dispatched', 'running', 'transcribing', 'generating', 'uploading'].includes(j.status),
-    ).length;
+    const queuedJobs = allJobs.filter((job) => job.status === 'queued').length;
+    const runningJobs = allJobs.filter((job) => isRunningStatus(job.status)).length;
 
     return {
       totalJobs: allJobs.length,
@@ -312,6 +315,8 @@ export class VoiceService {
   }
 
   private async startBackgroundProcessing(): Promise<void> {
+    await this.failStaleRunningJobs();
+
     // Load pending jobs from database on startup
     const pendingJobs = await this.databaseService.listJobs({
       status: 'queued',
@@ -324,6 +329,30 @@ export class VoiceService {
     if (pendingJobs.length > 0 && !this.isProcessing) {
       this.logger.log(`Loaded ${pendingJobs.length} pending jobs from database`);
       this.processQueue();
+    }
+  }
+
+  /**
+   * A job left in `running` by an instance that died cannot be reclaimed by a
+   * new one: claim() only accepts queued/dispatched jobs. Fail jobs older than
+   * the inference timeout so they stop counting as active work.
+   */
+  private async failStaleRunningJobs(): Promise<void> {
+    const runningJobs = await this.databaseService.listJobs({ status: 'running' });
+    const cutoff = Date.now() - this.voiceInference.timeoutMs;
+
+    for (const job of runningJobs) {
+      const startedAt = job.startedAt ?? job.updatedAt ?? job.createdAt;
+      if (startedAt.getTime() > cutoff) {
+        continue;
+      }
+
+      await this.databaseService.updateJob(job.id, {
+        status: 'failed',
+        error: 'Marked failed on startup: inference timeout exceeded',
+        completedAt: new Date(),
+      });
+      this.logger.warn(`Marked stale job ${job.id} as failed after restart`);
     }
   }
 }

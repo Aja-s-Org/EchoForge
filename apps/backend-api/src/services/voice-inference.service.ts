@@ -69,7 +69,8 @@ export class VoiceInferenceService {
     return process.env['CLOUD_PROVIDER'] === 'gcp' ? 'gcp-id-token' : 'none';
   }
 
-  private get timeoutMs(): number {
+  /** Per-request timeout, also used to detect jobs abandoned by a dead instance. */
+  get timeoutMs(): number {
     const value = Number(process.env['VOICE_INFERENCE_TIMEOUT_MS']);
     return Number.isFinite(value) && value > 0 ? value : 10 * 60 * 1000;
   }
