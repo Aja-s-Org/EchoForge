@@ -51,7 +51,7 @@ Response (201 Created):
   "fileName": "uploads/1730000000000-audio.wav",
   "uploadHeaders": {
     "Content-Type": "audio/wav",
-    "x-goog-content-length-range": "0,52428800"
+    "x-goog-content-length-range": "1,52428800"
   },
   "method": "PUT",
   "expiresAt": "2026-11-29T12:05:00.000Z"
@@ -62,7 +62,8 @@ Response (201 Created):
 - `uploadHeaders` are the **exact** headers the client must send. Do not add,
   remove, or change them before the upload.
 - On GCS the upload is a `PUT` with the signed `x-goog-content-length-range`
-  header; storage rejects a body outside `0,VOICE_SAMPLE_MAX_BYTES`.
+  header; storage rejects an empty body or a body outside
+  `1,VOICE_SAMPLE_MAX_BYTES`.
 - On AWS S3 a presigned PUT cannot enforce a size range, so the response uses
   `method: "POST"`, `uploadUrl`, and `uploadFields` for a multipart form POST
   with a `content-length-range` policy condition. Send every returned field
@@ -109,6 +110,7 @@ Queue the clone job using the `fileName` returned in step 1.
 Before queuing, the API checks the stored object:
 
 - missing object → **422 Unprocessable Entity**
+- empty object → **422 Unprocessable Entity**
 - object larger than `VOICE_SAMPLE_MAX_BYTES` → **413 Payload Too Large**
 - content type not in the allowed list → **422 Unprocessable Entity**
 
@@ -125,9 +127,10 @@ Response (202 Accepted):
 `sampleTranscript` is optional. F5-TTS uses only about the first 12 seconds of
 the reference audio. If a sample longer than 12 seconds includes a
 `sampleTranscript`, the inference worker **drops that transcript with a warning**
-and transcribes the clipped audio instead. Supplying a transcript is only
-appropriate for samples of roughly 12 seconds or less; long samples without a
-transcript work normally.
+and transcribes the clipped audio instead. This drop is only recorded in the
+worker log; the API response does not flag that the supplied transcript was
+ignored. Supplying a transcript is only appropriate for samples of roughly 12
+seconds or less; long samples without a transcript work normally.
 
 ### 4. `GET /voice/jobs/{jobId}`
 
@@ -147,7 +150,9 @@ internal `outputFile`:
 ```
 
 `downloadUrl` expires 15 minutes after it is generated. It is signed with
-`response-content-disposition: attachment; filename="<jobId>.wav"`.
+`response-content-disposition: attachment; filename="<jobId>.wav"`. If signing
+is temporarily unavailable, the status response omits `downloadUrl` and
+`expiresAt`; retry the status read or call `/voice/results/{jobId}`.
 
 Status values: `queued`, `dispatched`, `running`, `transcribing`, `generating`,
 `uploading`, `completed`, `failed`.
@@ -165,8 +170,8 @@ Either open `downloadUrl` from the status response, or call
 ```
 
 The results endpoint no longer streams the WAV through the API; follow the
-signed URL directly. A missing job returns **404**, and an unfinished job
-returns **400**.
+signed URL directly. A missing job returns **404**, an unfinished job returns
+**400**, and a temporary signing failure returns **503**.
 
 ## Convenience path: `POST /voice/clone-with-upload`
 

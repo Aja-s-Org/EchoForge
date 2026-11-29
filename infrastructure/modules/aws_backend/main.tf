@@ -33,24 +33,24 @@ resource "aws_ecs_task_definition" "app" {
   execution_role_arn       = aws_iam_role.ecs_execution_role.arn
 
   # NEW: The application role (talking to S3)
-  task_role_arn            = var.task_role_arn
+  task_role_arn = var.task_role_arn
 
   container_definitions = jsonencode([{
     name  = var.app_name
     image = var.docker_image
-    
+
     # Here is where the bucket variable gets injected into your app!
     environment = [
       { name = "CLOUD_PROVIDER", value = "aws" },
       { name = "ECHOFORGE_SAMPLES_BUCKET", value = var.bucket_name },
       { name = "VOICE_SAMPLE_MAX_BYTES", value = tostring(var.voice_sample_max_bytes) }
     ]
-    
+
     portMappings = [{
       containerPort = 3000
       hostPort      = 3000
     }]
-    
+
     logConfiguration = {
       logDriver = "awslogs"
       options = {

@@ -8,7 +8,7 @@ variable "aws_region" {
 }
 
 variable "aws_docker_image" {
-  type = string
+  type        = string
   description = "The URI of the Docker image from ECR"
 }
 

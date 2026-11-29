@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { UnprocessableEntityException } from '@nestjs/common';
+import {
+  ServiceUnavailableException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import { VoiceController } from './voice.controller';
 import { VoiceService } from '../services/voice.service';
 import { ErrorHandlerService } from '../services/error-handler.service';
@@ -160,6 +163,15 @@ describe('VoiceController', () => {
 
       expect(voiceService.getResultDownload).toHaveBeenCalledWith('test-job-id');
       expect(result).toEqual(signed);
+    });
+
+    it('passes a signing failure through as 503 instead of remapping it to 401', async () => {
+      const error = new ServiceUnavailableException('Result download is temporarily unavailable');
+      vi.mocked(voiceService.getResultDownload).mockRejectedValue(error);
+
+      await expect(
+        voiceController.downloadResult({ jobId: 'test-job-id' }),
+      ).rejects.toBe(error);
     });
 
     it('should handle job not completed errors', async () => {
