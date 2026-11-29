@@ -38,6 +38,10 @@ variable "voice_inference_model_prefix" {
 #   8 vCPU: 229 s per clone (250 s with Whisper), 1.4x faster for 2x the CPU
 #   memory: 5.6 GiB peak with F5-TTS and Whisper loaded, on either
 #
+# Cloud Run keeps the container filesystem in memory, so the ~3 GB of models
+# copied to /models at startup count against the memory limit as well: 8 GiB
+# ran out (signal 9) as soon as Whisper loaded. 16 GiB is the most 4 vCPU allows.
+#
 # 4 vCPU is the cheaper option per clone; 8 vCPU (Cloud Run's maximum) gives
 # lower latency. Generation runs at about 20x real time on 4 vCPU, so the
 # request timeout covers roughly 3 minutes of generated speech.
@@ -48,7 +52,7 @@ variable "voice_inference_cpu" {
 
 variable "voice_inference_memory" {
   type    = string
-  default = "8Gi"
+  default = "16Gi"
 }
 
 variable "voice_inference_min_instances" {
