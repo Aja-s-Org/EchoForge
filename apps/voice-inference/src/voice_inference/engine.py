@@ -7,9 +7,11 @@ import io
 import logging
 import os
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Iterable, Protocol
 
 import numpy as np
 
@@ -22,12 +24,16 @@ class EngineNotReadyError(RuntimeError):
     """Raised when a clone is requested before the model has loaded."""
 
 
+ProgressCallback = Callable[[int, int], None]
+
+
 @dataclass(frozen=True)
 class CloneRequest:
     sample_path: Path
     text: str
     sample_transcript: str | None = None
     speed: float = 1.0
+    progress: ProgressCallback | None = None
 
 
 @dataclass(frozen=True)
@@ -42,7 +48,27 @@ class Engine(Protocol):
 
     def load(self) -> None: ...
 
+    def transcribe(self, sample_path: Path, language: str | None = None) -> str: ...
+
     def clone(self, request: CloneRequest) -> CloneResult: ...
+
+
+class ProgressHook:
+    """Minimal ``progress.tqdm`` object understood by pinned F5-TTS."""
+
+    def __init__(self, callback: ProgressCallback) -> None:
+        self._callback = callback
+
+    def tqdm(self, iterable: Iterable[Any]) -> Iterable[Any]:
+        try:
+            total = len(iterable)  # type: ignore[arg-type]
+        except TypeError:
+            total = 0
+        delivered = 0
+        for item in iterable:
+            delivered += 1
+            self._callback(delivered, total)
+            yield item
 
 
 def _quiet(*_args: Any, **_kwargs: Any) -> None:
@@ -80,9 +106,20 @@ class F5Engine:
 
         # PyTorch starts one thread per visible core, but a container's CPU limit
         # can be far below the host's core count; extra threads only contend.
+        # TORCH_NUM_THREADS is set to the job's vCPU count by Terraform.
         threads = cpu_limit()
         torch.set_num_threads(threads)
         logger.info("Using %d CPU threads", threads)
+
+        # Pinned F5-TTS 1.1.23 uses an unbounded ThreadPoolExecutor for text
+        # chunks (utils_infer.py:546). Bound it to the vCPU count so a 5000-char
+        # request cannot create hundreds of contending inference threads.
+        try:
+            from f5_tts.infer import utils_infer
+
+            utils_infer.ThreadPoolExecutor = partial(ThreadPoolExecutor, max_workers=threads)
+        except ImportError:
+            pass
 
         logger.info("Loading %s from %s", settings.f5_model, settings.ckpt_file)
         self._tts = F5TTS(
@@ -94,6 +131,17 @@ class F5Engine:
         )
         logger.info("Model loaded")
 
+    def transcribe(self, sample_path: Path, language: str | None = None) -> str:
+        """Transcribe the sample with Whisper before F5-TTS runs."""
+        if self._tts is None:
+            raise EngineNotReadyError("Model is still loading")
+        with self._lock:
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    return str(self._tts.transcribe(str(sample_path), language)).strip()
+            finally:
+                _clear_reference_caches()
+
     def clone(self, request: CloneRequest) -> CloneResult:
         if self._tts is None:
             raise EngineNotReadyError("Model is still loading")
@@ -103,14 +151,17 @@ class F5Engine:
                 # keep request text out of the logs. Only one clone runs at a
                 # time, so swapping the process-wide stdout here is safe.
                 with contextlib.redirect_stdout(io.StringIO()):
-                    audio, sample_rate, _spectrogram = self._tts.infer(
-                        ref_file=str(request.sample_path),
+                    arguments: dict[str, Any] = {
+                        "ref_file": str(request.sample_path),
                         # An empty transcript makes F5-TTS transcribe the sample with Whisper.
-                        ref_text=request.sample_transcript or "",
-                        gen_text=request.text,
-                        speed=request.speed,
-                        show_info=_quiet,
-                    )
+                        "ref_text": request.sample_transcript or "",
+                        "gen_text": request.text,
+                        "speed": request.speed,
+                        "show_info": _quiet,
+                    }
+                    if request.progress is not None:
+                        arguments["progress"] = ProgressHook(request.progress)
+                    audio, sample_rate, _spectrogram = self._tts.infer(**arguments)
             finally:
                 _clear_reference_caches()
         return CloneResult(audio=np.asarray(audio, dtype=np.float32), sample_rate=int(sample_rate))

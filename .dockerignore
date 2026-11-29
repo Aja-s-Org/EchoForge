@@ -11,6 +11,7 @@
 !dist/third_party/f5-tts/wheel/
 !apps/voice-inference/requirements.txt
 !apps/voice-inference/src/
+!docs/
 
 # Never send Python caches
 **/__pycache__

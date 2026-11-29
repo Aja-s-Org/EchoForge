@@ -21,6 +21,8 @@ RUN --mount=type=bind,source=dist/third_party/f5-tts/wheel,target=/tmp/f5-tts-wh
     -r requirements.txt /tmp/f5-tts-wheel/*.whl
 
 COPY apps/voice-inference/src ./src
+# Shared job/event schemas are validated by both the API and the worker.
+COPY docs ./docs
 
 # Model files are copied from MODEL_BUCKET into MODEL_DIR at startup; nothing
 # is downloaded from Hugging Face at runtime.
@@ -31,6 +33,7 @@ ENV PYTHONPATH=/app/src \
   PYTHONUNBUFFERED=1 \
   MODEL_DIR=/models \
   HF_HUB_OFFLINE=1 \
+  TRANSFORMERS_OFFLINE=1 \
   PORT=8080
 USER app
 

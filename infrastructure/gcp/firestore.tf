@@ -1,5 +1,5 @@
-# Job store for the stateless API. Created in PR #30; Pub/Sub and the Cloud Run
-# job are added in later PRs.
+# Job store for the stateless API and the Cloud Run worker. The Pub/Sub topic
+# and worker job are in job-events.tf and voice-job.tf; #32 adds the dispatcher.
 resource "google_project_service" "firestore" {
   project            = var.gcp_project_id
   service            = "firestore.googleapis.com"

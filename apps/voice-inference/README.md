@@ -1,6 +1,6 @@
 # voice-inference
 
-A small Python service that runs [F5-TTS](https://github.com/SWivid/F5-TTS) voice cloning on CPU behind an HTTP API. `backend-api` sends it clone jobs; it isn't meant to be public.
+A small Python service that runs [F5-TTS](https://github.com/SWivid/F5-TTS) voice cloning on CPU behind an HTTP API. The same image also contains a Cloud Run job entrypoint that runs one clone per execution. `backend-api` sends it clone jobs; the HTTP service isn't meant to be public.
 
 ## API
 
@@ -22,6 +22,21 @@ Errors: `400` for invalid input, `413` for an oversized sample, `422` for missin
 
 One instance runs one clone at a time; CPU inference already uses every core.
 
+## Cloud Run job
+
+`python -m voice_inference.worker` claims the `JOB_ID` document with
+`CLOUD_RUN_EXECUTION` as `executionName`, then downloads the sample, optionally
+transcribes it with Whisper, generates the WAV and uploads it to the samples
+bucket. A lost claim publishes nothing and exits 0. The worker heartbeats
+straight to Firestore every 30 seconds and publishes ordered events to
+`JOB_EVENTS_TOPIC` using `jobId` as the Pub/Sub ordering key.
+
+Events use [`docs/job-event-schema.json`](../../docs/job-event-schema.json) and
+the job document uses [`docs/job-schema.json`](../../docs/job-schema.json).
+Request text is never logged or written into event errors. Terminal events are
+awaited with retries; if Pub/Sub is still down, the final status is written
+directly to the store.
+
 ## Model files
 
 At startup the service copies everything under `MODEL_BUCKET` into `MODEL_DIR` (skipping files that are already there with the same size), then loads the model. Nothing is downloaded from Hugging Face at runtime (`HF_HUB_OFFLINE=1` in the image), so the bucket must contain:
@@ -34,6 +49,26 @@ vocos/pytorch_model.bin
 huggingface/               Hugging Face cache with openai/whisper-large-v3-turbo,
                            used when a request has no sample_transcript
 ```
+
+Both the HTTP service and the worker only read these files after staging, so a
+read-only Cloud Storage FUSE mount at `/models` works with `MODEL_BUCKET` unset.
+The Terraform job currently copies the bucket into the container at startup;
+`HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` prevent network lookups either
+way.
+
+Local comparison in the built image (4 vCPU / 16 GiB, staged models, one clone
+with Whisper transcription), seconds:
+
+| Model access | Stage | Load | Transcribe | Generate | Peak memory |
+|---|---:|---:|---:|---:|---:|
+| Copy at startup | 24.4 | 6.6 | 18.6 | 68.4 | 6.54 GiB |
+| Mounted read-only tree | 0 | 10.7 | 21.7 | 68.1 | 6.54 GiB |
+
+The mounted run used a local bind mount, not GCS FUSE: it is an optimistic proxy
+for a warm FUSE cache and does not include Cloud Storage network latency. It is
+about 18 s faster end to end locally, but the copy-at-startup path is retained
+until the real FUSE mount is measured on GCP; both paths produce the same peak
+memory.
 
 `models.json` pins each of these to a Hugging Face commit. To fill a bucket:
 
@@ -54,6 +89,16 @@ This downloads about 3 GB into `dist/models-staging`, arranges it in the layout 
 | `MAX_SAMPLE_BYTES` | `10485760` | Largest accepted voice sample. |
 | `MAX_TEXT_CHARS` | `5000` | Longest accepted text. |
 | `PORT` | `8080` | HTTP port (Cloud Run sets this). |
+| `JOB_ID` | none | Worker only: job document to claim. |
+| `CLOUD_RUN_EXECUTION` | none | Worker only: claim owner; `VOICE_JOB_EXECUTION_NAME` works locally. |
+| `GOOGLE_CLOUD_PROJECT` | none | Project hosting Firestore and Pub/Sub. |
+| `FIRESTORE_COLLECTION` | `voice-jobs` | Job document collection. |
+| `JOB_EVENTS_TOPIC` | `job-events` | Pub/Sub topic for ordered progress events. |
+| `ECHOFORGE_SAMPLES_BUCKET` | none | Bucket holding samples and `voice_results/`. |
+| `JOB_STORE` | `firestore` | `memory` is available for local runs. |
+| `VOICE_JOB_HEARTBEAT_SECONDS` | `30` | Direct-to-store heartbeat interval. |
+| `JOB_EVENT_MIN_INTERVAL_SECONDS` | `3` | Minimum gap between generation events. |
+| `TORCH_NUM_THREADS` | CPU limit | Set to the Cloud Run job's vCPU count. |
 
 ## F5-TTS version
 
