@@ -21,21 +21,8 @@ resource "google_storage_bucket_iam_member" "storage_admin" {
   member = "serviceAccount:${google_service_account.backend_sa.email}"
 }
 
-# 3. Identity for the voice inference service: it only reads model files.
-resource "google_service_account" "voice_inference_sa" {
-  account_id   = "echoforge-inference-sa"
-  display_name = "EchoForge Voice Inference Identity"
-  description  = "Used by the voice inference Cloud Run service to read model files"
-}
-
-resource "google_storage_bucket_iam_member" "voice_inference_models_reader" {
-  bucket = google_storage_bucket.models.name
-  role   = "roles/storage.objectViewer"
-  member = "serviceAccount:${google_service_account.voice_inference_sa.email}"
-}
-
-# 4. The Cloud Run job has its own identity. The HTTP service must not inherit
-# sample, Firestore or Pub/Sub permissions just because it shares an image.
+# 3. The Cloud Run job has its own identity; it only receives the permissions
+# it needs to run one clone per execution.
 resource "google_service_account" "voice_clone_sa" {
   account_id   = "echoforge-voice-clone-sa"
   display_name = "EchoForge Voice Clone Job Identity"
@@ -79,7 +66,7 @@ resource "google_project_iam_member" "voice_clone_sa_firestore_user" {
   depends_on = [google_firestore_database.voice_jobs]
 }
 
-# 5. Pub/Sub uses this identity to mint the OIDC token attached to push
+# 4. Pub/Sub uses this identity to mint the OIDC token attached to push
 # requests. Cloud Scheduler has its own identity so its calls are auditable and
 # can be rotated independently.
 resource "google_service_account" "push_sa" {

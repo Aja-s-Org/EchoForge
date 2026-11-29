@@ -1,20 +1,16 @@
 # To deploy to GCP
 module "gcp_api" {
-  source       = "../modules/gcp_backend"
-  app_name     = var.app_name
-  docker_image = var.gcp_docker_image
-  bucket_name  = google_storage_bucket.samples.name
-  gcp_region   = var.gcp_region
-  # NEW: Pass the Service Account email into the module
+  source                = "../modules/gcp_backend"
+  app_name              = var.app_name
+  docker_image          = var.gcp_docker_image
+  bucket_name           = google_storage_bucket.samples.name
+  gcp_region            = var.gcp_region
   service_account_email = google_service_account.backend_sa.email
-  voice_inference_url   = module.gcp_voice_inference.url
-
-  voice_inference_timeout_seconds = var.voice_inference_request_timeout_seconds
-  firestore_collection            = var.firestore_collection
-  voice_job_ttl_days              = var.voice_job_ttl_days
-  gcp_project_id                  = var.gcp_project_id
-  clone_jobs_topic                = google_pubsub_topic.clone_jobs.name
-  voice_clone_job_name            = google_cloud_run_v2_job.voice_clone.name
+  firestore_collection  = var.firestore_collection
+  voice_job_ttl_days    = var.voice_job_ttl_days
+  gcp_project_id        = var.gcp_project_id
+  clone_jobs_topic      = google_pubsub_topic.clone_jobs.name
+  voice_clone_job_name  = google_cloud_run_v2_job.voice_clone.name
   internal_service_accounts = join(",", [
     google_service_account.push_sa.email,
     google_service_account.scheduler_sa.email,
@@ -23,32 +19,8 @@ module "gcp_api" {
   voice_job_republish_after_ms = var.voice_job_republish_after_ms
 }
 
-# The private F5-TTS service the API sends clone jobs to
-module "gcp_voice_inference" {
-  source                   = "../modules/gcp_voice_inference"
-  app_name                 = var.app_name
-  gcp_region               = var.gcp_region
-  docker_image             = var.gcp_voice_inference_image
-  service_account_email    = google_service_account.voice_inference_sa.email
-  invoker_service_accounts = { api = google_service_account.backend_sa.email }
-  model_bucket_name        = google_storage_bucket.models.name
-  model_prefix             = var.voice_inference_model_prefix
-  cpu                      = var.voice_inference_cpu
-  memory                   = var.voice_inference_memory
-  min_instances            = var.voice_inference_min_instances
-  max_instances            = var.voice_inference_max_instances
-  request_timeout_seconds  = var.voice_inference_request_timeout_seconds
-
-  # The service reads the models at startup, so it needs the read access first.
-  depends_on = [google_storage_bucket_iam_member.voice_inference_models_reader]
-}
-
 output "api_url" {
   value = module.gcp_api.api_url
-}
-
-output "voice_inference_url" {
-  value = module.gcp_voice_inference.url
 }
 
 output "voice_inference_model_bucket" {
