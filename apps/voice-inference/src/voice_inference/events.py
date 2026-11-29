@@ -75,12 +75,24 @@ class PubSubJobEventPublisher:
 
     def publish(self, event: JobEvent) -> None:
         payload = json.dumps(event, separators=(",", ":"), sort_keys=True).encode("utf-8")
-        future = self._publisher.publish(
-            self._topic_path,
-            data=payload,
-            ordering_key=event["jobId"],
-        )
-        future.result(timeout=self._timeout)
+        ordering_key = event["jobId"]
+        try:
+            future = self._publisher.publish(
+                self._topic_path,
+                data=payload,
+                ordering_key=ordering_key,
+            )
+            future.result(timeout=self._timeout)
+        except Exception:
+            # A failed ordered publish pauses the key in the client until it
+            # is resumed; otherwise every later event for the job is blocked.
+            resume = getattr(self._publisher, "resume_publish", None)
+            if callable(resume):
+                try:
+                    resume(self._topic_path, ordering_key)
+                except Exception:
+                    logger.error("Could not resume Pub/Sub ordering key for job %s", ordering_key)
+            raise
 
     def close(self) -> None:
         self._publisher.stop()
@@ -90,6 +102,7 @@ def create_event_publisher(
     env: Mapping[str, str] | None = None,
     *,
     client: Any = None,
+    credentials: Any = None,
 ) -> JobEventPublisher:
     import os
 
@@ -98,6 +111,18 @@ def create_event_publisher(
     topic = env.get("JOB_EVENTS_TOPIC") or "job-events"
     if not project and not topic.startswith("projects/"):
         raise ValueError("GOOGLE_CLOUD_PROJECT is required to publish job events")
+    if client is None:
+        from google.cloud import pubsub_v1
+        from google.cloud.pubsub_v1.types import PublisherOptions
+
+        options = PublisherOptions(enable_message_ordering=True)
+        client = (
+            pubsub_v1.PublisherClient(
+                credentials=credentials, publisher_options=options
+            )
+            if credentials is not None
+            else pubsub_v1.PublisherClient(publisher_options=options)
+        )
     return PubSubJobEventPublisher(project or "", topic, client=client)
 
 
@@ -107,8 +132,8 @@ class EventEmitter:
     Non-terminal events are fire-and-forget from the generation thread: they
     are queued onto a single publisher worker, so ordering is preserved but
     inference never waits for Pub/Sub. Terminal events are awaited with a few
-    retries so a final status can be written straight to the store if Pub/Sub
-    is still unavailable.
+    retries; their boolean result tells the worker whether the final status
+    must be written straight to the store.
     """
 
     def __init__(
@@ -141,9 +166,16 @@ class EventEmitter:
         terminal: bool = False,
         throttled: bool = False,
         **fields: Any,
-    ) -> JobEvent | None:
+    ) -> bool:
+        """Return whether the event was published (or queued for progress).
+
+        Progress events are fire-and-forget, so ``True`` means they were
+        accepted onto the publisher thread; terminal events are awaited, so
+        their result is the real publish outcome used for the Firestore
+        fallback.
+        """
         if throttled and not self._allow_progress():
-            return None
+            return False
 
         with self._lock:
             self._seq += 1
@@ -156,18 +188,17 @@ class EventEmitter:
             self._publish_with_retries, event, self._attempts if terminal else 1
         )
         if terminal:
-            future.result()
-        else:
-            future.add_done_callback(
-                lambda done: logger.error(
-                    "Progress event %d for job %s could not be published",
-                    event["seq"],
-                    self._job_id,
-                )
-                if done.exception()
-                else None
+            return future.result()
+        future.add_done_callback(
+            lambda done: logger.error(
+                "Progress event %d for job %s could not be published",
+                event["seq"],
+                self._job_id,
             )
-        return event
+            if done.exception()
+            else None
+        )
+        return True
 
     def close(self) -> None:
         """Wait for queued progress events, then release the publisher."""

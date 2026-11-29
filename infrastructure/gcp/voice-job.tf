@@ -6,7 +6,7 @@ resource "google_cloud_run_v2_job" "voice_clone" {
 
   template {
     template {
-      service_account = google_service_account.voice_inference_sa.email
+      service_account = google_service_account.voice_clone_sa.email
       max_retries     = 0
       timeout         = "${var.voice_job_task_timeout_seconds}s"
 
@@ -77,8 +77,9 @@ resource "google_cloud_run_v2_job" "voice_clone" {
 
   depends_on = [
     google_firestore_database.voice_jobs,
-    google_project_iam_member.voice_inference_sa_firestore_user,
-    google_pubsub_topic_iam_member.voice_inference_publisher,
-    google_storage_bucket_iam_member.voice_inference_samples_admin,
+    google_project_iam_member.voice_clone_sa_firestore_user,
+    google_pubsub_topic_iam_member.voice_clone_publisher,
+    google_storage_bucket_iam_member.voice_clone_samples_viewer,
+    google_storage_bucket_iam_member.voice_clone_samples_creator,
   ]
 }
