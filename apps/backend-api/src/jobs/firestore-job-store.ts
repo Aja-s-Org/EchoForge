@@ -190,7 +190,9 @@ export class FirestoreJobStore implements JobStore {
         return { outcome: 'already-active', job };
       }
 
-      const slots = this.deserializeSlots(await transaction.get(this.slotRef()));
+      const slots = this.deserializeSlots(
+        await transaction.get(this.slotRef())
+      );
       const others = Object.keys(slots).filter((id) => id !== input.jobId);
       if (others.length >= input.maxConcurrent) {
         return { outcome: 'at-cap', job };
@@ -207,7 +209,12 @@ export class FirestoreJobStore implements JobStore {
       transaction.update(ref, this.serializePatch(patch));
       this.writeSlots(transaction, slots);
 
-      const updated: VoiceJob = { ...job, ...patch, id: job.id, createdAt: job.createdAt };
+      const updated: VoiceJob = {
+        ...job,
+        ...patch,
+        id: job.id,
+        createdAt: job.createdAt,
+      };
       return { outcome: 'reserved', job: updated };
     });
   }
@@ -243,10 +250,7 @@ export class FirestoreJobStore implements JobStore {
   async applyEvent(event: JobEvent): Promise<EventApplication> {
     const ref = this.collection.doc(event.jobId);
     return this.firestore.runTransaction(async (transaction) => {
-      const [jobSnapshot, slotSnapshot] = await Promise.all([
-        transaction.get(ref),
-        transaction.get(this.slotRef()),
-      ]);
+      const jobSnapshot = await transaction.get(ref);
       if (!jobSnapshot.exists) return { outcome: 'not-found' };
 
       const job = this.deserializeDocument(jobSnapshot);
@@ -254,13 +258,19 @@ export class FirestoreJobStore implements JobStore {
       if (!transition) {
         let reason: EventApplication['reason'];
         if (isTerminalStatus(job.status)) reason = 'terminal';
-        else if (job.executionName !== event.executionName) reason = 'execution-mismatch';
+        else if (job.executionName !== event.executionName)
+          reason = 'execution-mismatch';
         else reason = 'stale';
         return { outcome: 'ignored', reason, job };
       }
 
+      // Progress events must not contend with dispatchers for the single slots
+      // document. Only terminal events need to read it, before any write.
+      const slotSnapshot = transition.releaseSlot
+        ? await transaction.get(this.slotRef())
+        : undefined;
       transaction.update(ref, this.serializePatch(transition.patch));
-      if (transition.releaseSlot) {
+      if (slotSnapshot) {
         const slots = this.deserializeSlots(slotSnapshot);
         delete slots[event.jobId];
         this.writeSlots(transaction, slots);
@@ -277,13 +287,19 @@ export class FirestoreJobStore implements JobStore {
   }
 
   async findSweepCandidates(cutoffs: SweepCutoffs): Promise<SweepCandidates> {
-    const [runningSnapshot, dispatchedSnapshot, queuedSnapshot] = await Promise.all([
-      this.collection
-        .where('status', 'in', ['running', 'transcribing', 'generating', 'uploading'])
-        .get(),
-      this.collection.where('status', '==', 'dispatched').get(),
-      this.collection.where('status', '==', 'queued').get(),
-    ]);
+    const [runningSnapshot, dispatchedSnapshot, queuedSnapshot] =
+      await Promise.all([
+        this.collection
+          .where('status', 'in', [
+            'running',
+            'transcribing',
+            'generating',
+            'uploading',
+          ])
+          .get(),
+        this.collection.where('status', '==', 'dispatched').get(),
+        this.collection.where('status', '==', 'queued').get(),
+      ]);
 
     return {
       staleRunning: runningSnapshot.docs
@@ -415,7 +431,12 @@ export class FirestoreJobStore implements JobStore {
 
       let freed = 0;
       jobSnapshots.forEach((snapshot, index) => {
-        if (snapshot.exists && isTerminalStatus(this.deserializeDocument(snapshot).status)) {
+        // A TTL-deleted job no longer has a document, but it can still hold a
+        // slot. Free those entries as well as terminal jobs.
+        if (
+          !snapshot.exists ||
+          isTerminalStatus(this.deserializeDocument(snapshot).status)
+        ) {
           delete slots[ids[index]!];
           freed += 1;
         }
@@ -426,10 +447,14 @@ export class FirestoreJobStore implements JobStore {
   }
 
   private slotRef(): DocumentReference {
-    return this.firestore.collection(JOB_SLOTS_COLLECTION).doc(JOB_SLOTS_DOCUMENT);
+    return this.firestore
+      .collection(JOB_SLOTS_COLLECTION)
+      .doc(JOB_SLOTS_DOCUMENT);
   }
 
-  private deserializeSlots(snapshot: DocumentSnapshot): Record<string, JobSlot> {
+  private deserializeSlots(
+    snapshot: DocumentSnapshot
+  ): Record<string, JobSlot> {
     const data = snapshot.data();
     const entries = this.deserializeValue(data?.['entries']) as
       | Record<string, JobSlot>
@@ -449,8 +474,14 @@ export class FirestoreJobStore implements JobStore {
     return { entries };
   }
 
-  private writeSlots(transaction: Transaction, slots: Record<string, JobSlot>): void {
-    transaction.set(this.slotRef(), this.serializeSlots(slots), { merge: true });
+  private writeSlots(
+    transaction: Transaction,
+    slots: Record<string, JobSlot>
+  ): void {
+    // Every caller has just read this document in the same transaction. Replace
+    // it wholesale so dropped entries are really removed; a merged set would
+    // leave stale keys behind until the last slot is released.
+    transaction.set(this.slotRef(), this.serializeSlots(slots));
   }
 
   private removeSlot(

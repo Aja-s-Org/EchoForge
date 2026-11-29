@@ -27,7 +27,7 @@ describe('JobSweepService', () => {
     });
     const staleQueued = await store.create({
       ...newJob,
-      lastQueuedPublishAt: new Date(Date.now() - 10 * 60 * 1000),
+      lastQueuedPublishAt: new Date(Date.now() - 40 * 60 * 1000),
     });
     const terminal = await store.create(newJob);
     await store.reserveDispatch({
@@ -36,6 +36,13 @@ describe('JobSweepService', () => {
       leaseUntil: new Date(Date.now() + 60_000),
     });
     await store.update(terminal.id, { status: 'completed' });
+    const deleted = await store.create(newJob);
+    await store.reserveDispatch({
+      jobId: deleted.id,
+      maxConcurrent: 4,
+      leaseUntil: new Date(Date.now() + 60_000),
+    });
+    await store.delete(deleted.id);
 
     const summary = await sweep.run();
 
@@ -43,11 +50,13 @@ describe('JobSweepService', () => {
       failedStaleRunning: 1,
       requeuedExpired: 1,
       republishedQueued: 1,
-      freedTerminalSlots: 1,
+      freedTerminalSlots: 2,
     });
     expect((await store.get(stale.id))!.error).toBe('Job heartbeat timed out');
     expect((await store.get(expired.id))!.status).toBe('queued');
-    expect((await store.get(staleQueued.id))!.lastQueuedPublishAt).toBeDefined();
+    expect(
+      (await store.get(staleQueued.id))!.lastQueuedPublishAt
+    ).toBeDefined();
     expect(queue.published.sort()).toEqual([expired.id, staleQueued.id].sort());
   });
 });

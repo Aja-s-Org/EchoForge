@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JobEventsService } from './job-events.service';
-import { LocalVoiceJobLauncher } from './job-launcher';
+import { CloudRunJobLauncher, LocalVoiceJobLauncher } from './job-launcher';
+import { GoogleApiClient } from './google-api-client';
 import { InMemoryJobStore } from './in-memory-job-store';
 import { StorageService } from '../services/storage.service';
 import { VoiceInferenceService } from '../services/voice-inference.service';
@@ -9,7 +10,9 @@ function fixture() {
   const store = new InMemoryJobStore();
   const storage = {
     downloadFile: vi.fn(async () => Buffer.from('voice sample')),
-    generateVoiceResultFileName: vi.fn(async (jobId: string) => `voice_results/${jobId}.wav`),
+    generateVoiceResultFileName: vi.fn(
+      async (jobId: string) => `voice_results/${jobId}.wav`
+    ),
     uploadFile: vi.fn().mockResolvedValue(undefined),
   } as unknown as StorageService;
   const inference = {
@@ -26,6 +29,36 @@ const newJob = {
   sampleTranscript: '  Spoken sample.  ',
   speed: 1.2,
 };
+
+describe('CloudRunJobLauncher', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('sends JOB_ID in the Cloud Run containerOverrides payload', async () => {
+    vi.stubEnv('GCP_PROJECT_ID', 'test-project');
+    vi.stubEnv('GCP_REGION', 'us-central1');
+    vi.stubEnv('VOICE_CLONE_JOB_NAME', 'voice-clone');
+    const request = vi.fn().mockResolvedValue({});
+    const launcher = new CloudRunJobLauncher({
+      request,
+    } as unknown as GoogleApiClient);
+
+    await launcher.launch('job-123');
+
+    expect(request).toHaveBeenCalledWith({
+      url:
+        'https://us-central1-run.googleapis.com/apis/run.googleapis.com/v1/' +
+        'namespaces/test-project/jobs/voice-clone:run',
+      method: 'POST',
+      data: {
+        overrides: {
+          containerOverrides: [{ env: [{ name: 'JOB_ID', value: 'job-123' }] }],
+        },
+      },
+    });
+  });
+});
 
 describe('LocalVoiceJobLauncher', () => {
   it('clones in-process and feeds the same event handler', async () => {
@@ -56,7 +89,9 @@ describe('LocalVoiceJobLauncher', () => {
 
   it('emits a failed event when inference fails', async () => {
     const { store, inference, launcher } = fixture();
-    vi.mocked(inference.clone).mockRejectedValueOnce(new Error('inference unavailable'));
+    vi.mocked(inference.clone).mockRejectedValueOnce(
+      new Error('inference unavailable')
+    );
     const job = await store.create(newJob);
 
     await launcher.launch(job.id);

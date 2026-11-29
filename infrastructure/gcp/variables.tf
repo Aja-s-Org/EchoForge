@@ -94,3 +94,9 @@ variable "voice_job_max_concurrent" {
   default     = 2
   description = "Maximum number of entries in the shared voice-job-slots document"
 }
+
+variable "voice_job_republish_after_ms" {
+  type        = number
+  default     = 1800000
+  description = "How long a queued job waits before the sweep republishes it (30 minutes)"
+}

@@ -10,9 +10,8 @@ resource "google_cloud_run_v2_service" "api" {
     # NEW: Tell Cloud Run to assume this specific identity!
     service_account = var.service_account_email
 
-    # Jobs are now persisted in Firestore, but the synchronous flow still runs
-    # its background worker in-process. Keep one always-on instance until PR
-    # #32 moves execution to Pub/Sub and #33 scales the API to zero.
+    # Execution is dispatched through Pub/Sub/Cloud Run jobs. Keep one
+    # always-on instance until #33 scales the API to zero.
     scaling {
       min_instance_count = 1
       max_instance_count = 1
@@ -75,6 +74,10 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "VOICE_JOB_MAX_CONCURRENT"
         value = tostring(var.voice_job_max_concurrent)
+      }
+      env {
+        name  = "VOICE_JOB_REPUBLISH_AFTER_MS"
+        value = tostring(var.voice_job_republish_after_ms)
       }
       env {
         name  = "INTERNAL_SERVICE_ACCOUNTS"

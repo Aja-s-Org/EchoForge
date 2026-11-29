@@ -23,7 +23,9 @@ export class CloudRunJobLauncher implements VoiceJobLauncher {
     const region = this.region;
     const job = this.jobName;
     if (!project || !region || !job) {
-      throw new Error('Voice launcher is not configured (GCP_PROJECT_ID / GCP_REGION / VOICE_CLONE_JOB_NAME)');
+      throw new Error(
+        'Voice launcher is not configured (GCP_PROJECT_ID / GCP_REGION / VOICE_CLONE_JOB_NAME)'
+      );
     }
 
     const url =
@@ -35,7 +37,7 @@ export class CloudRunJobLauncher implements VoiceJobLauncher {
       method: 'POST',
       data: {
         overrides: {
-          env: [{ name: 'JOB_ID', value: jobId }],
+          containerOverrides: [{ env: [{ name: 'JOB_ID', value: jobId }] }],
         },
       },
     });
@@ -81,7 +83,9 @@ export class LocalVoiceJobLauncher implements VoiceJobLauncher {
 
     const executionName = `local-${jobId}`;
     if (!(await this.store.claim(jobId, executionName))) {
-      this.logger.debug(`Job ${jobId} is already claimed; local launcher is a no-op`);
+      this.logger.debug(
+        `Job ${jobId} is already claimed; local launcher is a no-op`
+      );
       return;
     }
 
@@ -106,7 +110,8 @@ export class LocalVoiceJobLauncher implements VoiceJobLauncher {
       const voiceSample = await this.storage.downloadFile(job.voiceSampleFile);
       const result = await this.inference.clone({
         voiceSample,
-        voiceSampleFileName: job.voiceSampleFile.split('/').pop() || 'sample.wav',
+        voiceSampleFileName:
+          job.voiceSampleFile.split('/').pop() || 'sample.wav',
         text: job.transcription,
         sampleTranscript: job.sampleTranscript,
         speed: job.speed,
@@ -118,7 +123,9 @@ export class LocalVoiceJobLauncher implements VoiceJobLauncher {
       await emit('completed', { outputFile });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Local voice clone failed for job ${jobId}: ${message}`);
+      this.logger.error(
+        `Local voice clone failed for job ${jobId}: ${message}`
+      );
       await emit('failed', { error: message });
     }
   }

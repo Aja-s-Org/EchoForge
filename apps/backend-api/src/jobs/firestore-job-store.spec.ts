@@ -140,11 +140,90 @@ describe.skipIf(!emulatorHost)('FirestoreJobStore (emulator)', () => {
       store.reserveDispatch({ jobId: second.id, maxConcurrent: 1, leaseUntil }),
     ]);
 
-    expect(results.map((result) => result.outcome).sort()).toEqual(['at-cap', 'reserved']);
-    const winner = results.find((result) => result.outcome === 'reserved')!.job!;
+    expect(results.map((result) => result.outcome).sort()).toEqual([
+      'at-cap',
+      'reserved',
+    ]);
+    const winner = results.find(
+      (result) => result.outcome === 'reserved'
+    )!.job!;
     const loser = results.find((result) => result.outcome === 'at-cap')!.job!;
     expect((await store.get(winner.id))!.status).toBe('dispatched');
     expect((await store.get(loser.id))!.status).toBe('queued');
+  });
+
+  it('frees one of two held slots without dropping the other', async () => {
+    const first = await store.create(newJob);
+    const second = await store.create(newJob);
+    const leaseUntil = new Date(Date.now() + 10 * 60 * 1000);
+
+    expect(
+      (
+        await store.reserveDispatch({
+          jobId: first.id,
+          maxConcurrent: 2,
+          leaseUntil,
+        })
+      ).outcome
+    ).toBe('reserved');
+    expect(
+      (
+        await store.reserveDispatch({
+          jobId: second.id,
+          maxConcurrent: 2,
+          leaseUntil,
+        })
+      ).outcome
+    ).toBe('reserved');
+    expect(await store.claim(first.id, 'execution-1')).toBe(true);
+
+    expect(
+      (
+        await store.applyEvent({
+          jobId: first.id,
+          executionName: 'execution-1',
+          seq: 1,
+          type: 'completed',
+          at: new Date().toISOString(),
+          outputFile: 'voice_results/out.wav',
+        })
+      ).outcome
+    ).toBe('applied');
+
+    const slots = await firestore
+      .collection('voice-job-slots')
+      .doc('active')
+      .get();
+    expect(Object.keys(slots.data()?.['entries'] ?? {})).toEqual([second.id]);
+
+    const third = await store.create(newJob);
+    expect(
+      (
+        await store.reserveDispatch({
+          jobId: third.id,
+          maxConcurrent: 2,
+          leaseUntil,
+        })
+      ).outcome
+    ).toBe('reserved');
+  });
+
+  it('frees a slot held by a job whose document was deleted', async () => {
+    const job = await store.create(newJob);
+    await store.reserveDispatch({
+      jobId: job.id,
+      maxConcurrent: 2,
+      leaseUntil: new Date(Date.now() + 10 * 60 * 1000),
+    });
+    await store.delete(job.id);
+
+    expect(await store.releaseTerminalSlots()).toBe(1);
+
+    const slots = await firestore
+      .collection('voice-job-slots')
+      .doc('active')
+      .get();
+    expect(Object.keys(slots.data()?.['entries'] ?? {})).toEqual([]);
   });
 
   it('creates and applies a dispatched job, releases its slot and ignores old events', async () => {
@@ -169,15 +248,15 @@ describe.skipIf(!emulatorHost)('FirestoreJobStore (emulator)', () => {
     });
 
     expect((await store.applyEvent(event(2))).outcome).toBe('applied');
-    expect((await store.applyEvent(event(1)))).toMatchObject({
+    expect(await store.applyEvent(event(1))).toMatchObject({
       outcome: 'ignored',
       reason: 'stale',
     });
-    expect((await store.applyEvent(event(2)))).toMatchObject({
+    expect(await store.applyEvent(event(2))).toMatchObject({
       outcome: 'ignored',
       reason: 'stale',
     });
-    expect((await store.applyEvent(event(3, 'other')))).toMatchObject({
+    expect(await store.applyEvent(event(3, 'other'))).toMatchObject({
       outcome: 'ignored',
       reason: 'execution-mismatch',
     });
@@ -191,7 +270,7 @@ describe.skipIf(!emulatorHost)('FirestoreJobStore (emulator)', () => {
       outputFile: 'voice_results/out.wav',
     });
     expect(completed.outcome).toBe('applied');
-    expect((await store.applyEvent(event(5)))).toMatchObject({
+    expect(await store.applyEvent(event(5))).toMatchObject({
       outcome: 'ignored',
       reason: 'terminal',
     });
@@ -199,7 +278,13 @@ describe.skipIf(!emulatorHost)('FirestoreJobStore (emulator)', () => {
 
     const next = await store.create(newJob);
     expect(
-      (await store.reserveDispatch({ jobId: next.id, maxConcurrent: 1, leaseUntil })).outcome
+      (
+        await store.reserveDispatch({
+          jobId: next.id,
+          maxConcurrent: 1,
+          leaseUntil,
+        })
+      ).outcome
     ).toBe('reserved');
   });
 
@@ -232,9 +317,15 @@ describe.skipIf(!emulatorHost)('FirestoreJobStore (emulator)', () => {
       queuedBefore: new Date(Date.now() - 3 * 60 * 1000),
     };
     const candidates = await store.findSweepCandidates(cutoffs);
-    expect(candidates.staleRunning.map((job) => job.id)).toContain(staleRunning.id);
-    expect(candidates.expiredDispatched.map((job) => job.id)).toContain(expired.id);
-    expect(candidates.staleQueued.map((job) => job.id)).toContain(staleQueued.id);
+    expect(candidates.staleRunning.map((job) => job.id)).toContain(
+      staleRunning.id
+    );
+    expect(candidates.expiredDispatched.map((job) => job.id)).toContain(
+      expired.id
+    );
+    expect(candidates.staleQueued.map((job) => job.id)).toContain(
+      staleQueued.id
+    );
 
     expect(
       await store.failStaleRunning({
@@ -246,16 +337,24 @@ describe.skipIf(!emulatorHost)('FirestoreJobStore (emulator)', () => {
     expect((await store.get(staleRunning.id))!.status).toBe('failed');
 
     expect(
-      await store.requeueExpiredDispatch({ jobId: expired.id, leaseBefore: cutoffs.leaseBefore })
+      await store.requeueExpiredDispatch({
+        jobId: expired.id,
+        leaseBefore: cutoffs.leaseBefore,
+      })
     ).toBe(true);
     const requeued = await store.get(expired.id);
     expect(requeued!.status).toBe('queued');
     expect(requeued!.leaseUntil).toBeUndefined();
 
     expect(
-      await store.markQueuedPublished({ jobId: staleQueued.id, publishedAt: new Date() })
+      await store.markQueuedPublished({
+        jobId: staleQueued.id,
+        publishedAt: new Date(),
+      })
     ).toBe(true);
-    expect((await store.get(staleQueued.id))!.lastQueuedPublishAt).toBeInstanceOf(Date);
+    expect(
+      (await store.get(staleQueued.id))!.lastQueuedPublishAt
+    ).toBeInstanceOf(Date);
 
     expect(await store.releaseTerminalSlots()).toBe(1);
   });

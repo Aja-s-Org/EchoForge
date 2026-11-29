@@ -122,8 +122,13 @@ describe('InMemoryJobStore', () => {
       store.reserveDispatch({ jobId: second.id, maxConcurrent: 1, leaseUntil }),
     ]);
 
-    expect(results.map((result) => result.outcome).sort()).toEqual(['at-cap', 'reserved']);
-    const winner = results.find((result) => result.outcome === 'reserved')!.job!;
+    expect(results.map((result) => result.outcome).sort()).toEqual([
+      'at-cap',
+      'reserved',
+    ]);
+    const winner = results.find(
+      (result) => result.outcome === 'reserved'
+    )!.job!;
     const loser = results.find((result) => result.outcome === 'at-cap')!.job!;
     expect((await store.get(winner.id))!.status).toBe('dispatched');
     expect((await store.get(loser.id))!.status).toBe('queued');
@@ -132,7 +137,11 @@ describe('InMemoryJobStore', () => {
   it('ignores stale, duplicate, foreign and terminal events', async () => {
     const job = await store.create(newJob);
     const leaseUntil = new Date(Date.now() + 10 * 60 * 1000);
-    await store.reserveDispatch({ jobId: job.id, maxConcurrent: 1, leaseUntil });
+    await store.reserveDispatch({
+      jobId: job.id,
+      maxConcurrent: 1,
+      leaseUntil,
+    });
     await store.claim(job.id, 'execution-1');
 
     const event = (seq: number, executionName = 'execution-1') => ({
@@ -146,15 +155,15 @@ describe('InMemoryJobStore', () => {
     });
 
     expect((await store.applyEvent(event(2))).outcome).toBe('applied');
-    expect((await store.applyEvent(event(1)))).toMatchObject({
+    expect(await store.applyEvent(event(1))).toMatchObject({
       outcome: 'ignored',
       reason: 'stale',
     });
-    expect((await store.applyEvent(event(2)))).toMatchObject({
+    expect(await store.applyEvent(event(2))).toMatchObject({
       outcome: 'ignored',
       reason: 'stale',
     });
-    expect((await store.applyEvent(event(3, 'other')))).toMatchObject({
+    expect(await store.applyEvent(event(3, 'other'))).toMatchObject({
       outcome: 'ignored',
       reason: 'execution-mismatch',
     });
@@ -167,7 +176,7 @@ describe('InMemoryJobStore', () => {
       at: new Date().toISOString(),
       outputFile: 'voice_results/out.wav',
     });
-    expect((await store.applyEvent(event(5)))).toMatchObject({
+    expect(await store.applyEvent(event(5))).toMatchObject({
       outcome: 'ignored',
       reason: 'terminal',
     });
@@ -176,7 +185,13 @@ describe('InMemoryJobStore', () => {
     // The terminal event released the only slot.
     const next = await store.create(newJob);
     expect(
-      (await store.reserveDispatch({ jobId: next.id, maxConcurrent: 1, leaseUntil })).outcome
+      (
+        await store.reserveDispatch({
+          jobId: next.id,
+          maxConcurrent: 1,
+          leaseUntil,
+        })
+      ).outcome
     ).toBe('reserved');
   });
 
@@ -210,9 +225,15 @@ describe('InMemoryJobStore', () => {
       queuedBefore: new Date(now - 3 * 60 * 1000),
     };
     const candidates = await store.findSweepCandidates(cutoffs);
-    expect(candidates.staleRunning.map((job) => job.id)).toContain(staleRunning.id);
-    expect(candidates.expiredDispatched.map((job) => job.id)).toContain(expired.id);
-    expect(candidates.staleQueued.map((job) => job.id)).toContain(staleQueued.id);
+    expect(candidates.staleRunning.map((job) => job.id)).toContain(
+      staleRunning.id
+    );
+    expect(candidates.expiredDispatched.map((job) => job.id)).toContain(
+      expired.id
+    );
+    expect(candidates.staleQueued.map((job) => job.id)).toContain(
+      staleQueued.id
+    );
 
     expect(
       await store.failStaleRunning({
@@ -224,9 +245,15 @@ describe('InMemoryJobStore', () => {
     expect((await store.get(staleRunning.id))!.status).toBe('failed');
 
     expect(
-      await store.requeueExpiredDispatch({ jobId: expired.id, leaseBefore: cutoffs.leaseBefore })
+      await store.requeueExpiredDispatch({
+        jobId: expired.id,
+        leaseBefore: cutoffs.leaseBefore,
+      })
     ).toBe(true);
-    expect(await store.get(expired.id)).toMatchObject({ status: 'queued', leaseUntil: undefined });
+    expect(await store.get(expired.id)).toMatchObject({
+      status: 'queued',
+      leaseUntil: undefined,
+    });
 
     expect(
       await store.markQueuedPublished({
@@ -234,8 +261,40 @@ describe('InMemoryJobStore', () => {
         publishedAt: new Date(),
       })
     ).toBe(true);
-    expect((await store.get(staleQueued.id))!.lastQueuedPublishAt).toBeInstanceOf(Date);
+    expect(
+      (await store.get(staleQueued.id))!.lastQueuedPublishAt
+    ).toBeInstanceOf(Date);
 
     expect(await store.releaseTerminalSlots()).toBe(1);
+  });
+
+  it('frees a slot held by a deleted job', async () => {
+    const store = new InMemoryJobStore();
+    const job = await store.create({
+      voiceSampleFile: 'uploads/sample.wav',
+      transcription: 'Hello',
+    });
+    await store.reserveDispatch({
+      jobId: job.id,
+      maxConcurrent: 2,
+      leaseUntil: new Date(Date.now() + 60_000),
+    });
+    await store.delete(job.id);
+
+    expect(await store.releaseTerminalSlots()).toBe(1);
+
+    const next = await store.create({
+      voiceSampleFile: 'uploads/sample.wav',
+      transcription: 'Hi',
+    });
+    expect(
+      (
+        await store.reserveDispatch({
+          jobId: next.id,
+          maxConcurrent: 1,
+          leaseUntil: new Date(Date.now() + 60_000),
+        })
+      ).outcome
+    ).toBe('reserved');
   });
 });

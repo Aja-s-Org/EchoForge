@@ -133,7 +133,8 @@ export class InMemoryJobStore implements JobStore {
   }): Promise<DispatchReservation> {
     const job = this.jobs.get(input.jobId);
     if (!job) return { outcome: 'not-found' };
-    if (job.status !== 'queued') return { outcome: 'already-active', job: cloneJob(job) };
+    if (job.status !== 'queued')
+      return { outcome: 'already-active', job: cloneJob(job) };
 
     const others = [...this.slots.keys()].filter((id) => id !== input.jobId);
     if (others.length >= input.maxConcurrent) {
@@ -176,7 +177,8 @@ export class InMemoryJobStore implements JobStore {
     if (!transition) {
       let reason: EventApplication['reason'];
       if (isTerminalStatus(job.status)) reason = 'terminal';
-      else if (job.executionName !== event.executionName) reason = 'execution-mismatch';
+      else if (job.executionName !== event.executionName)
+        reason = 'execution-mismatch';
       else reason = 'stale';
       return { outcome: 'ignored', reason, job: cloneJob(job) };
     }
@@ -292,7 +294,7 @@ export class InMemoryJobStore implements JobStore {
     let freed = 0;
     for (const jobId of [...this.slots.keys()]) {
       const job = this.jobs.get(jobId);
-      if (job && isTerminalStatus(job.status)) {
+      if (!job || isTerminalStatus(job.status)) {
         this.slots.delete(jobId);
         freed += 1;
       }
