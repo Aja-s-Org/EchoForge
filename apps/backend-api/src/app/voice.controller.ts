@@ -13,7 +13,6 @@ import {
   UseInterceptors,
   UploadedFile,
   Req,
-  StreamableFile,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ErrorHandlerService } from '../services/error-handler.service';
@@ -38,7 +37,17 @@ interface MulterFile {
   path?: string;
 }
 import { ZodValidationPipe } from '../pipes/zod-validation.pipe';
-import { VoiceService, CloneVoiceRequest, CloneVoiceResponse, JobStatusResponse } from '../services/voice.service';
+import {
+  ALLOWED_AUDIO_CONTENT_TYPES,
+  CLONE_WITH_UPLOAD_MAX_BYTES,
+} from '../config/voice-constants';
+import {
+  VoiceService,
+  CloneVoiceRequest,
+  CloneVoiceResponse,
+  JobStatusResponse,
+  ResultDownload,
+} from '../services/voice.service';
 import {
   CloneVoiceSchema,
   CloneVoiceDto,
@@ -49,9 +58,6 @@ import {
   UploadAndCloneSchema,
   UploadAndCloneDto,
 } from './dto/voice-cloning.schemas';
-/** Largest voice sample accepted; matches the inference service's MAX_SAMPLE_BYTES. */
-const MAX_VOICE_SAMPLE_BYTES = 10 * 1024 * 1024;
-
 @Controller('voice')
 export class VoiceController {
   constructor(
@@ -78,6 +84,9 @@ export class VoiceController {
 
       return await this.voiceService.cloneVoice(request, clientIp);
     } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
       // Use error handler service for consistent error handling
       throw this.errorHandler.createHttpException(error, {
         endpoint: 'clone',
@@ -111,14 +120,9 @@ export class VoiceController {
   @Get('results/:jobId')
   @HttpCode(200)
   @UsePipes(new ZodValidationPipe(DownloadResultSchema))
-  async downloadResult(@Param() params: DownloadResultDto): Promise<StreamableFile> {
+  async downloadResult(@Param() params: DownloadResultDto): Promise<ResultDownload> {
     try {
-      const audio = await this.voiceService.downloadResult(params.jobId);
-      return new StreamableFile(audio, {
-        type: 'audio/wav',
-        disposition: `attachment; filename="${params.jobId}.wav"`,
-        length: audio.length,
-      });
+      return await this.voiceService.getResultDownload(params.jobId);
     } catch (error) {
       // Use error handler service for consistent error handling
       throw this.errorHandler.createHttpException(error, {
@@ -131,7 +135,7 @@ export class VoiceController {
   @Post('clone-with-upload')
   @HttpCode(202)
   // Multer rejects larger uploads before buffering them all in memory.
-  @UseInterceptors(FileInterceptor('voiceSample', { limits: { fileSize: MAX_VOICE_SAMPLE_BYTES, files: 1 } }))
+  @UseInterceptors(FileInterceptor('voiceSample', { limits: { fileSize: CLONE_WITH_UPLOAD_MAX_BYTES, files: 1 } }))
   async cloneWithUpload(
     @UploadedFile() file: MulterFile,
     @Body(new ZodValidationPipe(UploadAndCloneSchema)) body: UploadAndCloneDto,
@@ -146,13 +150,13 @@ export class VoiceController {
         );
       }
 
-      // Validate file type (formats the inference service can decode)
-      const allowedMimeTypes = ['audio/wav', 'audio/x-wav', 'audio/flac', 'audio/x-flac', 'audio/mpeg', 'audio/ogg'];
+      // Validate file type against the same list used by request-upload.
+      const allowedMimeTypes: readonly string[] = ALLOWED_AUDIO_CONTENT_TYPES;
       if (!allowedMimeTypes.includes(file.mimetype)) {
         throw this.errorHandler.createHttpException(
           new Error(`Invalid file type. Allowed types: ${allowedMimeTypes.join(', ')}`),
-          { 
-            endpoint: 'cloneWithUpload', 
+          {
+            endpoint: 'cloneWithUpload',
             validation: 'invalid_file_type',
             fileMimeType: file.mimetype,
             allowedTypes: allowedMimeTypes,
@@ -160,8 +164,9 @@ export class VoiceController {
         );
       }
 
-      // Validate file size (the inference service accepts samples up to 10MB)
-      const maxSize = MAX_VOICE_SAMPLE_BYTES;
+      // The convenience route stays small; presigned uploads allow up to the
+      // shared VOICE_SAMPLE_MAX_BYTES limit.
+      const maxSize = CLONE_WITH_UPLOAD_MAX_BYTES;
       if (file.size > maxSize) {
         // Multer's fileSize limit normally rejects these first, with the same status.
         throw new PayloadTooLargeException(`File too large. Maximum size is ${maxSize / (1024 * 1024)}MB`);

@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import {
+  ALLOWED_AUDIO_CONTENT_TYPES,
+  CLONE_WITH_UPLOAD_MAX_BYTES,
+  isAllowedAudioContentType,
+} from '../../config/voice-constants';
 
 export const CloneVoiceSchema = z.object({
   voiceSampleFile: z
@@ -71,12 +76,18 @@ export const VoiceSampleFileSchema = z.object({
     .max(255, 'originalname must be 255 characters or fewer'),
   mimetype: z
     .string()
-    .regex(/^audio\//, 'mimetype must be an audio file type'),
+    .refine(
+      isAllowedAudioContentType,
+      `mimetype must be one of: ${ALLOWED_AUDIO_CONTENT_TYPES.join(', ')}`,
+    ),
   size: z
     .number()
     .int()
     .positive()
-    .max(100 * 1024 * 1024, 'File size must be less than 100MB'),
+    .max(
+      CLONE_WITH_UPLOAD_MAX_BYTES,
+      `File size must be at most ${CLONE_WITH_UPLOAD_MAX_BYTES / (1024 * 1024)}MB`,
+    ),
 });
 
 export type VoiceSampleFileDto = z.infer<typeof VoiceSampleFileSchema>;

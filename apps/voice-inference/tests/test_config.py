@@ -14,7 +14,7 @@ def test_defaults_follow_the_model_dir_layout():
     assert settings.vocab_file == Path("/models/f5-tts/vocab.txt")
     assert settings.vocoder_dir == Path("/models/vocos")
     assert settings.hf_home == Path("/models/huggingface")
-    assert settings.max_sample_bytes == 10 * 1024 * 1024
+    assert settings.max_sample_bytes == 50 * 1024 * 1024
     assert settings.max_text_chars == 5000
     assert settings.port == 8080
 
@@ -25,7 +25,7 @@ def test_environment_overrides():
             "MODEL_DIR": "/data",
             "MODEL_BUCKET": "gs://bucket/models",
             "F5TTS_CKPT_FILE": "/elsewhere/model.pt",
-            "MAX_SAMPLE_BYTES": "1024",
+            "VOICE_SAMPLE_MAX_BYTES": "1024",
             "PORT": "9000",
         }
     )

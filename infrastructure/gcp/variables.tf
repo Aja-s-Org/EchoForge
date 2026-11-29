@@ -25,6 +25,23 @@ variable "gcp_voice_inference_image" {
   description = "The URI of the voice-inference Docker image from Artifact Registry"
 }
 
+variable "voice_sample_max_bytes" {
+  type        = number
+  default     = 52428800
+  description = "Maximum voice sample size shared by signed uploads, the API check and the Cloud Run job"
+
+  validation {
+    condition     = var.voice_sample_max_bytes > 0
+    error_message = "voice_sample_max_bytes must be positive"
+  }
+}
+
+variable "cors_origins" {
+  type        = list(string)
+  default     = ["http://localhost:4200"]
+  description = "Browser origins allowed to use presigned sample uploads and result downloads"
+}
+
 variable "voice_inference_model_prefix" {
   type        = string
   default     = "models/v1"

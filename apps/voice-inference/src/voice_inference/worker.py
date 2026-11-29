@@ -22,7 +22,7 @@ from typing import Any
 import soundfile as sf
 
 from .config import Settings
-from .engine import CloneRequest, Engine, F5Engine
+from .engine import CloneRequest, Engine, F5Engine, transcript_for_reference
 from .events import EventEmitter, JobEvent, JobEventPublisher, create_event_publisher
 from .heartbeat import Heartbeat
 from .job_store import JobStore, create_job_store
@@ -163,7 +163,10 @@ def _execute_claimed_job(
                 raise ValueError("Voice sample exceeds the configured limit")
             sample_path.write_bytes(sample_bytes)
 
-            supplied_transcript = str(current.get("sampleTranscript") or "").strip()
+            supplied_transcript = transcript_for_reference(
+                sample_path,
+                str(current.get("sampleTranscript") or ""),
+            )
             if not supplied_transcript:
                 _set_stage(emitter, "transcribing")
             # F5-TTS clips the reference to ~12 s; prepare the clip and its

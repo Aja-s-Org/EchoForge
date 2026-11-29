@@ -1,4 +1,13 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  PayloadTooLargeException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
+import {
+  getVoiceSampleMaxBytes,
+  isAllowedAudioContentType,
+} from '../config/voice-constants';
 import { StorageService } from './storage.service';
 import { DatabaseService, DatabaseVoiceCloningJob } from './database.service';
 import { MetricsService } from './metrics.service';
@@ -29,11 +38,17 @@ export interface JobStatusResponse {
   jobId: string;
   status: VoiceJobStatus;
   progress?: { stage: string; current?: number; total?: number };
-  outputFile?: string;
+  downloadUrl?: string;
+  expiresAt?: string;
   error?: string;
   createdAt: Date;
   startedAt?: Date;
   completedAt?: Date;
+}
+
+export interface ResultDownload {
+  downloadUrl: string;
+  expiresAt: string;
 }
 
 /**
@@ -54,9 +69,23 @@ export class VoiceService {
   ) {}
 
   async cloneVoice(request: CloneVoiceRequest, clientIp?: string): Promise<CloneVoiceResponse> {
-    const fileExists = await this.storageService.fileExists(request.voiceSampleFile);
-    if (!fileExists) {
-      throw new Error(`Voice sample file not found: ${request.voiceSampleFile}`);
+    const object = await this.storageService.getObjectMetadata(request.voiceSampleFile);
+    if (!object) {
+      throw new UnprocessableEntityException(
+        `Voice sample file not found: ${request.voiceSampleFile}`
+      );
+    }
+
+    const maxBytes = getVoiceSampleMaxBytes();
+    if (object.size > maxBytes) {
+      throw new PayloadTooLargeException(
+        `Voice sample is ${object.size} bytes; the limit is ${maxBytes} bytes`
+      );
+    }
+    if (!object.contentType || !isAllowedAudioContentType(object.contentType)) {
+      throw new UnprocessableEntityException(
+        `Unsupported voice sample content type: ${object.contentType ?? 'unknown'}`
+      );
     }
 
     if (request.transcription.length > 5000) {
@@ -93,11 +122,16 @@ export class VoiceService {
       throw new Error(`Job not found: ${jobId}`);
     }
 
+    const download =
+      job.status === 'completed' && job.outputFile
+        ? await this.storageService.getDownloadUrl(job.outputFile, job.id)
+        : undefined;
+
     return {
       jobId: job.id,
       status: job.status,
       progress: job.progress,
-      outputFile: job.outputFile,
+      ...(download ?? {}),
       error: job.error,
       createdAt: job.createdAt,
       startedAt: job.startedAt,
@@ -105,7 +139,7 @@ export class VoiceService {
     };
   }
 
-  async downloadResult(jobId: string): Promise<Buffer> {
+  async getResultDownload(jobId: string): Promise<ResultDownload> {
     const job = await this.databaseService.getJob(jobId);
     if (!job) {
       throw new Error(`Job not found: ${jobId}`);
@@ -115,7 +149,7 @@ export class VoiceService {
       throw new Error(`Job not completed or no output available: ${jobId}`);
     }
 
-    return await this.storageService.downloadFile(job.outputFile);
+    return this.storageService.getDownloadUrl(job.outputFile, job.id);
   }
 
   async cleanupOldJobs(maxAgeHours = 24): Promise<void> {

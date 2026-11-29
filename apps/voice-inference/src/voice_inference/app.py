@@ -22,7 +22,13 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 from .config import Settings
-from .engine import CloneRequest, Engine, EngineNotReadyError, F5Engine
+from .engine import (
+    CloneRequest,
+    Engine,
+    EngineNotReadyError,
+    F5Engine,
+    transcript_for_reference,
+)
 from .model_store import sync_from_gcs
 
 logger = logging.getLogger(__name__)
@@ -98,8 +104,6 @@ def create_app(
             raise HTTPException(status_code=400, detail=f"text must be at most {settings.max_text_chars} characters")
         if not MIN_SPEED <= speed <= MAX_SPEED:
             raise HTTPException(status_code=400, detail=f"speed must be between {MIN_SPEED} and {MAX_SPEED}")
-        transcript = (sample_transcript or "").strip() or None
-
         sample = await voice_sample.read(settings.max_sample_bytes + 1)
         if len(sample) > settings.max_sample_bytes:
             raise HTTPException(
@@ -114,7 +118,13 @@ def create_app(
         with tempfile.TemporaryDirectory(prefix="voice-sample-") as work_dir:
             sample_path = Path(work_dir) / f"sample{suffix}"
             sample_path.write_bytes(sample)
-            request = CloneRequest(sample_path=sample_path, text=text, sample_transcript=transcript, speed=speed)
+            transcript = transcript_for_reference(sample_path, sample_transcript or "")
+            request = CloneRequest(
+                sample_path=sample_path,
+                text=text,
+                sample_transcript=transcript or None,
+                speed=speed,
+            )
             try:
                 result = await run_in_threadpool(engine.clone, request)
             except EngineNotReadyError:

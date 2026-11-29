@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { PayloadTooLargeException, UnprocessableEntityException } from '@nestjs/common';
 import { VoiceService, wavDurationSeconds } from './voice.service';
 import { StorageService } from './storage.service';
 import { DatabaseService } from './database.service';
@@ -50,8 +51,15 @@ describe('VoiceService', () => {
     databaseService = new DatabaseService(store);
     queue = new InMemoryCloneJobQueue();
     storageService = {
-      fileExists: vi.fn(async (key: string) => key === request.voiceSampleFile),
-      downloadFile: vi.fn(async () => wavFile(24000, 1000)),
+      getObjectMetadata: vi.fn(async (key: string) =>
+        key === request.voiceSampleFile
+          ? { size: 1024, contentType: 'audio/wav' }
+          : undefined
+      ),
+      getDownloadUrl: vi.fn(async (_key: string, jobId: string) => ({
+        downloadUrl: `https://signed.example/${jobId}.wav`,
+        expiresAt: '2030-01-01T00:00:00.000Z',
+      })),
       uploadFile: vi.fn().mockResolvedValue(undefined),
     } as unknown as StorageService;
     voiceInference = {
@@ -86,10 +94,38 @@ describe('VoiceService', () => {
     expect((await store.get(result.jobId))!.lastQueuedPublishAt).toBeUndefined();
   });
 
-  it('rejects a missing sample or an over-long transcription', async () => {
+  it('rejects a missing sample with 422 before queuing', async () => {
     await expect(
       voiceService.cloneVoice({ ...request, voiceSampleFile: 'uploads/missing.wav' })
-    ).rejects.toThrow('Voice sample file not found');
+    ).rejects.toBeInstanceOf(UnprocessableEntityException);
+    expect(queue.published).toEqual([]);
+  });
+
+  it('rejects a sample over VOICE_SAMPLE_MAX_BYTES with 413 before queuing', async () => {
+    vi.mocked(storageService.getObjectMetadata).mockResolvedValueOnce({
+      size: 50 * 1024 * 1024 + 1,
+      contentType: 'audio/wav',
+    });
+
+    await expect(voiceService.cloneVoice(request)).rejects.toBeInstanceOf(
+      PayloadTooLargeException,
+    );
+    expect(queue.published).toEqual([]);
+  });
+
+  it('rejects an unsupported content type with 422 before queuing', async () => {
+    vi.mocked(storageService.getObjectMetadata).mockResolvedValueOnce({
+      size: 1024,
+      contentType: 'application/json',
+    });
+
+    await expect(voiceService.cloneVoice(request)).rejects.toBeInstanceOf(
+      UnprocessableEntityException,
+    );
+    expect(queue.published).toEqual([]);
+  });
+
+  it('rejects an over-long transcription', async () => {
     await expect(
       voiceService.cloneVoice({ ...request, transcription: 'a'.repeat(6000) })
     ).rejects.toThrow('Transcription too long');
@@ -126,20 +162,47 @@ describe('VoiceService', () => {
     expect(status.progress).toEqual({ stage: 'generating', current: 2, total: 5 });
   });
 
-  it('downloads a completed result and rejects incomplete or unknown jobs', async () => {
+  it('returns a signed download URL for completed jobs and no outputFile', async () => {
     const completed = await store.create(request);
     await store.update(completed.id, {
       status: 'completed',
       outputFile: 'voice_results/result.wav',
     });
-    const result = wavFile(24000, 100);
-    vi.mocked(storageService.downloadFile).mockResolvedValue(result);
 
-    await expect(voiceService.downloadResult(completed.id)).resolves.toEqual(result);
-    await expect(voiceService.downloadResult('0'.repeat(32))).rejects.toThrow('Job not found');
+    const status = await voiceService.getJobStatus(completed.id);
+
+    expect(status).toMatchObject({
+      jobId: completed.id,
+      status: 'completed',
+      downloadUrl: `https://signed.example/${completed.id}.wav`,
+      expiresAt: '2030-01-01T00:00:00.000Z',
+    });
+    expect(status).not.toHaveProperty('outputFile');
+    expect(storageService.getDownloadUrl).toHaveBeenCalledWith(
+      'voice_results/result.wav',
+      completed.id,
+    );
+  });
+
+  it('returns a signed result download and rejects incomplete or unknown jobs', async () => {
+    const completed = await store.create(request);
+    await store.update(completed.id, {
+      status: 'completed',
+      outputFile: 'voice_results/result.wav',
+    });
+
+    await expect(voiceService.getResultDownload(completed.id)).resolves.toEqual({
+      downloadUrl: `https://signed.example/${completed.id}.wav`,
+      expiresAt: '2030-01-01T00:00:00.000Z',
+    });
+    await expect(voiceService.getResultDownload('0'.repeat(32))).rejects.toThrow(
+      'Job not found',
+    );
 
     const queued = await store.create({ ...request });
-    await expect(voiceService.downloadResult(queued.id)).rejects.toThrow('Job not completed');
+    await expect(voiceService.getResultDownload(queued.id)).rejects.toThrow(
+      'Job not completed',
+    );
   });
 
   it('does not expose an in-process queue length', async () => {

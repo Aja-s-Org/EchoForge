@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { StreamableFile } from '@nestjs/common';
+import { UnprocessableEntityException } from '@nestjs/common';
 import { VoiceController } from './voice.controller';
 import { VoiceService } from '../services/voice.service';
 import { ErrorHandlerService } from '../services/error-handler.service';
@@ -20,7 +20,7 @@ describe('VoiceController', () => {
     voiceService = {
       cloneVoice: vi.fn(),
       getJobStatus: vi.fn(),
-      downloadResult: vi.fn(),
+      getResultDownload: vi.fn(),
     } as any;
     storageService = { uploadFile: vi.fn().mockResolvedValue(undefined) } as unknown as StorageService;
 
@@ -100,6 +100,18 @@ describe('VoiceController', () => {
       });
       createHttpException.mockRestore();
     });
+
+    it('preserves explicit validation errors instead of remapping them', async () => {
+      const error = new UnprocessableEntityException('Voice sample file not found: uploads/missing.wav');
+      vi.mocked(voiceService.cloneVoice).mockRejectedValue(error);
+
+      await expect(
+        voiceController.cloneVoice(
+          { voiceSampleFile: 'uploads/missing.wav', transcription: 'Hello' },
+          { ip: '127.0.0.1', connection: { remoteAddress: '127.0.0.1' } } as any,
+        ),
+      ).rejects.toBe(error);
+    });
   });
 
   describe('getJobStatus', () => {
@@ -136,25 +148,22 @@ describe('VoiceController', () => {
   });
 
   describe('downloadResult', () => {
-    it('should call voiceService.downloadResult with correct jobId', async () => {
+    it('returns the signed download instead of streaming the WAV', async () => {
       const mockJobId = 'test-job-id';
-      const mockBuffer = Buffer.from('audio data');
-
-      vi.mocked(voiceService.downloadResult).mockResolvedValue(mockBuffer);
+      const signed = {
+        downloadUrl: 'https://signed.example/test-job-id.wav',
+        expiresAt: '2030-01-01T00:00:00.000Z',
+      };
+      vi.mocked(voiceService.getResultDownload).mockResolvedValue(signed);
 
       const result = await voiceController.downloadResult({ jobId: mockJobId });
 
-      expect(voiceService.downloadResult).toHaveBeenCalledWith('test-job-id');
-      expect(result).toBeInstanceOf(StreamableFile);
-      expect(result.getHeaders()).toEqual({
-        type: 'audio/wav',
-        disposition: 'attachment; filename="test-job-id.wav"',
-        length: mockBuffer.length,
-      });
+      expect(voiceService.getResultDownload).toHaveBeenCalledWith('test-job-id');
+      expect(result).toEqual(signed);
     });
 
     it('should handle job not completed errors', async () => {
-      vi.mocked(voiceService.downloadResult).mockRejectedValue(
+      vi.mocked(voiceService.getResultDownload).mockRejectedValue(
         new Error('Job not completed or no output available: test-job-id'),
       );
 

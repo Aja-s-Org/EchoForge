@@ -1,161 +1,123 @@
 # Backend API
 
-NestJS-based backend API for EchoForge voice processing.
+NestJS API for EchoForge voice processing. See
+[`VOICE_CLONING_API.md`](./VOICE_CLONING_API.md) for the full contract and
+[`postman/EchoForge.postman_collection.json`](./postman/EchoForge.postman_collection.json)
+for a runnable collection.
 
-## Features
+## Primary flow: presigned upload and download
 
-- **Voice Upload**: Generate presigned URLs for secure file uploads to cloud storage (AWS S3 / GCP Cloud Storage)
-- **Voice Processing**: Accept transcript and uploaded file references for processing
-- **Input Validation**: Zod-based runtime type safety with comprehensive security checks
-- **Cloud Provider Abstraction**: Universal interface supporting both AWS and GCP
+1. `POST /api/voice/request-upload` with `fileName` and one of the supported
+   content types (`audio/wav`, `audio/x-wav`, `audio/flac`, `audio/x-flac`,
+   `audio/mpeg`, `audio/ogg`). Other types return 400.
+2. The response contains `uploadUrl`, `fileName`, `uploadHeaders`, and
+   `expiresAt` (five minutes). Send the file directly to storage using exactly
+   those headers. GCS uses `PUT` with a signed `x-goog-content-length-range`;
+   S3 uses a multipart `POST` with `uploadFields` and a `content-length-range`
+   policy. Storage rejects over-limit uploads.
+3. `POST /api/voice/clone` with `voiceSampleFile` set to the returned
+   `fileName`. The API checks the object before queuing: missing → 422, too
+   large → 413, wrong stored content type → 422.
+4. Poll `GET /api/voice/jobs/:jobId`. A completed job contains `downloadUrl` and
+   `expiresAt` instead of `outputFile`.
+5. Follow `downloadUrl`, or call `GET /api/voice/results/:jobId` to receive the
+   same signed URL (15 minutes, fixed `attachment; filename="<jobId>.wav"`).
+   The API no longer streams WAV bytes.
 
-## API Endpoints
+### Example
 
-### POST `/api/voice/request-upload`
+```javascript
+const { uploadUrl, fileName, uploadHeaders, method, uploadFields } = await (
+  await fetch('/api/voice/request-upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fileName: 'audio.wav', contentType: 'audio/wav' }),
+  })
+).json();
 
-Request a presigned URL for uploading an audio file.
-
-**Request Body:**
-```json
-{
-  "fileName": "audio-recording.wav",
-  "contentType": "audio/wav"
+if (method === 'PUT') {
+  await fetch(uploadUrl, { method: 'PUT', headers: uploadHeaders, body: audioFile });
+} else {
+  const form = new FormData();
+  Object.entries(uploadFields).forEach(([key, value]) => form.append(key, value));
+  form.append('file', audioFile);
+  await fetch(uploadUrl, { method: 'POST', body: form });
 }
+
+const { jobId } = await (
+  await fetch('/api/voice/clone', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ voiceSampleFile: fileName, transcription: 'Hello' }),
+  })
+).json();
 ```
 
-**Response:**
-```json
-{
-  "uploadUrl": "https://presigned-upload-url...",
-  "fileName": "uploads/1234567890-audio-recording.wav"
-}
-```
+## Convenience path
 
-**Validation:**
-- `fileName`: 1-255 characters, no path traversal (`..`), no null bytes
-- `contentType`: Valid MIME type format (e.g., `audio/wav`, `video/mp4`)
+`POST /api/voice/clone-with-upload` accepts a multipart `voiceSample` in one
+request. It uses the same MIME allowlist but is intentionally limited to **10
+MB** because the API buffers the file. Use presigned upload for larger samples.
 
-### POST `/api/voice/process`
+`sampleTranscript` (on either path) is ignored for samples longer than about 12
+seconds: the worker drops it with a warning and transcribes the clipped audio,
+because F5-TTS only uses ~12 seconds of the reference.
 
-Process an uploaded voice file with its transcript.
+`POST /api/voice/process` remains as a legacy file-existence check only; it does
+not queue a job.
 
-**Request Body:**
-```json
-{
-  "transcript": "This is the transcribed audio content...",
-  "fileName": "uploads/1234567890-audio-recording.wav"
-}
-```
+## Validation and security
 
-**Response:**
-```json
-{
-  "status": "ok"
-}
-```
-
-**Validation:**
-- `transcript`: 1-100,000 characters
-- `fileName`: Must match pattern `uploads/{timestamp}-{name}` (prevents arbitrary bucket access)
-
-**Error Responses:**
-- `400 Bad Request`: Validation failure (invalid input format)
-- `422 Unprocessable Entity`: File not found in storage (upload incomplete or failed)
-
-## Security Features
-
-### Input Sanitization
-- **Path Traversal Prevention**: Rejects `..` sequences in file names
-- **Null Byte Protection**: Blocks null bytes in file paths
-- **MIME Type Validation**: Ensures valid content-type format
-- **Upload Path Enforcement**: Only accepts files in `uploads/` prefix with valid timestamp pattern
-
-### File Existence Verification
-Before processing, the API verifies that the referenced file exists in cloud storage, preventing:
-- Race conditions (process called before upload completes)
-- Invalid file reference attacks
-- Storage inconsistencies
+- Path traversal (`..`) and null bytes in `fileName` are rejected.
+- Object keys are constrained to `uploads/{timestamp}-{name}`.
+- Content type is validated for both presigned and multipart uploads and again
+  against stored object metadata before `/voice/clone` queues a job.
+- A single `VOICE_SAMPLE_MAX_BYTES` (default `52428800`) controls the signed
+  range, the API check, and the Cloud Run worker.
 
 ## Development
 
-### Local Testing
-
 Run tests:
+
 ```bash
 npm test
 ```
 
-Run tests with coverage:
+Run with coverage:
+
 ```bash
 npm run test:coverage
 ```
 
-### Environment Variables
+### Environment variables
 
 - `CLOUD_PROVIDER`: `aws` (default) or `gcp`
-- `ECHOFORGE_SAMPLES_BUCKET`: Storage bucket name (default: `echoforge-samples`)
-- `AWS_REGION`: AWS region (default: `us-east-1`, only used for AWS)
-- `PORT`: Server port (default: `3000`)
+- `ECHOFORGE_SAMPLES_BUCKET`: bucket name (default `echoforge-samples`)
+- `AWS_REGION`: AWS region (default `us-east-1`)
+- `VOICE_SAMPLE_MAX_BYTES`: shared sample limit (default `52428800`)
+- `PORT`: server port (default `3000`)
 
-### Running the Server
+### Running the server
 
-Development:
 ```bash
 npx nx serve backend-api
-```
-
-Production build:
-```bash
 npx nx build backend-api
 node dist/apps/backend-api/main.js
 ```
 
 ## Architecture
 
-### Directory Structure
-
 ```
 src/
 ├── app/
-│   ├── dto/
-│   │   └── voice.schemas.ts      # Zod validation schemas
-│   ├── app.controller.ts         # API endpoints
-│   └── app.module.ts             # NestJS module config
-├── pipes/
-│   └── zod-validation.pipe.ts    # Reusable Zod validation pipe
-├── services/
-│   └── storage.service.ts        # Cloud storage abstraction
-└── main.ts                       # Application entry point
+│   ├── dto/                  # Zod validation schemas
+│   ├── app.controller.ts     # presigned upload / legacy process endpoints
+│   ├── voice.controller.ts   # clone, status, results, multipart clone
+│   └── app.module.ts         # NestJS module config
+├── config/voice-constants.ts # shared MIME list, size limits, TTLs
+├── pipes/                    # Zod validation pipe
+├── services/                 # storage, voice jobs, error handling
+└── main.ts                   # application entry point
 ```
 
-### Testing
-
-- **76 unit tests** with 84%+ code coverage
-- Comprehensive validation schema tests (30 tests)
-- Controller integration tests (17 tests)
-- Service mocking for AWS/GCP SDKs
-- Edge case coverage (unicode, special chars, timeouts)
-
-### CI/CD Integration
-
-Coverage reports are automatically generated in `coverage/apps/backend-api/` with:
-- `coverage-summary.json` - Compatible with `dkhunt27/action-nx-code-coverage@v3`
-- `coverage-final.json` - Full coverage data
-- `index.html` - Human-readable coverage report
-
-## Dependencies
-
-- `@nestjs/common`, `@nestjs/core`, `@nestjs/platform-express`: NestJS framework
-- `zod`: Runtime type validation
-- `@echoforge/storage-utils`: Cloud storage abstraction layer
-- `@aws-sdk/client-s3`: AWS S3 SDK (peer dependency)
-- `@google-cloud/storage`: GCP Storage SDK (peer dependency)
-
-## Future Enhancements
-
-- [ ] Actual voice processing logic (currently returns `{ status: 'ok' }`)
-- [ ] Rate limiting per IP/user
-- [ ] Webhook notifications for async processing
-- [ ] Support for batch uploads
-- [ ] Audio format conversion
-- [ ] Transcript validation against audio duration
+Coverage reports are written to `coverage/apps/backend-api/`.

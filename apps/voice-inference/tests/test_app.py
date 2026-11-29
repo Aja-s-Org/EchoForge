@@ -87,6 +87,18 @@ class TestClone:
             assert post_clone(client, sample_transcript="   ").status_code == 200
         assert [r.sample_transcript for r in engine.requests] == [None, None]
 
+    def test_long_sample_drops_the_supplied_transcript(self, settings, engine):
+        long_sample = wav_bytes(seconds=13, sample_rate=4000)
+        with make_client(settings, engine) as client:
+            response = post_clone(
+                client,
+                sample=long_sample,
+                sample_transcript="Long transcript for a long sample",
+            )
+
+        assert response.status_code == 200
+        assert engine.requests[0].sample_transcript is None
+
     def test_sample_is_on_disk_during_inference_and_removed_after(self, settings, engine):
         with make_client(settings, engine) as client:
             post_clone(client, filename="voice.flac", sample=wav_bytes())

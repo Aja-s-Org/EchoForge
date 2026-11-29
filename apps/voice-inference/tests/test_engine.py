@@ -10,7 +10,13 @@ import numpy as np
 import pytest
 
 from voice_inference.config import Settings
-from voice_inference.engine import CloneRequest, EngineNotReadyError, F5Engine, cpu_limit
+from voice_inference.engine import (
+    CloneRequest,
+    EngineNotReadyError,
+    F5Engine,
+    cpu_limit,
+    transcript_for_reference,
+)
 
 from .conftest import FakeF5TTS
 
@@ -77,6 +83,15 @@ def test_clone_passes_transcript_and_returns_audio(model_settings, fake_f5_tts, 
     assert result.sample_rate == 24000
     assert result.audio.dtype == np.float32
     assert len(result.audio) == 4800
+
+
+def test_transcript_is_dropped_when_duration_cannot_be_verified(tmp_path, monkeypatch):
+    def fail_to_probe(_path):
+        raise RuntimeError("unsupported audio format")
+
+    monkeypatch.setattr("voice_inference.engine.sf.info", fail_to_probe)
+
+    assert transcript_for_reference(sample(tmp_path), "User supplied") == ""
 
 
 def test_missing_transcript_asks_f5_tts_to_transcribe(model_settings, fake_f5_tts, tmp_path):

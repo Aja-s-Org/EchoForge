@@ -42,7 +42,8 @@ resource "aws_ecs_task_definition" "app" {
     # Here is where the bucket variable gets injected into your app!
     environment = [
       { name = "CLOUD_PROVIDER", value = "aws" },
-      { name = "ECHOFORGE_SAMPLES_BUCKET", value = var.bucket_name }
+      { name = "ECHOFORGE_SAMPLES_BUCKET", value = var.bucket_name },
+      { name = "VOICE_SAMPLE_MAX_BYTES", value = tostring(var.voice_sample_max_bytes) }
     ]
     
     portMappings = [{

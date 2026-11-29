@@ -31,6 +31,10 @@ resource "google_cloud_run_v2_service" "api" {
         value = var.bucket_name
       }
       env {
+        name  = "VOICE_SAMPLE_MAX_BYTES"
+        value = tostring(var.voice_sample_max_bytes)
+      }
+      env {
         name  = "JOB_STORE"
         value = "firestore"
       }

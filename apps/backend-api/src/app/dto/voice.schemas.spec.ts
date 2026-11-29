@@ -76,33 +76,32 @@ describe('Voice Schemas', () => {
     });
 
     describe('contentType validation', () => {
-      it('should accept valid MIME types', () => {
+      it('should accept only the MIME types the inference service can decode', () => {
         const validTypes = [
           'audio/wav',
+          'audio/x-wav',
+          'audio/flac',
+          'audio/x-flac',
           'audio/mpeg',
-          'audio/mp3',
-          'video/mp4',
-          'application/json',
-          'text/plain',
-          'image/png',
+          'audio/ogg',
         ];
 
         for (const contentType of validTypes) {
           const result = RequestUploadSchema.safeParse({
-            fileName: 'file.txt',
+            fileName: 'file.wav',
             contentType,
           });
           expect(result.success).toBe(true);
         }
       });
 
-      it('should accept MIME types with parameters', () => {
+      it('should reject MIME types with parameters', () => {
         const data = {
-          fileName: 'file.txt',
-          contentType: 'text/plain; charset=utf-8',
+          fileName: 'file.wav',
+          contentType: 'audio/wav; charset=utf-8',
         };
         const result = RequestUploadSchema.safeParse(data);
-        expect(result.success).toBe(true);
+        expect(result.success).toBe(false);
       });
 
       it('should reject empty contentType', () => {
@@ -132,13 +131,26 @@ describe('Voice Schemas', () => {
         }
       });
 
-      it('should accept vendor-specific MIME types', () => {
-        const data = {
-          fileName: 'document.docx',
-          contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        };
-        const result = RequestUploadSchema.safeParse(data);
-        expect(result.success).toBe(true);
+      it('should reject non-audio MIME types', () => {
+        const invalidTypes = [
+          'audio/mp3',
+          'video/mp4',
+          'application/json',
+          'text/plain',
+          'image/png',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        ];
+
+        for (const contentType of invalidTypes) {
+          const result = RequestUploadSchema.safeParse({
+            fileName: 'file.wav',
+            contentType,
+          });
+          expect(result.success).toBe(false);
+          if (!result.success) {
+            expect(result.error.errors[0].message).toContain('contentType must be one of');
+          }
+        }
       });
     });
   });

@@ -5,11 +5,21 @@ resource "google_service_account" "backend_sa" {
   description  = "Used by Cloud Run to generate pre-signed URLs and access Storage"
 }
 
-# Allow the backend Service Account to create Signed URLs
-resource "google_project_iam_member" "backend_sa_token_creator" {
-  project = var.gcp_project_id
-  role    = "roles/iam.serviceAccountTokenCreator"
-  member  = "serviceAccount:${google_service_account.backend_sa.email}"
+# V4 signing calls iamcredentials.signBlob as the API service account itself.
+# Granting this on the account only (not the whole project) keeps the API from
+# minting tokens for the push, scheduler or voice-clone identities.
+resource "google_project_service" "iamcredentials" {
+  project            = var.gcp_project_id
+  service            = "iamcredentials.googleapis.com"
+  disable_on_destroy = false
+}
+
+resource "google_service_account_iam_member" "backend_sa_token_creator_self" {
+  service_account_id = google_service_account.backend_sa.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:${google_service_account.backend_sa.email}"
+
+  depends_on = [google_project_service.iamcredentials]
 }
 
 # 2. Grant the Service Account permission to the Bucket

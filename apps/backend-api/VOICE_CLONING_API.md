@@ -1,114 +1,30 @@
 # Voice Cloning API Documentation
 
-## Overview
+All paths below are relative to `/api`. The **presigned upload flow is the
+primary way** to submit samples: it keeps large files out of the API's request
+body and lets cloud storage reject over-limit or wrong-type uploads before a
+job is queued.
 
-This API provides voice cloning functionality using the f5-tts library integrated into EchoForge's core engine.
+## Authentication
 
-## Endpoints
+`POST /voice/clone`, `GET /voice/jobs/{jobId}`, `GET /voice/results/{jobId}`, and
+`POST /voice/clone-with-upload` require an API key:
 
-### 1. Clone Voice (with existing uploaded file)
-
-**POST** `/voice/clone`
-
-Clone voice from an already uploaded voice sample file.
-
-#### Request Body
-```json
-{
-  "voiceSampleFile": "uploads/1234567890-audio.wav",
-  "transcription": "Hello, this is a test message.",
-  "language": "en",
-  "speed": 1.0
-}
+```http
+Authorization: Bearer <api-key>
 ```
 
-#### Parameters
-- `voiceSampleFile` (required): Path to uploaded voice sample file (must match pattern: `uploads/\d+-[^/\0]+$`)
-- `transcription` (required): Text to synthesize (max 5000 characters)
-- `language` (optional): Language code (2-3 letters, default: "en")
-- `speed` (optional): Speech speed multiplier (0.5 to 2.0, default: 1.0)
+`ApiKey <api-key>` is also accepted. `POST /voice/request-upload` and the legacy
+`/voice/process` check are not currently behind this middleware. Set `apiKey`
+in the Postman collection before running the clone requests; the direct storage
+upload and signed download requests deliberately send no `Authorization` header.
 
-#### Response (202 Accepted)
-```json
-{
-  "jobId": "414620dcabed6c687c360e54940dd1f4",
-  "status": "queued",
-  "estimatedTime": 30
-}
-```
+## Primary presigned flow
 
-### 2. Clone Voice with File Upload
+### 1. `POST /voice/request-upload`
 
-**POST** `/voice/clone-with-upload`
+Request a bounded, short-lived upload URL.
 
-Upload voice sample file and clone voice in one request.
-
-#### Request Format
-`multipart/form-data`
-
-#### Form Fields
-- `voiceSample` (required): Audio file (max 100MB, supported types: audio/wav, audio/mpeg, audio/ogg, audio/x-wav)
-- `transcription` (required): Text to synthesize (max 5000 characters)
-- `language` (optional): Language code (default: "en")
-- `speed` (optional): Speech speed multiplier (0.5 to 2.0, default: 1.0)
-
-#### Response (202 Accepted)
-```json
-{
-  "jobId": "414620dcabed6c687c360e54940dd1f4",
-  "status": "queued",
-  "estimatedTime": 30
-}
-```
-
-### 3. Get Job Status
-
-**GET** `/voice/jobs/{jobId}`
-
-Check the status of a voice cloning job.
-
-#### Path Parameters
-- `jobId` (required): 32-character hexadecimal job ID
-
-#### Response (200 OK)
-```json
-{
-  "jobId": "414620dcabed6c687c360e54940dd1f4",
-  "status": "running",
-  "progress": { "stage": "generating", "current": 2, "total": 5 },
-  "outputFile": "voice_results/414620dcabed6c687c360e54940dd1f4.wav",
-  "createdAt": "2026-07-21T11:35:55.000Z",
-  "startedAt": "2026-07-21T11:35:56.000Z",
-  "completedAt": null
-}
-```
-
-#### Status Values
-- `queued`: Job is waiting to be claimed (legacy clients may see `pending`)
-- `dispatched`: Job is reserved for a worker
-- `running`, `transcribing`, `generating`, `uploading`: Job is being processed (legacy clients may see `processing`)
-- `completed`: Job completed successfully
-- `failed`: Job failed (check error field)
-
-### 4. Download Result
-
-**GET** `/voice/results/{jobId}`
-
-Download the generated audio file.
-
-#### Path Parameters
-- `jobId` (required): 32-character hexadecimal job ID
-
-#### Response (200 OK)
-Binary audio file with appropriate content-type header.
-
-### 5. Request File Upload URL
-
-**POST** `/voice/request-upload` (Existing endpoint)
-
-Get a pre-signed URL for uploading voice sample files.
-
-#### Request Body
 ```json
 {
   "fileName": "audio.wav",
@@ -116,156 +32,188 @@ Get a pre-signed URL for uploading voice sample files.
 }
 ```
 
-## Error Responses
+`contentType` must be exactly one of:
 
-### 400 Bad Request
-Invalid input parameters or validation errors.
+- `audio/wav`
+- `audio/x-wav`
+- `audio/flac`
+- `audio/x-flac`
+- `audio/mpeg`
+- `audio/ogg`
 
-### 404 Not Found
-Job not found.
+Anything else is rejected with **400 Bad Request**.
 
-### 429 Too Many Requests
-Rate limit exceeded (10 requests per minute per IP).
+Response (201 Created):
 
-### 500 Internal Server Error
-Server error processing request.
-
-## Rate Limiting
-
-- 10 requests per minute per IP address
-- Applies to all voice cloning endpoints
-- Separate limits for file upload requests
-
-## File Requirements
-
-### Supported Formats
-- WAV (.wav)
-- MP3 (.mp3) 
-- OGG (.ogg)
-
-### Size Limits
-- Maximum file size: 100MB
-- Recommended duration: 5-30 seconds
-
-### Audio Quality
-- Sample rate: 16kHz or higher recommended
-- Channels: Mono or stereo
-- Bit depth: 16-bit or higher
-
-## Job Processing
-
-### Typical Processing Time
-- Small files (<10MB): 10-20 seconds
-- Medium files (10-50MB): 20-40 seconds  
-- Large files (50-100MB): 40-60 seconds
-
-### Job Lifecycle
-1. User uploads voice sample (or provides existing file)
-2. Job created with `pending` status
-3. Job moves to `processing` when worker available
-4. Job completes with `completed` status and output file
-5. Job may fail with `failed` status and error message
-
-### Job Cleanup
-- Jobs older than 24 hours are automatically cleaned up
-- Output files may have different retention policies
-
-## Integration with Existing API
-
-### File Upload Flow
-1. Call `/voice/request-upload` to get upload URL
-2. Upload file directly to cloud storage
-3. Use returned file path with `/voice/clone` endpoint
-
-### Direct Upload Flow
-1. Use `/voice/clone-with-upload` for simple workflows
-2. File uploaded directly to API server
-3. File automatically stored and processed
-
-## Testing
-
-### Unit Tests
-Run voice service and controller tests:
-```bash
-npm test -- voice.service.spec voice.controller.spec
+```json
+{
+  "uploadUrl": "https://...",
+  "fileName": "uploads/1730000000000-audio.wav",
+  "uploadHeaders": {
+    "Content-Type": "audio/wav",
+    "x-goog-content-length-range": "0,52428800"
+  },
+  "method": "PUT",
+  "expiresAt": "2026-11-29T12:05:00.000Z"
+}
 ```
 
-### Integration Tests
-Test full workflow with sample audio files.
+- `expiresAt` is five minutes after the request.
+- `uploadHeaders` are the **exact** headers the client must send. Do not add,
+  remove, or change them before the upload.
+- On GCS the upload is a `PUT` with the signed `x-goog-content-length-range`
+  header; storage rejects a body outside `0,VOICE_SAMPLE_MAX_BYTES`.
+- On AWS S3 a presigned PUT cannot enforce a size range, so the response uses
+  `method: "POST"`, `uploadUrl`, and `uploadFields` for a multipart form POST
+  with a `content-length-range` policy condition. Send every returned field
+  plus the file part named `file`.
+
+### 2. Upload the sample directly to storage
+
+GCP:
+
+```javascript
+const upload = await fetch(uploadUrl, {
+  method: 'PUT',
+  headers: uploadHeaders,
+  body: audioFile,
+});
+if (!upload.ok) throw new Error(`Upload failed: ${upload.status}`);
+```
+
+AWS:
+
+```javascript
+const form = new FormData();
+for (const [key, value] of Object.entries(uploadFields)) form.append(key, value);
+form.append('file', audioFile);
+const upload = await fetch(uploadUrl, { method: 'POST', body: form });
+if (!upload.ok) throw new Error(`Upload failed: ${upload.status}`);
+```
+
+Do not call `/voice/clone` unless the upload succeeded.
+
+### 3. `POST /voice/clone`
+
+Queue the clone job using the `fileName` returned in step 1.
+
+```json
+{
+  "voiceSampleFile": "uploads/1730000000000-audio.wav",
+  "transcription": "Hello, this is a test message.",
+  "language": "en",
+  "speed": 1.0
+}
+```
+
+Before queuing, the API checks the stored object:
+
+- missing object → **422 Unprocessable Entity**
+- object larger than `VOICE_SAMPLE_MAX_BYTES` → **413 Payload Too Large**
+- content type not in the allowed list → **422 Unprocessable Entity**
+
+Response (202 Accepted):
+
+```json
+{
+  "jobId": "414620dcabed6c687c360e54940dd1f4",
+  "status": "queued",
+  "estimatedTime": 30
+}
+```
+
+`sampleTranscript` is optional. F5-TTS uses only about the first 12 seconds of
+the reference audio. If a sample longer than 12 seconds includes a
+`sampleTranscript`, the inference worker **drops that transcript with a warning**
+and transcribes the clipped audio instead. Supplying a transcript is only
+appropriate for samples of roughly 12 seconds or less; long samples without a
+transcript work normally.
+
+### 4. `GET /voice/jobs/{jobId}`
+
+Poll job status. A completed job returns a presigned download instead of an
+internal `outputFile`:
+
+```json
+{
+  "jobId": "414620dcabed6c687c360e54940dd1f4",
+  "status": "completed",
+  "progress": { "stage": "completed" },
+  "downloadUrl": "https://...",
+  "expiresAt": "2026-11-29T12:20:00.000Z",
+  "createdAt": "2026-11-29T12:15:00.000Z",
+  "completedAt": "2026-11-29T12:15:32.000Z"
+}
+```
+
+`downloadUrl` expires 15 minutes after it is generated. It is signed with
+`response-content-disposition: attachment; filename="<jobId>.wav"`.
+
+Status values: `queued`, `dispatched`, `running`, `transcribing`, `generating`,
+`uploading`, `completed`, `failed`.
+
+### 5. Download the result
+
+Either open `downloadUrl` from the status response, or call
+`GET /voice/results/{jobId}`:
+
+```json
+{
+  "downloadUrl": "https://...",
+  "expiresAt": "2026-11-29T12:20:00.000Z"
+}
+```
+
+The results endpoint no longer streams the WAV through the API; follow the
+signed URL directly. A missing job returns **404**, and an unfinished job
+returns **400**.
+
+## Convenience path: `POST /voice/clone-with-upload`
+
+`multipart/form-data` upload in one request, intended for small samples:
+
+- `voiceSample` (required): audio file, **10 MB maximum**
+- `transcription` (required): text to synthesize (max 5000 characters)
+- `language` (optional): default `en`
+- `speed` (optional): `0.5`–`2.0`, default `1.0`
+- `sampleTranscript` (optional): same 12-second rule applies
+
+It uses the same MIME allowlist as `/voice/request-upload`, but the API buffers
+the file and is limited to 10 MB. Use the presigned flow above for larger
+samples. Returns the same 202 response as `/voice/clone`.
+
+## Legacy check: `POST /voice/process`
+
+`{"transcript": "...", "fileName": "uploads/..."}` verifies that an object
+exists and returns `{"status": "ok"}`. It does not queue a job. It is retained
+for older clients; new clients should call `/voice/clone`.
+
+## Errors
+
+| Status | Meaning |
+|---|---|
+| 400 | Invalid request body, MIME type, or job not completed |
+| 404 | Job not found |
+| 413 | Sample exceeds the configured size limit |
+| 422 | Sample object missing or has an unsupported stored content type |
+| 429 | Rate limit exceeded (10 requests/minute/IP) |
+| 500 | Server or inference failure |
 
 ## Configuration
 
-### Environment Variables
 ```bash
-# Voice cloning configuration
-VOICE_CLONING_MAX_HEAP_MB=2048
-VOICE_CLONING_USE_GPU=false
-F5TTS_MODEL_PATH=./models/f5-tts
-
-# Storage configuration  
-CLOUD_PROVIDER=aws  # or gcp
+CLOUD_PROVIDER=aws            # or gcp
 ECHOFORGE_SAMPLES_BUCKET=echoforge-samples
-AWS_REGION=us-east-1  # if using AWS
+AWS_REGION=us-east-1          # AWS only
+VOICE_SAMPLE_MAX_BYTES=52428800  # default: 50 MiB
 ```
 
-### Rate Limiting Configuration
-- Default: 10 requests per minute per IP
-- Configurable in `VoiceService.applyRateLimit()`
+`VOICE_SAMPLE_MAX_BYTES` is the single limit used for the signed upload range,
+the `/voice/clone` object check, and the Cloud Run worker. Terraform exposes it
+as `voice_sample_max_bytes`.
 
-## Security Considerations
+## Postman
 
-### Input Validation
-- File type validation
-- File size limits
-- Path traversal prevention
-- Transcription length limits
-
-### Rate Limiting
-- Prevents abuse of voice cloning service
-- Protects against DDoS attacks
-
-### Data Privacy
-- Voice samples processed ephemerally
-- Output files stored temporarily
-- No long-term storage of voice data without consent
-
-## Troubleshooting
-
-### Common Issues
-
-1. **File upload fails**
-   - Check file size limit (100MB)
-   - Verify supported file formats
-   - Ensure proper content-type header
-
-2. **Job stays in pending status**
-   - Check worker service status
-   - Verify core engine initialization
-   - Check system resource availability
-
-3. **Rate limit errors**
-   - Wait 60 seconds before retrying
-   - Consider batching requests
-   - Contact admin for rate limit adjustments
-
-4. **Audio quality issues**
-   - Use higher quality source audio
-   - Ensure proper sample rate (16kHz+)
-   - Use mono audio for best results
-
-## Performance Tips
-
-1. **Optimize source audio**
-   - Use 16kHz mono WAV files
-   - Keep duration under 30 seconds
-   - Normalize audio levels
-
-2. **Batch processing**
-   - Queue multiple jobs
-   - Use async/await for status checking
-   - Implement client-side polling
-
-3. **Error handling**
-   - Implement retry logic for transient failures
-   - Use exponential backoff for rate limits
-   - Log errors for debugging
+Import
+[`postman/EchoForge.postman_collection.json`](./postman/EchoForge.postman_collection.json)
+for the primary flow, the convenience path, and the negative cases.
