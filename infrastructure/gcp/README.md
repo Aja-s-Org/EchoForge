@@ -83,9 +83,12 @@ each execution's time window:
 
 | Model access (GCP) | Stage | Load | Transcribe | Generate | Peak memory |
 |---|---:|---:|---:|---:|---:|
-| Copy at startup | 25 s | 3.5 s F5-TTS + 0.5 s Whisper (~51 s from sync to ready, including imports) | 12 s | 188 s | 8.03 GiB |
-| GCS FUSE, default mount | 0 | 6m49s F5-TTS; Whisper weights still loading at cancellation after 8m51s | not reached | not reached | 4.92 GiB |
-| GCS FUSE, tuned mount | 0 | 7m15s F5-TTS + 12m33s Whisper weights | 12m51s | 232 s | 5.39 GiB |
+| Copy at startup | 25 s | 3.5 s F5-TTS (~51 s from sync to ready, including imports) | 12 s (includes 0.5 s Whisper load) | 188 s | 8.03 GiB |
+| GCS FUSE, default mount | 0 | 6m49s F5-TTS | >8m51s Whisper load before cancellation; no result | not reached | 4.92 GiB |
+| GCS FUSE, tuned mount | 0 | 7m15s F5-TTS | 12m51s (includes 12m33s Whisper load) | 232 s | 5.39 GiB |
+
+Whisper is loaded lazily inside the transcribe stage, so its weight-load time
+is reported in Transcribe, not Load.
 
 Executions were `echoforge-voice-clone-kzd7d` (copy),
 `echoforge-voice-clone-m9vqk` (default, cancelled) and
@@ -97,8 +100,8 @@ cancelled after Whisper spent almost nine minutes loading weights through
 FUSE. Copy-at-startup costs about 25 s once, then loads in seconds, whereas
 FUSE makes every read a Cloud Storage request. The job therefore keeps
 `MODEL_BUCKET` and 16 GiB: the copied weights count against the container's
-in-memory filesystem, and the deployed copy peak is 8.03 GiB (8 GiB was killed
-locally as soon as Whisper loaded).
+in-memory filesystem, and the deployed copy peak is 8.03 GiB (the job was
+killed at 8 GiB on Cloud Run in #36 as soon as Whisper loaded).
 
 ## Model licences
 
@@ -165,7 +168,7 @@ executions pick it up without a service to redeploy.
   |---|---|---|
   | Clone with a sample transcript | 318 s | 229 s |
   | Clone without one (Whisper transcribes the sample) | 343 s | 250 s |
-  | Peak memory | 6.54 GiB | 6.54 GiB |
+  | Peak memory | 5.6 GiB | 5.6 GiB |
 
   Generation runs at roughly 20× real time on 4 vCPU (14× on 8). See
   [Model access measurement](#model-access-measurement-43) for the local and GCP
