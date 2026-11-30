@@ -41,9 +41,17 @@ Releases currently use the alpha track (`--preid=alpha`). From `0.0.1` the
 first releasable merge publishes `v0.1.0-alpha.0`; later releasable merges
 publish `v0.1.0-alpha.1`, `-alpha.2`, and so on. The release job commits
 `chore(release): publish <version>` to `main`, bumps `backend-api`,
-`@echoforge/storage-utils` and `@echoforge/voice-cloning-addon` plus
-`package-lock.json`, tags that commit as `v<version>`, and creates a GitHub
-release with the same notes as the entry in the root [`CHANGELOG.md`](./CHANGELOG.md).
+`@echoforge/storage-utils` and `@echoforge/voice-cloning-addon`, tags that
+commit as `v<version>`, and creates a GitHub release with the same notes as the
+entry in the root [`CHANGELOG.md`](./CHANGELOG.md).
+
+The release does not touch `package-lock.json` (`skipLockFileUpdate` in
+`nx.json`). Nx would refresh it with `npm install --package-lock-only`, and in
+CI, where `node_modules` is already installed, npm 11 drops every entry that is
+only a peer dependency (`nx` itself, `reflect-metadata`, a nested
+`typescript`). That broke `npm ci` after `v0.1.0-alpha.0`. The internal package
+versions in the lock file can lag behind; npm accepts that, and the next
+`npm install` brings them up to date.
 That release commit does not trigger another release, and it uses its own
 concurrency group so it cannot cancel a queued merge run. `voice-inference` is
 a Python project and is not versioned by `nx release`; its `pyproject.toml`

@@ -73,7 +73,10 @@
     "releaseTagPatternStrictPreid": true,
     "version": {
       "conventionalCommits": true,
-      "fallbackCurrentVersionResolver": "disk"
+      "fallbackCurrentVersionResolver": "disk",
+      "versionActionsOptions": {
+        "skipLockFileUpdate": true
+      }
     }
   },
   "pluginsConfig": {
