@@ -14,7 +14,8 @@ locals {
   model_bucket_uri = "gs://${google_storage_bucket.models.name}/${local.model_prefix}"
 }
 
-# One Cloud Run job execution runs one clone. max_retries is zero: a retry
+# One Cloud Run job execution runs one clone, with a task per part when the
+# API split it (#52). max_retries is zero: a retry
 # would find the Firestore claim taken and exit without publishing anything.
 resource "google_cloud_run_v2_job" "voice_clone" {
   name     = "${var.app_name}-voice-clone"

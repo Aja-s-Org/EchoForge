@@ -145,8 +145,8 @@ copied at startup. Every clone used the same 5.3 s mono 24 kHz reference with a
   task timeout, but with only about 12% margin to the worker's deadline.
 - At Cloud Run job list prices (4 vCPU × $0.000018 + 16 GiB × $0.000002 per
   second, about $0.37 an hour, before the free tier), a short clone costs about
-  $0.05 and a 4883-character clone about $0.96. Either one holds one of the
-  `voice_job_max_concurrent` (2) slots for its whole run.
+  $0.05 and a 4883-character clone about $0.96. A single-task clone holds one of the
+  `voice_job_max_concurrent` slots for its whole run.
 
 **Limits derived from them:**
 - The API's time model is `voice_clone_startup_seconds = 210` plus
@@ -158,7 +158,81 @@ copied at startup. Every clone used the same 5.3 s mono 24 kHz reference with a
 - The API rejects, with a 400, any text whose estimate is over 90% of that
   deadline. That works out to **about 4860 characters with a
   `sampleTranscript`, and 4840 without one**. So the full 5000-character schema
-  maximum does not fit with margin on the current CPU setup.
+  maximum does not fit in one task; longer texts are split (next section).
+
+## Long clones split across CPU tasks (#52)
+
+A long text is split into parts that run in parallel, as tasks of one Cloud
+Run job execution. The wait drops to about one part's time, and the full
+5000-character schema maximum fits under the task timeout.
+
+**How it works:**
+1. The API estimates the clone with the single-task time model above. If the
+   estimate is over `voice_split_threshold_seconds` (1800 s, about 840
+   characters), or the text is over the single-task limit, it splits the text
+   at sentence ends into `partTexts`. It uses enough parts to keep each near
+   `voice_split_target_seconds` (1200 s of generation), up to
+   `voice_split_max_parts` (4).
+2. The dispatcher starts one execution with `taskCount` set to the number of
+   parts. A split clone holds one slot per task, so `voice_job_max_concurrent`
+   (now 4) caps CPU tasks, not clones. A clone wider than the free slots waits,
+   unless nothing else is running.
+3. Each task reads `CLOUD_RUN_TASK_INDEX`, claims that part in Firestore
+   (`partClaims`), and clones its part. It uploads
+   `voice_results/<job>-part<i>.wav` and publishes `partCompleted`. Then it
+   records the file in `partOutputs` in a transaction.
+4. The task that records the last part is elected once (`assembledBy`). It
+   joins the parts with the same 0.15 s crossfade F5-TTS uses between its own
+   batches, uploads the result and publishes `completed`. The other tasks exit
+   without a terminal event.
+5. A failed part fails the whole job. `max_retries` stays 0, and a part is
+   claimed only once.
+
+**Progress:**
+- Every event from a split clone carries `part`, and `seq` counts per part.
+- The API keeps each part's stage and progress in `parts.<i>`.
+- The job's `progress` is `{stage, current: finished parts, total: parts}`.
+- `GET /jobs/:id` returns `parts`: one entry per part, with its own stage and
+  chunk counts.
+- The status is `uploading` only once every part is done and the result is
+  being joined.
+
+**What it costs:** with the measured model, generation time is the same, and
+each extra part pays the fixed start-up again (about 210 s).
+
+| Text | Parts | Estimated wait | Single task | CPU time | Cost at $0.37/h |
+|---:|---:|---:|---:|---:|---:|
+| 900 chars | 2 | 20 min | 32 min | 36 min | $0.22 |
+| 2500 chars | 4 | 27 min | 83 min | 94 min | $0.58 |
+| 5000 chars | 4 | 50 min | rejected (162 min, over the limit) | 173 min | $1.07 |
+
+Each part's estimate allows for parts up to 15% longer than average, because
+parts end at sentence boundaries. Set `voice_split_max_parts = 1` to turn
+splitting off; the single-task limit then applies again.
+
+## GPU clones on Vertex AI (#52)
+
+Kept in reserve and **off by default** (`voice_gpu_enabled = false`). In
+us-central1, L4 capacity was the problem. Scale-up from zero took 232 s when
+it worked, and 4 of 6 deployment attempts failed with stockouts (results on
+#52). Splitting on CPU is the default for long clones until GPUs are easier
+to get.
+
+When it is on, a clone whose single-task CPU estimate is over
+`voice_gpu_threshold_seconds` goes to the GPU instead of being split. The
+Cloud Run job still claims the job, heartbeats, publishes events and enforces
+the deadline, and sends generation to the endpoint.
+
+To switch it on:
+1. Apply with `voice_gpu_enabled = true`. This creates the endpoint's service
+   account and permissions.
+2. Run `bash infrastructure/gcp/scripts/vertex-gpu-endpoint.sh <image-tag>`.
+   It creates the scale-to-zero endpoint on one L4 and prints the predict URL.
+3. Set `voice_gpu_predict_url` to that URL and apply again. This turns routing
+   on.
+
+To switch it off, set `voice_gpu_enabled = false` and apply. Undeploy the
+endpoint if it should not hold anything. At zero replicas it costs nothing.
 
 ## Model licences
 

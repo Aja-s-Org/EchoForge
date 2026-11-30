@@ -80,6 +80,72 @@
       "type": "string",
       "enum": ["cpu", "gpu"]
     },
+    "partTexts": {
+      "description": "A long text split at sentence boundaries by the API (#52). Task i of the execution clones partTexts[i]; missing means one task clones the whole transcription.",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 16,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "parts": {
+      "description": "Per-part progress, written by the API from part events. Keys are part indexes.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[0-9]+$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["stage", "lastSeq"],
+        "properties": {
+          "stage": {
+            "type": "string",
+            "minLength": 1
+          },
+          "current": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lastSeq": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "partClaims": {
+      "description": "When each task claimed its part, written by the worker. Keys are part indexes.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[0-9]+$"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "partOutputs": {
+      "description": "Each finished part's WAV in the samples bucket, written by the worker. Keys are part indexes.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[0-9]+$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "assembledBy": {
+      "description": "The part whose task recorded the last part output; it joins the parts and completes the job.",
+      "type": "integer",
+      "minimum": 0
+    },
     "outputFile": {
       "type": "string",
       "minLength": 1

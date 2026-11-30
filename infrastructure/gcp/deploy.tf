@@ -24,7 +24,7 @@ module "gcp_api" {
   voice_clone_seconds_per_char   = var.voice_clone_seconds_per_char
   voice_clone_transcribe_seconds = var.voice_clone_transcribe_seconds
 
-  extra_env = local.api_gpu_env
+  extra_env = merge(local.api_split_env, local.api_gpu_env)
 }
 
 output "api_url" {

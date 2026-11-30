@@ -8,6 +8,8 @@ export const JOB_EVENT_TYPES = [
   'transcribing',
   'generating',
   'uploading',
+  // One part of a split clone is done (#52); not a job status.
+  'partCompleted',
   'completed',
   'failed',
 ] as const;
@@ -21,6 +23,8 @@ export interface JobEvent {
   seq: number;
   type: JobEventType;
   at: string;
+  /** The part (Cloud Run task index) of a split clone; seq increases per part. */
+  part?: number;
   current?: number;
   total?: number;
   outputFile?: string;

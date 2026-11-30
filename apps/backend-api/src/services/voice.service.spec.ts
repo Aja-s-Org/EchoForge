@@ -155,6 +155,7 @@ describe('VoiceService', () => {
   });
 
   it('bases estimatedTime on the text length', async () => {
+    vi.stubEnv('VOICE_SPLIT_MAX_PARTS', '1');
     vi.stubEnv('VOICE_CLONE_STARTUP_SECONDS', '100');
     vi.stubEnv('VOICE_CLONE_SECONDS_PER_CHAR', '2');
     try {
@@ -172,6 +173,7 @@ describe('VoiceService', () => {
   });
 
   it('rejects text it cannot finish before the job deadline with 400 and the limit', async () => {
+    vi.stubEnv('VOICE_SPLIT_MAX_PARTS', '1');
     vi.stubEnv('VOICE_JOB_DEADLINE_SECONDS', '1000');
     vi.stubEnv('VOICE_CLONE_STARTUP_SECONDS', '100');
     vi.stubEnv('VOICE_CLONE_SECONDS_PER_CHAR', '1');
@@ -218,6 +220,42 @@ describe('VoiceService', () => {
       });
       expect(long.estimatedTime).toBe(Math.ceil(200 + 80.1));
       expect((await store.get(long.jobId))!.backend).toBe('gpu');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('splits a text over the single-task limit into parts and reports them (#52)', async () => {
+    vi.stubEnv('VOICE_JOB_DEADLINE_SECONDS', '1000');
+    vi.stubEnv('VOICE_CLONE_STARTUP_SECONDS', '100');
+    vi.stubEnv('VOICE_CLONE_SECONDS_PER_CHAR', '1');
+    try {
+      // One task can clone 800 characters; two parts of about 750 fit.
+      const text = Array.from({ length: 94 }, () => 'Words in a row.').join(' ');
+      const response = await voiceService.cloneVoice({
+        ...request,
+        sampleTranscript: 'Hi.',
+        transcription: text,
+      });
+      // Start-up, the longer part (with the imbalance allowance) and joining.
+      expect(response.estimatedTime).toBe(Math.ceil(100 + (text.length / 2) * 1.15 + 30));
+      const job = (await store.get(response.jobId))!;
+      expect(job.partTexts).toHaveLength(2);
+      expect(job.partTexts!.join(' ')).toBe(text);
+      expect(job.backend).toBeUndefined();
+
+      const status = await voiceService.getJobStatus(response.jobId);
+      expect(status.parts).toEqual([
+        { part: 0, stage: 'queued' },
+        { part: 1, stage: 'queued' },
+      ]);
+
+      // Four parts of floor(900 - 130) = 770 characters, less the imbalance.
+      const error = await voiceService
+        .cloneVoice({ ...request, sampleTranscript: 'Hi.', transcription: 'a '.repeat(1340) })
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as Error).message).toContain('2678 characters');
     } finally {
       vi.unstubAllEnvs();
     }

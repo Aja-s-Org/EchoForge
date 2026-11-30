@@ -27,6 +27,7 @@ describe('job event schema', () => {
       'transcribing',
       'generating',
       'uploading',
+      'partCompleted',
       'completed',
       'failed',
     ]);

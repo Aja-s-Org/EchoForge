@@ -754,3 +754,108 @@ def test_gpu_job_without_an_endpoint_fails_clearly(
 
     assert code == 1
     assert "VOICE_GPU_PREDICT_URL is not set" in fake_publisher.events[-1]["error"]
+
+
+class PartStorage(FakeSampleStorage):
+    """Serves uploaded part files back to the task that joins them."""
+
+    def download(self, key: str) -> bytes:
+        for uploaded, data, _ in self.uploads:
+            if uploaded == key:
+                return data
+        return self.sample
+
+
+def split_job(fake_store: FakeStore, worker_job: dict[str, Any]) -> dict[str, Any]:
+    fake_store.update(
+        worker_job["id"],
+        {"partTexts": ["secret request.", "words follow."], "sampleTranscript": "Hi."},
+    )
+    return fake_store.get(worker_job["id"])
+
+
+def test_split_parts_run_per_task_and_the_last_one_joins(
+    fake_store: FakeStore,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+) -> None:
+    job = split_job(fake_store, worker_job)
+    samples = PartStorage(wav_bytes())
+    first, second = FakePublisher(), FakePublisher()
+    factory = engine_factory(worker_settings)
+
+    assert run(fake_store, first, samples, worker_settings, factory, task_index=0) == 0
+    assert [event["type"] for event in first.events][-1] == "partCompleted"
+    assert all(event["part"] == 0 for event in first.events)
+    after_first = fake_store.get(job["id"])
+    assert after_first["partOutputs"] == {"0": f"voice_results/{job['id']}-part0.wav"}
+    assert "assembledBy" not in after_first
+
+    assert run(fake_store, second, samples, worker_settings, factory, task_index=1) == 0
+    types = [event["type"] for event in second.events]
+    assert types[-3:] == ["partCompleted", "uploading", "completed"]
+    assert all(event["part"] == 1 for event in second.events)
+    for event in first.events + second.events:
+        validate_event(event)
+
+    document = fake_store.get(job["id"])
+    validate_job(document)
+    assert document["assembledBy"] == 1
+    assert set(document["partClaims"]) == {"0", "1"}
+    keys = [key for key, _, _ in samples.uploads]
+    final = second.events[-1]["outputFile"]
+    assert keys == [
+        f"voice_results/{job['id']}-part0.wav",
+        f"voice_results/{job['id']}-part1.wav",
+        final,
+    ]
+    # The joined file is about both parts long, less one crossfade.
+    import soundfile as sf
+    import io
+
+    lengths = [sf.info(io.BytesIO(data)).frames for _, data, _ in samples.uploads]
+    rate = sf.info(io.BytesIO(samples.uploads[2][1])).samplerate
+    assert lengths[2] == lengths[0] + lengths[1] - min(round(rate * 0.15), *lengths[:2])
+
+
+def test_a_part_claims_once_and_extra_tasks_of_a_single_job_exit(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+) -> None:
+    # Not split: task 1 has nothing to do and must not claim the job.
+    assert run(
+        fake_store, fake_publisher, fake_samples, worker_settings, must_not_load, task_index=1
+    ) == 0
+    assert fake_store.get(worker_job["id"])["status"] == "queued"
+
+    split_job(fake_store, worker_job)
+    assert fake_store.claim_part(worker_job["id"], "exec-1", 0) is True
+    # A retried task finds its part taken and exits without events.
+    assert run(
+        fake_store, fake_publisher, fake_samples, worker_settings, must_not_load, task_index=0
+    ) == 0
+    assert fake_publisher.events == []
+
+
+def test_a_failed_part_fails_the_job_and_names_the_part(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+) -> None:
+    split_job(fake_store, worker_job)
+
+    def broken() -> Any:
+        raise RuntimeError("model load failed for words follow.")
+
+    assert run(
+        fake_store, fake_publisher, fake_samples, worker_settings, broken, task_index=1
+    ) == 1
+    failed = fake_publisher.events[-1]
+    assert failed["type"] == "failed" and failed["part"] == 1
+    assert "words follow." not in failed["error"]

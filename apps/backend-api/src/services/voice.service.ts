@@ -11,12 +11,13 @@ import {
   isAllowedAudioContentType,
 } from '../config/voice-constants';
 import { routeClone } from '../config/clone-estimate';
+import { splitText } from '../config/text-split';
 import { StorageService } from './storage.service';
 import { DatabaseService, DatabaseVoiceCloningJob } from './database.service';
 import { MetricsService } from './metrics.service';
 import { CleanupService } from './cleanup.service';
 import { JobQueueService } from '../jobs/job-queue.service';
-import { VoiceJobStatus } from '../jobs/job-store';
+import { VoiceJobPart, VoiceJobStatus } from '../jobs/job-store';
 
 // Re-export database interfaces for backwards compatibility
 export type VoiceCloningJob = DatabaseVoiceCloningJob;
@@ -40,7 +41,10 @@ export interface CloneVoiceResponse {
 export interface JobStatusResponse {
   jobId: string;
   status: VoiceJobStatus;
+  /** For a split clone, current/total count finished parts (#52). */
   progress?: { stage: string; current?: number; total?: number };
+  /** For a split clone: each part's own stage and progress, in part order. */
+  parts?: Array<{ part: number; stage: string; current?: number; total?: number }>;
   downloadUrl?: string;
   expiresAt?: string;
   error?: string;
@@ -76,9 +80,9 @@ export class VoiceService {
       throw new BadRequestException('transcription must be 5000 characters or fewer');
     }
 
-    // Long texts go to the GPU endpoint (#52). Reject texts the chosen backend
-    // cannot finish before the deadline instead of queuing them to fail hours
-    // later (#35).
+    // Long texts are split across parallel CPU tasks, or go to the GPU when it
+    // is switched on (#52). Reject texts the chosen route cannot finish before
+    // the deadline instead of queuing them to fail hours later (#35).
     const hasSampleTranscript = Boolean(request.sampleTranscript?.trim());
     const route = routeClone(request.transcription.length, hasSampleTranscript);
     if (route.maxChars !== undefined && request.transcription.length > route.maxChars) {
@@ -112,6 +116,9 @@ export class VoiceService {
       );
     }
 
+    const partTexts =
+      route.parts > 1 ? splitText(request.transcription, route.parts) : undefined;
+
     const job = await this.databaseService.createJob({
       voiceSampleFile: request.voiceSampleFile,
       transcription: request.transcription,
@@ -120,6 +127,7 @@ export class VoiceService {
       speed: request.speed || 1.0,
       status: 'queued',
       ...(route.backend === 'gpu' ? { backend: 'gpu' as const } : {}),
+      ...(partTexts && partTexts.length > 1 ? { partTexts } : {}),
     });
 
     // Publishing failure never reaches the client; the sweep retries it.
@@ -162,6 +170,7 @@ export class VoiceService {
       jobId: job.id,
       status: job.status,
       progress: job.progress,
+      ...(job.partTexts ? { parts: partProgress(job.partTexts.length, job.parts) } : {}),
       ...(download ?? {}),
       error: job.error,
       createdAt: job.createdAt,
@@ -256,4 +265,20 @@ export function wavDurationSeconds(wav: Buffer): number | undefined {
     offset = dataStart + chunkSize + (chunkSize % 2);
   }
   return undefined;
+}
+
+/** Each part's progress in part order; parts with no event yet are queued. */
+function partProgress(
+  count: number,
+  parts: Record<string, VoiceJobPart> | undefined,
+): NonNullable<JobStatusResponse['parts']> {
+  return Array.from({ length: count }, (_, part) => {
+    const entry = parts?.[String(part)];
+    return {
+      part,
+      stage: entry?.stage ?? 'queued',
+      ...(entry?.current !== undefined ? { current: entry.current } : {}),
+      ...(entry?.total !== undefined ? { total: entry.total } : {}),
+    };
+  });
 }

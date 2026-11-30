@@ -8,6 +8,7 @@ import {
   getGpuTimeModel,
   maxCloneChars,
   routeClone,
+  splitPartCount,
 } from './clone-estimate';
 
 const model = { startupSeconds: 100, secondsPerChar: 2, transcribeSeconds: 40, deadlineSeconds: 10_000 };
@@ -56,6 +57,8 @@ describe('GPU routing (#52)', () => {
     VOICE_CLONE_STARTUP_SECONDS: '210',
     VOICE_CLONE_SECONDS_PER_CHAR: '1.9',
     VOICE_JOB_DEADLINE_SECONDS: '10500',
+    // Splitting has its own tests below.
+    VOICE_SPLIT_MAX_PARTS: '1',
   };
   const gpuEnv = {
     ...env,
@@ -92,5 +95,56 @@ describe('GPU routing (#52)', () => {
     // 210 + 40 + 820 * 1.9 = 1808 s without a transcript, 1768 s with one.
     expect(routeClone(820, false, gpuEnv).backend).toBe('gpu');
     expect(routeClone(820, true, gpuEnv).backend).toBe('cpu');
+  });
+});
+
+describe('CPU split routing (#52)', () => {
+  const env = {
+    VOICE_CLONE_STARTUP_SECONDS: '210',
+    VOICE_CLONE_SECONDS_PER_CHAR: '1.9',
+    VOICE_JOB_DEADLINE_SECONDS: '3600',
+  };
+
+  it('keeps texts under the split threshold in one task', () => {
+    // 210 + 800 * 1.9 = 1730 s, under the 1800 s default threshold.
+    const route = routeClone(800, true, env);
+    expect(route).toMatchObject({ backend: 'cpu', parts: 1, estimatedSeconds: 1730 });
+  });
+
+  it('splits longer texts into enough parts to stay near the target', () => {
+    // 1710 s of generation: two parts of about 20 minutes or less.
+    expect(routeClone(900, true, env).parts).toBe(2);
+    const route = routeClone(5000, true, env);
+    expect(route.backend).toBe('cpu');
+    expect(route.parts).toBe(4);
+    // 210 + 1250 * 1.15 * 1.9 + 30 = 2971.25 s: the longest part plus joining.
+    expect(route.estimatedSeconds).toBe(2972);
+    // Four parts of floor((3600 * 0.9 - 240) / 1.9) = 1578 characters, less the imbalance.
+    expect(route.maxChars).toBe(5488);
+  });
+
+  it('splits a text over the single-task limit even under the threshold', () => {
+    const lenient = { ...env, VOICE_SPLIT_THRESHOLD_SECONDS: '100000' };
+    expect(routeClone(1500, true, lenient).parts).toBe(1);
+    // The single-task limit is floor((3240 - 210) / 1.9) = 1594 characters;
+    // 3800 s of generation at a 1200 s target is four parts.
+    expect(routeClone(2000, true, lenient).parts).toBe(4);
+  });
+
+  it('is off with VOICE_SPLIT_MAX_PARTS=1 and capped by it otherwise', () => {
+    expect(routeClone(5000, true, { ...env, VOICE_SPLIT_MAX_PARTS: '1' })).toMatchObject({
+      parts: 1,
+      maxChars: 1594,
+    });
+    expect(routeClone(5000, true, { ...env, VOICE_SPLIT_MAX_PARTS: '3' }).parts).toBe(3);
+    const model = { startupSeconds: 0, secondsPerChar: 1, transcribeSeconds: 0 };
+    const split = { thresholdSeconds: 0, targetSeconds: 100, maxParts: 16, assembleSeconds: 0 };
+    expect(splitPartCount(50, model, split)).toBe(2);
+    expect(splitPartCount(10_000, model, split)).toBe(16);
+  });
+
+  it('prefers the GPU when it is switched on', () => {
+    const route = routeClone(5000, true, { ...env, VOICE_GPU_THRESHOLD_SECONDS: '1800' });
+    expect(route).toMatchObject({ backend: 'gpu', parts: 1 });
   });
 });

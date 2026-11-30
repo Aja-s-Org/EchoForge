@@ -6,8 +6,13 @@ import { JobStore } from './job-store';
 import { StorageService } from '../services/storage.service';
 import { VoiceInferenceService } from '../services/voice-inference.service';
 
+export interface LaunchOptions {
+  /** Cloud Run tasks to start: one per part of a split clone (#52). Default 1. */
+  taskCount?: number;
+}
+
 export interface VoiceJobLauncher {
-  launch(jobId: string): Promise<void>;
+  launch(jobId: string, options?: LaunchOptions): Promise<void>;
 }
 
 export const VOICE_JOB_LAUNCHER = Symbol('VOICE_JOB_LAUNCHER');
@@ -18,7 +23,7 @@ export class CloudRunJobLauncher implements VoiceJobLauncher {
 
   constructor(private readonly api: GoogleApiClient) {}
 
-  async launch(jobId: string): Promise<void> {
+  async launch(jobId: string, options: LaunchOptions = {}): Promise<void> {
     const project = this.project;
     const region = this.region;
     const job = this.jobName;
@@ -32,16 +37,22 @@ export class CloudRunJobLauncher implements VoiceJobLauncher {
       `https://${encodeURIComponent(region)}-run.googleapis.com/apis/run.googleapis.com/v1/` +
       `namespaces/${encodeURIComponent(project)}/jobs/${encodeURIComponent(job)}:run`;
 
+    // A split clone runs one task per part in the same execution; each task
+    // reads CLOUD_RUN_TASK_INDEX to pick its part.
+    const taskCount = options.taskCount && options.taskCount > 1 ? options.taskCount : undefined;
     await this.api.request({
       url,
       method: 'POST',
       data: {
         overrides: {
           containerOverrides: [{ env: [{ name: 'JOB_ID', value: jobId }] }],
+          ...(taskCount ? { taskCount } : {}),
         },
       },
     });
-    this.logger.log(`Started voice clone job ${jobId}`);
+    this.logger.log(
+      `Started voice clone job ${jobId}${taskCount ? ` with ${taskCount} tasks` : ''}`
+    );
   }
 
   private get project(): string | undefined {

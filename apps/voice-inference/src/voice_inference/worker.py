@@ -10,7 +10,6 @@ retry a job that another execution already owns.
 
 from __future__ import annotations
 
-import io
 import logging
 import os
 import tempfile
@@ -19,8 +18,9 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-import soundfile as sf
+import numpy as np
 
+from .assemble import join_wavs, read_wav, wav_bytes
 from .config import Settings
 from .deadline import Deadline, TerminalGuard, timeout_error
 from .engine import CloneRequest, Engine, F5Engine, transcript_for_reference
@@ -189,6 +189,49 @@ def _run_on_gpu(
     return str(prediction["outputFile"])
 
 
+def _finish_part(
+    job_id: str,
+    part: int,
+    audio: np.ndarray,
+    sample_rate: int,
+    emitter: EventEmitter,
+    store: JobStore,
+    samples: SampleStorage,
+) -> str | None:
+    """Upload one part of a split clone (#52); join the parts if it was last.
+
+    Returns the joined result's key for the task that joined the parts, and
+    None for every other part. ``partCompleted`` is awaited before the part
+    is recorded, so the API counts this part as done before ``completed``.
+    """
+    _set_stage(emitter, "uploading")
+    part_file = f"voice_results/{job_id}-part{part}.wav"
+    samples.upload(part_file, wav_bytes(audio, sample_rate), "audio/wav")
+    emitter.emit("partCompleted", terminal=True)
+    if not store.record_part_output(job_id, part, part_file):
+        return None
+
+    logger.info("Job %s: part %d finished last; joining the parts", job_id, part)
+    _set_stage(emitter, "uploading")
+    try:
+        outputs = (store.get(job_id) or {}).get("partOutputs") or {}
+    except Exception:
+        raise RuntimeError("Voice job document could not be read") from None
+    decoded: list[tuple[np.ndarray, int]] = []
+    for index in range(len(outputs)):
+        if index == part:
+            decoded.append((audio, sample_rate))
+            continue
+        key = outputs.get(str(index))
+        if not key:
+            raise RuntimeError(f"part {index} has no recorded output")
+        decoded.append(read_wav(samples.download(str(key))))
+    joined, rate = join_wavs(decoded)
+    output_file = f"voice_results/{job_id}-{int(time.time() * 1000)}.wav"
+    samples.upload(output_file, wav_bytes(joined, rate), "audio/wav")
+    return output_file
+
+
 def _exit_process(code: int) -> None:
     """Exit at once from the deadline thread; generation cannot be interrupted."""
     logging.shutdown()
@@ -224,6 +267,7 @@ def _execute_claimed_job(
     deadline_seconds: float | None = None,
     exit_process: Callable[[int], None] = _exit_process,
     gpu_client: GpuClient | None = None,
+    part: int | None = None,
 ) -> int:
     emitter = EventEmitter(
         publisher,
@@ -232,6 +276,7 @@ def _execute_claimed_job(
         attempts=publish_attempts,
         retry_delay_seconds=retry_delay_seconds,
         min_progress_interval_seconds=progress_interval_seconds,
+        part=part,
     )
     heartbeat: Heartbeat | None = None
     current: dict[str, Any] = {}
@@ -263,9 +308,16 @@ def _execute_claimed_job(
         except Exception:
             # A schema error can echo the document, including request text.
             raise RuntimeError("Voice job document could not be read") from None
+        text = str(current.get("transcription") or "")
+        if part is not None:
+            part_texts = current.get("partTexts") or []
+            if not 0 <= part < len(part_texts):
+                raise ValueError(f"Job has no text for part {part}")
+            text = str(part_texts[part])
         secrets = [
             str(current.get("transcription") or ""),
             str(current.get("sampleTranscript") or ""),
+            text,
         ]
         _set_stage(emitter, "running")
 
@@ -314,7 +366,7 @@ def _execute_claimed_job(
             result = engine.clone(
                 CloneRequest(
                     sample_path=reference_path,
-                    text=str(current.get("transcription") or ""),
+                    text=text,
                     sample_transcript=reference_text,
                     speed=float(current.get("speed") or 1.0),
                     progress=progress.report,
@@ -326,11 +378,24 @@ def _execute_claimed_job(
                 return 1
             progress.finish()
 
+            if part is not None:
+                joined_file = _finish_part(
+                    job_id, part, result.audio, result.sample_rate, emitter, store, samples
+                )
+                if not guard.take("worker"):
+                    guard.timed_out_done.wait()
+                    return 1
+                if joined_file is None:
+                    # Another part finishes last and joins the result.
+                    return 0
+                _report_completed(emitter, store, job_id, joined_file)
+                return 0
+
             _set_stage(emitter, "uploading")
             output_file = f"voice_results/{job_id}-{int(time.time() * 1000)}.wav"
-            wav = io.BytesIO()
-            sf.write(wav, result.audio, result.sample_rate, format="WAV", subtype="PCM_16")
-            samples.upload(output_file, wav.getvalue(), "audio/wav")
+            samples.upload(
+                output_file, wav_bytes(result.audio, result.sample_rate), "audio/wav"
+            )
 
             if not guard.take("worker"):
                 # The deadline fired during upload and is reporting the timeout.
@@ -373,9 +438,42 @@ def run_job(
     samples: SampleStorage,
     engine_factory: EngineFactory,
     settings: Settings,
+    *,
+    task_index: int = 0,
     **options: Any,
 ) -> int:
-    """Claim first; a lost claim intentionally returns 0 without events."""
+    """Claim first; a lost claim intentionally returns 0 without events.
+
+    A split clone (#52) runs as one execution with a task per part: each task
+    claims the part at its ``CLOUD_RUN_TASK_INDEX``.
+    """
+    try:
+        part_count = len((store.get(job_id) or {}).get("partTexts") or [])
+    except Exception:
+        # The claim below reads the document again and reports what is wrong.
+        part_count = 0
+    if part_count:
+        if not store.claim_part(job_id, execution_name, task_index):
+            logger.info(
+                "Part %d of job %s was already claimed or the job finished; exiting",
+                task_index,
+                job_id,
+            )
+            return 0
+        return _execute_claimed_job(
+            job_id,
+            execution_name,
+            store,
+            publisher,
+            samples,
+            engine_factory,
+            settings,
+            part=task_index,
+            **options,
+        )
+    if task_index > 0:
+        logger.info("Job %s is not split; task %d has nothing to do", job_id, task_index)
+        return 0
     if not store.claim(job_id, execution_name):
         logger.info("Job %s was already claimed or finished; exiting", job_id)
         return 0
@@ -471,7 +569,16 @@ def main(argv: list[str] | None = None) -> int:
         retry_delay_seconds=1.0,
         deadline_seconds=deadline_seconds,
         gpu_client=gpu_client,
+        task_index=_task_index(env),
     )
+
+
+def _task_index(env: Mapping[str, str]) -> int:
+    try:
+        return max(0, int(env.get("CLOUD_RUN_TASK_INDEX", "0") or 0))
+    except ValueError:
+        logger.warning("Ignoring invalid CLOUD_RUN_TASK_INDEX")
+        return 0
 
 
 if __name__ == "__main__":

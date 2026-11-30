@@ -145,10 +145,14 @@ class EventEmitter:
         attempts: int = 3,
         retry_delay_seconds: float = 1.0,
         min_progress_interval_seconds: float = 3.0,
+        part: int | None = None,
     ) -> None:
         self._publisher = publisher
         self._job_id = job_id
         self._execution_name = execution_name
+        # For a split clone (#52), every event names this task's part, and the
+        # API orders events per part with this emitter's seq.
+        self._part = part
         self._attempts = max(1, attempts)
         self._retry_delay = max(0.0, retry_delay_seconds)
         self._min_progress_interval = max(0.0, min_progress_interval_seconds)
@@ -181,7 +185,7 @@ class EventEmitter:
             self._seq += 1
             seq = self._seq
         event = make_event(
-            self._job_id, self._execution_name, seq, event_type, **fields
+            self._job_id, self._execution_name, seq, event_type, part=self._part, **fields
         )
 
         future: Future[bool] = self._executor.submit(

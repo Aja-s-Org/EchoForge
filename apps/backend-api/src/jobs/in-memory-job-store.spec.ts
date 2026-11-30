@@ -222,6 +222,88 @@ describe('InMemoryJobStore', () => {
     ).toBe('reserved');
   });
 
+  it('weighs split jobs by their tasks and tracks each part (#52)', async () => {
+    const leaseUntil = new Date(Date.now() + 10 * 60 * 1000);
+    const split = await store.create({ ...newJob, partTexts: ['One.', 'Two.', 'Three.'] });
+    const single = await store.create(newJob);
+    const reserve = (jobId: string, maxConcurrent: number) =>
+      store.reserveDispatch({ jobId, maxConcurrent, leaseUntil });
+
+    // An idle deployment always takes a job, even one wider than the cap.
+    expect((await reserve(split.id, 2)).outcome).toBe('reserved');
+    expect((await reserve(single.id, 3)).outcome).toBe('at-cap');
+    expect((await reserve(single.id, 4)).outcome).toBe('reserved');
+
+    await store.claim(split.id, 'execution-1');
+    const event = (part: number, seq: number, type: string, extra: object = {}) =>
+      store.applyEvent({
+        jobId: split.id,
+        executionName: 'execution-1',
+        seq,
+        part,
+        type: type as never,
+        at: new Date().toISOString(),
+        ...extra,
+      });
+
+    await event(0, 1, 'running');
+    await event(1, 1, 'running');
+    await event(1, 2, 'generating', { current: 2, total: 5 });
+    // Seq is per part: part 2's first event is not stale.
+    expect((await event(2, 1, 'running')).outcome).toBe('applied');
+    expect((await event(1, 2, 'generating')).outcome).toBe('ignored');
+    let job = (await store.get(split.id))!;
+    expect(job.status).toBe('generating');
+    expect(job.progress).toEqual({ stage: 'generating', current: 0, total: 3 });
+    expect(job.parts!['1']).toEqual({ stage: 'generating', current: 2, total: 5, lastSeq: 2 });
+
+    await event(0, 2, 'partCompleted');
+    // A part uploading its own file does not make the job uploading.
+    await event(1, 3, 'uploading');
+    job = (await store.get(split.id))!;
+    expect(job.status).toBe('generating');
+    expect(job.progress).toEqual({ stage: 'generating', current: 1, total: 3 });
+
+    await event(1, 4, 'partCompleted');
+    await event(2, 2, 'partCompleted');
+    // The last part joins the result: its uploading keeps it counted as done.
+    await event(2, 3, 'uploading');
+    job = (await store.get(split.id))!;
+    expect(job.status).toBe('uploading');
+    expect(job.progress).toEqual({ stage: 'uploading', current: 3, total: 3 });
+
+    await event(2, 4, 'completed', { outputFile: 'voice_results/joined.wav' });
+    job = (await store.get(split.id))!;
+    expect(job.status).toBe('completed');
+    expect(job.outputFile).toBe('voice_results/joined.wav');
+    // The split job's three slots are free again.
+    const next = await store.create(newJob);
+    expect((await reserve(next.id, 2)).outcome).toBe('reserved');
+  });
+
+  it('fails a split job when one part fails', async () => {
+    const split = await store.create({ ...newJob, partTexts: ['One.', 'Two.'] });
+    await store.reserveDispatch({
+      jobId: split.id,
+      maxConcurrent: 4,
+      leaseUntil: new Date(Date.now() + 60_000),
+    });
+    await store.claim(split.id, 'execution-1');
+    await store.applyEvent({
+      jobId: split.id,
+      executionName: 'execution-1',
+      seq: 3,
+      part: 1,
+      type: 'failed',
+      at: new Date().toISOString(),
+      error: 'RuntimeError: out of memory',
+    });
+    const job = (await store.get(split.id))!;
+    expect(job.status).toBe('failed');
+    expect(job.error).toBe('RuntimeError: out of memory');
+    expect(job.parts!['0']).toBeUndefined();
+  });
+
   it('covers each sweep case', async () => {
     const now = Date.now();
     const staleRunning = await store.create({

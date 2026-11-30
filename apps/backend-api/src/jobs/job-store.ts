@@ -46,26 +46,57 @@ export interface JobSlot {
   leaseUntil: Date;
   /** Missing on entries written before #52, which were all CPU jobs. */
   backend?: VoiceJobBackend;
+  /** Cloud Run tasks the job runs: its part count when split (#52). Missing means 1. */
+  tasks?: number;
+}
+
+/** Progress of one part of a split clone, from that part's events (#52). */
+export interface VoiceJobPart {
+  stage: string;
+  current?: number;
+  total?: number;
+  lastSeq: number;
 }
 
 export const JOB_SLOTS_COLLECTION = 'voice-job-slots';
 export const JOB_SLOTS_DOCUMENT = 'active';
-export const DEFAULT_VOICE_JOB_MAX_CONCURRENT = 2;
+/**
+ * CPU Cloud Run tasks at once. A clone is one task, or one task per part when
+ * it is split (#52), so this should be at least the largest part count.
+ */
+export const DEFAULT_VOICE_JOB_MAX_CONCURRENT = 4;
 /**
  * GPU jobs at once. Vertex autoscales on utilisation, not queued requests, so
  * a second clone would share the one L4 instead of starting a node (#52).
  */
 export const DEFAULT_VOICE_GPU_MAX_CONCURRENT = 1;
 
-/** Slots that `backend` holds; entries without a backend count as CPU. */
+/**
+ * Tasks that `backend` holds; entries without a backend count as CPU and
+ * entries without a task count as one task.
+ */
 export function countSlots(
   slots: Record<string, JobSlot>,
   backend: VoiceJobBackend,
   exceptJobId?: string
 ): number {
-  return Object.entries(slots).filter(
-    ([id, slot]) => id !== exceptJobId && (slot.backend ?? 'cpu') === backend
-  ).length;
+  return Object.entries(slots)
+    .filter(([id, slot]) => id !== exceptJobId && (slot.backend ?? 'cpu') === backend)
+    .reduce((sum, [, slot]) => sum + (slot.tasks ?? 1), 0);
+}
+
+/** Cloud Run tasks a job runs: one per part when split, otherwise one. */
+export function jobTaskCount(job: Pick<VoiceJob, 'partTexts'>): number {
+  return job.partTexts && job.partTexts.length > 1 ? job.partTexts.length : 1;
+}
+
+/**
+ * Whether a job needing `tasks` fits under `cap` with `used` tasks running.
+ * A job larger than the cap still runs when nothing else does, so a cap set
+ * below the part count can't block split clones forever.
+ */
+export function fitsUnderCap(used: number, tasks: number, cap: number): boolean {
+  return used === 0 || used + tasks <= cap;
 }
 /** Covers the measured ~50 s launch-to-claim window with room to spare. */
 export const DEFAULT_JOB_LEASE_MS = 10 * 60 * 1000;
@@ -82,6 +113,16 @@ export interface VoiceJob {
   progress?: VoiceJobProgress;
   /** Missing means cpu. */
   backend?: VoiceJobBackend;
+  /** The text split into parts, one Cloud Run task each (#52). */
+  partTexts?: string[];
+  /** Per-part progress keyed by part index, written from part events. */
+  parts?: Record<string, VoiceJobPart>;
+  /** Written by the worker: when each task claimed its part. */
+  partClaims?: Record<string, string>;
+  /** Written by the worker: each finished part's WAV. */
+  partOutputs?: Record<string, string>;
+  /** Written by the worker: the part whose task joins the parts. */
+  assembledBy?: number;
   outputFile?: string;
   error?: string;
   metadata?: Record<string, unknown>;
@@ -109,6 +150,7 @@ export type NewVoiceJob = Pick<VoiceJob, 'voiceSampleFile' | 'transcription'> &
       | 'status'
       | 'progress'
       | 'backend'
+      | 'partTexts'
       | 'metadata'
       | 'executionName'
       | 'leaseUntil'
@@ -284,7 +326,10 @@ export function eventTransition(
 ): { patch: Partial<VoiceJob>; releaseSlot: boolean } | null {
   if (isTerminalStatus(job.status)) return null;
   if (job.executionName !== event.executionName) return null;
+  if (event.part !== undefined) return partEventTransition(job, event, now);
   if (event.seq <= (job.lastEventSeq ?? 0)) return null;
+  // Only a part of a split clone can finish a part.
+  if (event.type === 'partCompleted') return null;
 
   const at = new Date(event.at);
   const patch: Partial<VoiceJob> = {
@@ -312,11 +357,96 @@ export function eventTransition(
   return { patch, releaseSlot: event.type === 'completed' || event.type === 'failed' };
 }
 
+/** How far a job has got; a split job's status only moves forward. */
+const STAGE_RANK: Partial<Record<VoiceJobStatus, number>> = {
+  queued: 0,
+  dispatched: 1,
+  running: 2,
+  transcribing: 3,
+  generating: 4,
+  uploading: 5,
+};
+
+/**
+ * An event from one part of a split clone (#52). Each part has its own seq.
+ * The job status is the furthest stage any part reached, except that it is
+ * `uploading` only once every part is done (the joined result is uploading).
+ * Progress counts finished parts; `parts` keeps each part's own progress.
+ * A failed part fails the job; `completed` comes from the task that joined
+ * the parts.
+ */
+function partEventTransition(
+  job: VoiceJob,
+  event: JobEvent,
+  now: Date
+): { patch: Partial<VoiceJob>; releaseSlot: boolean } | null {
+  const key = String(event.part);
+  const previous = job.parts?.[key];
+  if (event.seq <= (previous?.lastSeq ?? 0)) return null;
+
+  const parts = cloneParts(job.parts) ?? {};
+  // A finished part stays finished: the task that joins the parts sends its
+  // `uploading` after its own `partCompleted`.
+  parts[key] =
+    previous?.stage === 'partCompleted' && event.type !== 'completed' && event.type !== 'failed'
+      ? { ...previous, lastSeq: event.seq }
+      : {
+          stage: event.type,
+          ...(event.current !== undefined ? { current: event.current } : {}),
+          ...(event.total !== undefined ? { total: event.total } : {}),
+          lastSeq: event.seq,
+        };
+  const count = job.partTexts?.length ?? Object.keys(parts).length;
+  const done = Object.values(parts).filter(
+    (part) => part.stage === 'partCompleted' || part.stage === 'completed'
+  ).length;
+
+  const at = new Date(event.at);
+  const patch: Partial<VoiceJob> = { parts, updatedAt: now };
+
+  if (event.type === 'completed' || event.type === 'failed') {
+    patch.status = event.type;
+    patch.progress = { stage: event.type, current: done, total: count };
+    patch.completedAt = Number.isNaN(at.getTime()) ? now : at;
+    if (event.type === 'completed') patch.outputFile = event.outputFile;
+    else patch.error = event.error;
+    return { patch, releaseSlot: true };
+  }
+
+  let stage: VoiceJobStatus =
+    event.type === 'partCompleted' ||
+    (event.type === 'uploading' && done < count)
+      ? 'generating'
+      : (event.type as VoiceJobStatus);
+  if ((STAGE_RANK[stage] ?? 0) < (STAGE_RANK[job.status] ?? 0)) {
+    stage = job.status;
+  }
+  patch.status = stage;
+  patch.progress = { stage, current: done, total: count };
+  if (event.type === 'running' && !job.startedAt && !Number.isNaN(at.getTime())) {
+    patch.startedAt = at;
+  }
+  return { patch, releaseSlot: false };
+}
+
+function cloneParts(
+  parts: Record<string, VoiceJobPart> | undefined
+): Record<string, VoiceJobPart> | undefined {
+  if (!parts) return undefined;
+  return Object.fromEntries(
+    Object.entries(parts).map(([key, part]) => [key, { ...part }])
+  );
+}
+
 /** Defensive copy so callers cannot mutate the stored job in place. */
 export function cloneJob(job: VoiceJob): VoiceJob {
   return {
     ...job,
     progress: job.progress ? { ...job.progress } : undefined,
+    partTexts: job.partTexts ? [...job.partTexts] : undefined,
+    parts: cloneParts(job.parts),
+    partClaims: job.partClaims ? { ...job.partClaims } : undefined,
+    partOutputs: job.partOutputs ? { ...job.partOutputs } : undefined,
     metadata: job.metadata ? { ...job.metadata } : undefined,
     leaseUntil: job.leaseUntil ? new Date(job.leaseUntil) : undefined,
     dispatchedAt: job.dispatchedAt ? new Date(job.dispatchedAt) : undefined,
