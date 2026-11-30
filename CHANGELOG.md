@@ -1,3 +1,19 @@
+## 0.1.0-alpha.1 (2026-11-30)
+
+### 🚀 Features
+
+- **ci:** deploy every release tag with Cloud Build ([#50](https://github.com/Aja-s-Org/EchoForge/pull/50))
+- **ci:** keep Terraform state in GCS ([#50](https://github.com/Aja-s-Org/EchoForge/pull/50))
+- **ci:** create the release trigger on the github connection ([#50](https://github.com/Aja-s-Org/EchoForge/pull/50))
+
+### 🩹 Fixes
+
+- **release:** keep peer dependencies in the lock file ([2d021c1](https://github.com/Aja-s-Org/EchoForge/commit/2d021c1))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.0 (2026-11-30)
 
 ### 🚀 Features
