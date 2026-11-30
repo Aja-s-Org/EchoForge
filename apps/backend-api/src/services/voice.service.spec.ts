@@ -175,17 +175,17 @@ describe('VoiceService', () => {
     vi.stubEnv('VOICE_CLONE_STARTUP_SECONDS', '100');
     vi.stubEnv('VOICE_CLONE_SECONDS_PER_CHAR', '1');
     try {
-      // 1000 s * 0.8 safety - 100 s startup = 700 characters.
+      // 1000 s * 0.9 safety - 100 s startup = 800 characters.
       const error = await voiceService
-        .cloneVoice({ ...request, sampleTranscript: 'Hi.', transcription: 'a'.repeat(701) })
+        .cloneVoice({ ...request, sampleTranscript: 'Hi.', transcription: 'a'.repeat(801) })
         .catch((e: unknown) => e);
       expect(error).toBeInstanceOf(BadRequestException);
-      expect((error as Error).message).toContain('700 characters');
+      expect((error as Error).message).toContain('800 characters');
       expect(storageService.getObjectMetadata).not.toHaveBeenCalled();
       expect(queue.published).toEqual([]);
 
       await expect(
-        voiceService.cloneVoice({ ...request, sampleTranscript: 'Hi.', transcription: 'a'.repeat(700) }),
+        voiceService.cloneVoice({ ...request, sampleTranscript: 'Hi.', transcription: 'a'.repeat(800) }),
       ).resolves.toMatchObject({ status: 'queued' });
     } finally {
       vi.unstubAllEnvs();

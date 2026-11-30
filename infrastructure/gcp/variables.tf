@@ -48,19 +48,19 @@ variable "voice_inference_model_prefix" {
   description = "Prefix of the staged model files in the models bucket"
 }
 
-# Sizing for the voice-clone Cloud Run job, from a local run of the image with
-# the real models (16 s of generated speech from a 5 s sample):
-#
-#   4 vCPU: 318 s per clone (343 s when Whisper transcribes the sample)
-#   8 vCPU: 229 s per clone (250 s with Whisper), 1.4x faster for 2x the CPU
-#   memory: 5.6 GiB peak with F5-TTS and Whisper loaded, on either
+# Sizing for the voice-clone Cloud Run job, measured on GCP (#35, see the
+# README sizing section): F5-TTS generates at about 20x real time on 4 vCPU,
+# 1.85-1.91 s per character of text, so a 4883-character clone took 2 h 34 min.
+# Peak memory was 5.1-5.6 GiB with a sample transcript. Locally, 8 vCPU was
+# 1.4x faster than 4 vCPU for 2x the CPU.
 #
 # Cloud Run keeps the container filesystem in memory, so the ~3 GB of models
 # copied to /models at startup count against the memory limit as well: 8 GiB
 # ran out (signal 9) as soon as Whisper loaded. 16 GiB is the most 4 vCPU allows.
 #
 # 4 vCPU is the cheaper option per clone; 8 vCPU (Cloud Run's maximum) gives
-# lower latency. The job has a 3-hour task timeout, so long texts are covered.
+# lower latency. Texts that would not finish before the 3-hour task timeout
+# are rejected by the API (voice_clone_* variables below).
 variable "voice_inference_cpu" {
   type    = string
   default = "4"
@@ -105,13 +105,13 @@ variable "voice_job_deadline_margin_seconds" {
 # 4 vCPU / 16 GiB job (#35); see the sizing section of README.md.
 variable "voice_clone_startup_seconds" {
   type        = number
-  default     = 130
+  default     = 210
   description = "Fixed time per clone: execution start, model copy and load, reference prep and upload"
 }
 
 variable "voice_clone_seconds_per_char" {
   type        = number
-  default     = 1.5
+  default     = 1.9
   description = "F5-TTS generation seconds per character of text on the job's CPU"
 }
 

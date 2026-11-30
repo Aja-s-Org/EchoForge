@@ -2,22 +2,23 @@
  * How long a voice clone takes, from the text length (#35).
  *
  * F5-TTS generation time grows linearly with the text, on top of a fixed cost
- * per execution (start, model copy and load, upload). The defaults are the
- * measurements on the deployed 4 vCPU / 16 GiB Cloud Run job; Terraform passes
- * the same values so they stay in one place for GCP.
+ * per execution (start, model copy and load, upload). The defaults come from
+ * clones of 202-4883 characters on the deployed 4 vCPU / 16 GiB Cloud Run job
+ * (#35): 1.85-1.91 s per character for longer texts, and 122-204 s of fixed
+ * cost. Terraform passes the same values so they stay in one place for GCP.
  */
 
 /** Fixed per-clone time: execution start, model copy and load, upload. */
-export const DEFAULT_CLONE_STARTUP_SECONDS = 130;
+export const DEFAULT_CLONE_STARTUP_SECONDS = 210;
 /** F5-TTS generation seconds per character of text. */
-export const DEFAULT_CLONE_SECONDS_PER_CHAR = 1.5;
+export const DEFAULT_CLONE_SECONDS_PER_CHAR = 1.9;
 /** Extra time when Whisper transcribes the sample (no sampleTranscript). */
 export const DEFAULT_CLONE_TRANSCRIBE_SECONDS = 40;
 /**
- * Texts whose estimate is above this share of the deadline are rejected:
- * generation time varies between runs and executions can start slowly.
+ * Texts whose estimate is above this share of the deadline are rejected. The
+ * measured rate varied by about 10% between runs (1.55-1.91 s per character).
  */
-export const CLONE_DEADLINE_SAFETY = 0.8;
+export const CLONE_DEADLINE_SAFETY = 0.9;
 
 export interface CloneTimeModel {
   startupSeconds: number;
