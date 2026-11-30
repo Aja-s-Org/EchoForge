@@ -90,3 +90,9 @@ variable "voice_clone_transcribe_seconds" {
   type        = number
   description = "Extra seconds when Whisper transcribes the sample"
 }
+
+variable "extra_env" {
+  type        = map(string)
+  default     = {}
+  description = "Additional environment variables for the API, such as GPU routing settings (#52)"
+}

@@ -45,6 +45,7 @@
         "queued",
         "dispatched",
         "running",
+        "provisioning",
         "transcribing",
         "generating",
         "uploading",
@@ -73,6 +74,11 @@
           "minimum": 0
         }
       }
+    },
+    "backend": {
+      "description": "Where the clone runs, chosen by the API at submit time (#52): the CPU Cloud Run job, or the Vertex AI GPU endpoint for long texts. Missing means cpu.",
+      "type": "string",
+      "enum": ["cpu", "gpu"]
     },
     "outputFile": {
       "type": "string",

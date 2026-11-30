@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   DEFAULT_JOB_LEASE_MS,
+  DEFAULT_VOICE_GPU_MAX_CONCURRENT,
   DEFAULT_VOICE_JOB_MAX_CONCURRENT,
   JobStore,
 } from './job-store';
@@ -28,6 +29,7 @@ export class JobDispatcherService {
     const reservation = await this.store.reserveDispatch({
       jobId,
       maxConcurrent: this.maxConcurrent,
+      maxConcurrentGpu: this.maxConcurrentGpu,
       leaseUntil: new Date(now.getTime() + this.leaseMs),
       now,
     });
@@ -53,6 +55,13 @@ export class JobDispatcherService {
     return Number.isInteger(value) && value > 0
       ? value
       : DEFAULT_VOICE_JOB_MAX_CONCURRENT;
+  }
+
+  get maxConcurrentGpu(): number {
+    const value = Number(process.env['VOICE_GPU_MAX_CONCURRENT']);
+    return Number.isInteger(value) && value > 0
+      ? value
+      : DEFAULT_VOICE_GPU_MAX_CONCURRENT;
   }
 
   private get leaseMs(): number {

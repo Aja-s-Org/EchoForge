@@ -225,3 +225,32 @@ def test_keeps_f5_tts_output_with_request_text_out_of_stdout(model_settings, fak
     output = capsys.readouterr()
     assert "secret words" not in output.out + output.err
     assert "my voice" not in output.out + output.err
+
+
+def _cuda(fake_f5_tts, available: bool) -> None:
+    import types
+
+    torch = fake_f5_tts.torch
+    torch.cuda = types.SimpleNamespace(
+        is_available=lambda: available, get_device_name=lambda _index: "NVIDIA L4"
+    )
+
+
+def test_loads_on_cuda_when_a_gpu_is_visible(model_settings, fake_f5_tts):
+    from dataclasses import replace
+
+    _cuda(fake_f5_tts, True)
+    engine = F5Engine(replace(model_settings, device="cuda"))
+    engine.load()
+    assert FakeF5TTS.instances[0].kwargs["device"] == "cuda"
+
+
+def test_cuda_without_a_gpu_fails_instead_of_running_on_cpu(model_settings, fake_f5_tts):
+    from dataclasses import replace
+
+    _cuda(fake_f5_tts, False)
+    engine = F5Engine(replace(model_settings, device="cuda"))
+    with pytest.raises(RuntimeError, match="no CUDA GPU is visible"):
+        engine.load()
+    assert not engine.ready
+    assert FakeF5TTS.instances == []

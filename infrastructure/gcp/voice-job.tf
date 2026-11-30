@@ -88,6 +88,15 @@ resource "google_cloud_run_v2_job" "voice_clone" {
           name  = "JOB_EVENT_MIN_INTERVAL_SECONDS"
           value = "3"
         }
+        # GPU endpoint settings (#52), only once GPU routing is on. Last, so
+        # they don't reorder the variables above.
+        dynamic "env" {
+          for_each = local.voice_job_gpu_env
+          content {
+            name  = env.key
+            value = env.value
+          }
+        }
 
         resources {
           limits = {

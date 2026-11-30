@@ -10,8 +10,10 @@ import {
   SweepCandidates,
   SweepCutoffs,
   VOICE_JOB_TTL_MS,
+  DEFAULT_VOICE_GPU_MAX_CONCURRENT,
   claimTransition,
   cloneJob,
+  countSlots,
   eventTransition,
   filterAndPaginateJobs,
   generateJobId,
@@ -42,6 +44,7 @@ export class InMemoryJobStore implements JobStore {
       speed: input.speed,
       status: input.status ?? 'queued',
       progress: input.progress ? { ...input.progress } : undefined,
+      backend: input.backend,
       metadata: input.metadata ? { ...input.metadata } : undefined,
       executionName: input.executionName,
       leaseUntil: input.leaseUntil ? new Date(input.leaseUntil) : undefined,
@@ -128,6 +131,7 @@ export class InMemoryJobStore implements JobStore {
   async reserveDispatch(input: {
     jobId: string;
     maxConcurrent: number;
+    maxConcurrentGpu?: number;
     leaseUntil: Date;
     now?: Date;
   }): Promise<DispatchReservation> {
@@ -136,13 +140,17 @@ export class InMemoryJobStore implements JobStore {
     if (job.status !== 'queued')
       return { outcome: 'already-active', job: cloneJob(job) };
 
-    const others = [...this.slots.keys()].filter((id) => id !== input.jobId);
-    if (others.length >= input.maxConcurrent) {
+    const backend = job.backend ?? 'cpu';
+    const cap =
+      backend === 'gpu'
+        ? input.maxConcurrentGpu ?? DEFAULT_VOICE_GPU_MAX_CONCURRENT
+        : input.maxConcurrent;
+    if (countSlots(Object.fromEntries(this.slots), backend, input.jobId) >= cap) {
       return { outcome: 'at-cap', job: cloneJob(job) };
     }
 
     const now = input.now ?? new Date();
-    this.slots.set(input.jobId, { leaseUntil: new Date(input.leaseUntil) });
+    this.slots.set(input.jobId, { leaseUntil: new Date(input.leaseUntil), backend });
     const updated = applyPatch(job, {
       status: 'dispatched',
       dispatchedAt: now,

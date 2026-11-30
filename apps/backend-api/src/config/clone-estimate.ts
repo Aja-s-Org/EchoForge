@@ -70,3 +70,69 @@ export function maxCloneChars(
   const budget = model.deadlineSeconds * CLONE_DEADLINE_SAFETY - fixedSeconds(model, hasSampleTranscript);
   return Math.max(0, Math.floor(budget / model.secondsPerChar));
 }
+
+/*
+ * GPU routing (#52). Long clones run on a Vertex AI L4 endpoint that scales to
+ * zero, so its fixed cost includes the scale-up from zero. The defaults are
+ * placeholders until the measurements in #52 replace them; Terraform passes
+ * the values for GCP.
+ */
+
+/** Fixed GPU time: job start, endpoint scale-up from zero, reference prep, upload. */
+export const DEFAULT_GPU_STARTUP_SECONDS = 600;
+/** F5-TTS seconds per character on one L4. */
+export const DEFAULT_GPU_SECONDS_PER_CHAR = 0.05;
+/** Extra time when Whisper transcribes the sample on the GPU. */
+export const DEFAULT_GPU_TRANSCRIBE_SECONDS = 10;
+
+export type CloneBackend = 'cpu' | 'gpu';
+
+export interface CloneRoute {
+  backend: CloneBackend;
+  /** The time model of the chosen backend, for the estimate and the length limit. */
+  model: CloneTimeModel;
+  estimatedSeconds: number;
+  /** Undefined without a deadline (local runs). */
+  maxChars?: number;
+}
+
+/**
+ * The GPU time model, or undefined when no GPU endpoint is configured. GPU
+ * routing is on only when Terraform passes `VOICE_GPU_THRESHOLD_SECONDS`.
+ */
+export function getGpuTimeModel(
+  env: NodeJS.ProcessEnv = process.env,
+): (CloneTimeModel & { thresholdSeconds: number }) | undefined {
+  const threshold = positive(env['VOICE_GPU_THRESHOLD_SECONDS'], 0);
+  if (threshold <= 0) return undefined;
+  const cpu = getCloneTimeModel(env);
+  return {
+    startupSeconds: positive(env['VOICE_GPU_STARTUP_SECONDS'], DEFAULT_GPU_STARTUP_SECONDS),
+    secondsPerChar: positive(env['VOICE_GPU_SECONDS_PER_CHAR'], DEFAULT_GPU_SECONDS_PER_CHAR),
+    transcribeSeconds: positive(env['VOICE_GPU_TRANSCRIBE_SECONDS'], DEFAULT_GPU_TRANSCRIBE_SECONDS),
+    ...(cpu.deadlineSeconds !== undefined ? { deadlineSeconds: cpu.deadlineSeconds } : {}),
+    thresholdSeconds: threshold,
+  };
+}
+
+/**
+ * CPU when the CPU estimate is at or under the GPU threshold (or no GPU is
+ * configured), otherwise GPU. The limit and estimate come from that backend.
+ */
+export function routeClone(
+  chars: number,
+  hasSampleTranscript: boolean,
+  env: NodeJS.ProcessEnv = process.env,
+): CloneRoute {
+  const cpu = getCloneTimeModel(env);
+  const cpuEstimate = estimateCloneSeconds(chars, hasSampleTranscript, cpu);
+  const gpu = getGpuTimeModel(env);
+  const useGpu = gpu !== undefined && cpuEstimate > gpu.thresholdSeconds;
+  const model = useGpu ? gpu : cpu;
+  return {
+    backend: useGpu ? 'gpu' : 'cpu',
+    model,
+    estimatedSeconds: useGpu ? estimateCloneSeconds(chars, hasSampleTranscript, model) : cpuEstimate,
+    maxChars: maxCloneChars(hasSampleTranscript, model),
+  };
+}

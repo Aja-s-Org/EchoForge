@@ -122,10 +122,11 @@ def _with_reference_punctuation(text: str) -> str:
 
 
 class F5Engine:
-    """Loads F5-TTS once on CPU and runs one clone at a time.
+    """Loads F5-TTS once and runs one clone at a time.
 
-    CPU inference uses all available cores and a lot of memory, so requests
-    are serialised rather than run in parallel within one instance.
+    The device is ``settings.device``: CPU on the Cloud Run job, CUDA on the
+    Vertex AI GPU endpoint (#52). Either way requests are serialised: CPU
+    inference uses every core, and two clones on one GPU only slow each other.
     """
 
     def __init__(self, settings: Settings) -> None:
@@ -149,6 +150,16 @@ class F5Engine:
 
         import torch
         from f5_tts.api import F5TTS
+
+        device = settings.device
+        if device not in ("cpu", "cuda"):
+            raise ValueError(f"VOICE_DEVICE must be cpu or cuda, not {device!r}")
+        if device == "cuda":
+            # Fail loudly: F5-TTS would otherwise fall back to a CPU so slow that
+            # a GPU-routed clone could never finish before its deadline.
+            if not torch.cuda.is_available():
+                raise RuntimeError("VOICE_DEVICE is cuda but no CUDA GPU is visible")
+            logger.info("Using GPU %s", torch.cuda.get_device_name(0))
 
         # PyTorch starts one thread per visible core, but a container's CPU limit
         # can be far below the host's core count; extra threads only contend.
@@ -174,7 +185,7 @@ class F5Engine:
             ckpt_file=str(settings.ckpt_file),
             vocab_file=str(settings.vocab_file),
             vocoder_local_path=str(settings.vocoder_dir),
-            device="cpu",
+            device=device,
         )
         logger.info("Model loaded")
 

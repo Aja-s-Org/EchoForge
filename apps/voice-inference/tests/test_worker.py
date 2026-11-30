@@ -627,3 +627,130 @@ def test_main_reads_the_deadline_from_the_environment(
     monkeypatch.setattr(worker, "run_job", fake_run_job)
     assert worker.main([]) == 0
     assert 10490 < seen["deadline_seconds"] <= 10500
+
+
+class FakeGpuClient:
+    """Stands in for the Vertex AI endpoint client (#52)."""
+
+    def __init__(self, *, scale_up: bool = True, error: Exception | None = None) -> None:
+        self.scale_up = scale_up
+        self.error = error
+        self.instances: list[dict[str, Any]] = []
+        self.time_left: list[float] = []
+
+    def wait_until_ready(self, on_waiting, time_left) -> float:
+        if self.scale_up:
+            on_waiting()
+        return 42.0
+
+    def clone(self, instance: dict[str, Any], time_left) -> dict[str, Any]:
+        self.instances.append(instance)
+        self.time_left.append(time_left())
+        if self.error:
+            raise self.error
+        return {"outputFile": instance["outputObject"], "audioSeconds": 1.0}
+
+
+def gpu_job(fake_store: FakeStore, worker_job: dict[str, Any]) -> dict[str, Any]:
+    fake_store.update(worker_job["id"], {"backend": "gpu", "sampleTranscript": "Hi."})
+    return fake_store.get(worker_job["id"])
+
+
+def must_not_load() -> Any:
+    raise AssertionError("a GPU job must not copy or load models")
+
+
+def test_gpu_job_clones_on_the_endpoint_without_loading_models(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+) -> None:
+    job = gpu_job(fake_store, worker_job)
+    gpu = FakeGpuClient()
+
+    code = run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        must_not_load,
+        gpu_client=gpu,
+        deadline_seconds=600,
+    )
+
+    assert code == 0
+    types = [event["type"] for event in fake_publisher.events]
+    assert types == ["running", "provisioning", "generating", "completed"]
+    for event in fake_publisher.events:
+        validate_event(event)
+    instance = gpu.instances[0]
+    assert instance["sampleObject"] == job["voiceSampleFile"]
+    assert instance["text"] == "secret request words"
+    assert instance["sampleTranscript"] == "Hi."
+    assert instance["outputObject"].startswith(f"voice_results/{job['id']}-")
+    assert fake_publisher.events[-1]["outputFile"] == instance["outputObject"]
+    # The endpoint uploads the result; the job uploads nothing itself.
+    assert fake_samples.uploads == []
+    # The request timeout is the time left before the job's deadline.
+    assert 590 < gpu.time_left[0] <= 600
+
+
+def test_gpu_job_without_scale_up_skips_provisioning(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+) -> None:
+    gpu_job(fake_store, worker_job)
+    run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        must_not_load,
+        gpu_client=FakeGpuClient(scale_up=False),
+    )
+    types = [event["type"] for event in fake_publisher.events]
+    assert types == ["running", "generating", "completed"]
+
+
+def test_gpu_endpoint_failure_fails_the_job_without_a_cpu_fallback(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+) -> None:
+    from voice_inference.gpu_client import GpuEndpointError
+
+    gpu_job(fake_store, worker_job)
+    code = run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        must_not_load,
+        gpu_client=FakeGpuClient(error=GpuEndpointError("the GPU endpoint answered 500: boom")),
+    )
+
+    assert code == 1
+    failed = fake_publisher.events[-1]
+    assert failed["type"] == "failed"
+    assert failed["error"] == "GpuEndpointError: the GPU endpoint answered 500: boom"
+
+
+def test_gpu_job_without_an_endpoint_fails_clearly(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+) -> None:
+    gpu_job(fake_store, worker_job)
+    code = run(fake_store, fake_publisher, fake_samples, worker_settings, must_not_load)
+
+    assert code == 1
+    assert "VOICE_GPU_PREDICT_URL is not set" in fake_publisher.events[-1]["error"]

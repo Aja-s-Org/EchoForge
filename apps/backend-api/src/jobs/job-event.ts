@@ -3,6 +3,8 @@ import { resolve } from 'node:path';
 
 export const JOB_EVENT_TYPES = [
   'running',
+  // Waiting for the Vertex AI GPU endpoint to scale up from zero (#52).
+  'provisioning',
   'transcribing',
   'generating',
   'uploading',

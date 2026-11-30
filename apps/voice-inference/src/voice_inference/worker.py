@@ -25,6 +25,7 @@ from .config import Settings
 from .deadline import Deadline, TerminalGuard, timeout_error
 from .engine import CloneRequest, Engine, F5Engine, transcript_for_reference
 from .events import EventEmitter, JobEvent, JobEventPublisher, create_event_publisher
+from .gpu_client import GpuClient, GpuSettings
 from .heartbeat import Heartbeat
 from .job_store import JobStore, create_job_store
 from .model_store import sync_from_gcs
@@ -118,6 +119,76 @@ def _report_failure(
         logger.error("Could not write failed status for job %s", job_id)
 
 
+def _report_completed(
+    emitter: EventEmitter, store: JobStore, job_id: str, output_file: str
+) -> None:
+    """Publish ``completed``; write it to the store only if the publish fails.
+
+    Events are the source of truth, so the document is only written here as a
+    fallback when the terminal event could not be published.
+    """
+    if emitter.emit("completed", outputFile=output_file, terminal=True):
+        return
+    store.update(
+        job_id,
+        {
+            "status": "completed",
+            "progress": {"stage": "completed"},
+            "outputFile": output_file,
+            "completedAt": _utc_now_iso(),
+        },
+    )
+
+
+def _run_on_gpu(
+    job_id: str,
+    current: Mapping[str, Any],
+    emitter: EventEmitter,
+    gpu_client: GpuClient | None,
+    deadline: Deadline | None,
+) -> str:
+    """Clone on the Vertex AI GPU endpoint (#52) and return the result's key.
+
+    The endpoint downloads the sample, generates and uploads the WAV itself;
+    this job keeps the claim, heartbeat, events and deadline. There are no
+    per-chunk progress events: one request covers the whole clone.
+    """
+    if gpu_client is None:
+        raise RuntimeError("the job is routed to the GPU but VOICE_GPU_PREDICT_URL is not set")
+
+    def time_left() -> float:
+        return deadline.remaining() if deadline is not None else 3 * 60 * 60
+
+    waited = gpu_client.wait_until_ready(
+        lambda: _set_stage(emitter, "provisioning"), time_left
+    )
+    logger.info("GPU endpoint ready for job %s after %.0f s", job_id, waited)
+
+    _set_stage(emitter, "generating")
+    output_file = f"voice_results/{job_id}-{int(time.time() * 1000)}.wav"
+    prediction = gpu_client.clone(
+        {
+            "jobId": job_id,
+            "sampleObject": str(current.get("voiceSampleFile") or ""),
+            "text": str(current.get("transcription") or ""),
+            "sampleTranscript": str(current.get("sampleTranscript") or ""),
+            "language": current.get("language"),
+            "speed": float(current.get("speed") or 1.0),
+            "outputObject": output_file,
+        },
+        time_left,
+    )
+    logger.info(
+        "GPU clone for job %s: %.1f s of audio, prepare %.1f s, generate %.1f s, upload %.1f s",
+        job_id,
+        float(prediction.get("audioSeconds") or 0),
+        float(prediction.get("prepareSeconds") or 0),
+        float(prediction.get("generateSeconds") or 0),
+        float(prediction.get("uploadSeconds") or 0),
+    )
+    return str(prediction["outputFile"])
+
+
 def _exit_process(code: int) -> None:
     """Exit at once from the deadline thread; generation cannot be interrupted."""
     logging.shutdown()
@@ -152,6 +223,7 @@ def _execute_claimed_job(
     retry_delay_seconds: float = 1.0,
     deadline_seconds: float | None = None,
     exit_process: Callable[[int], None] = _exit_process,
+    gpu_client: GpuClient | None = None,
 ) -> int:
     emitter = EventEmitter(
         publisher,
@@ -196,6 +268,18 @@ def _execute_claimed_job(
             str(current.get("sampleTranscript") or ""),
         ]
         _set_stage(emitter, "running")
+
+        if current.get("backend") == "gpu":
+            output_file = _run_on_gpu(job_id, current, emitter, gpu_client, deadline)
+            if guard.owner is not None:
+                # The deadline has reported the timeout; leave it at that.
+                guard.timed_out_done.wait()
+                return 1
+            if not guard.take("worker"):
+                guard.timed_out_done.wait()
+                return 1
+            _report_completed(emitter, store, job_id, output_file)
+            return 0
 
         engine = engine_factory()
 
@@ -252,18 +336,7 @@ def _execute_claimed_job(
                 # The deadline fired during upload and is reporting the timeout.
                 guard.timed_out_done.wait()
                 return 1
-            # Events are the source of truth. Only write the final document
-            # ourselves if the terminal event could not be published.
-            if not emitter.emit("completed", outputFile=output_file, terminal=True):
-                store.update(
-                    job_id,
-                    {
-                        "status": "completed",
-                        "progress": {"stage": "completed"},
-                        "outputFile": output_file,
-                        "completedAt": _utc_now_iso(),
-                    },
-                )
+            _report_completed(emitter, store, job_id, output_file)
             exit_code = 0
     except Exception as error:
         if not guard.take("worker"):
@@ -373,6 +446,9 @@ def main(argv: list[str] | None = None) -> int:
     def engine_factory() -> Engine:
         return prepare_engine(settings)
 
+    gpu_settings = GpuSettings.from_env(env)
+    gpu_client = GpuClient(gpu_settings) if gpu_settings else None
+
     deadline_seconds = _optional_seconds(env, "VOICE_JOB_DEADLINE_SECONDS")
     if deadline_seconds is not None:
         deadline_seconds = max(1.0, deadline_seconds - (time.monotonic() - started))
@@ -394,6 +470,7 @@ def main(argv: list[str] | None = None) -> int:
         publish_attempts=3,
         retry_delay_seconds=1.0,
         deadline_seconds=deadline_seconds,
+        gpu_client=gpu_client,
     )
 
 
