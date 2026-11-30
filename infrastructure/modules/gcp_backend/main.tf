@@ -77,6 +77,22 @@ resource "google_cloud_run_v2_service" "api" {
         value = tostring(var.voice_job_republish_after_ms)
       }
       env {
+        name  = "VOICE_JOB_DEADLINE_SECONDS"
+        value = tostring(var.voice_job_deadline_seconds)
+      }
+      env {
+        name  = "VOICE_CLONE_STARTUP_SECONDS"
+        value = tostring(var.voice_clone_startup_seconds)
+      }
+      env {
+        name  = "VOICE_CLONE_SECONDS_PER_CHAR"
+        value = tostring(var.voice_clone_seconds_per_char)
+      }
+      env {
+        name  = "VOICE_CLONE_TRANSCRIBE_SECONDS"
+        value = tostring(var.voice_clone_transcribe_seconds)
+      }
+      env {
         name  = "INTERNAL_SERVICE_ACCOUNTS"
         value = var.internal_service_accounts
       }

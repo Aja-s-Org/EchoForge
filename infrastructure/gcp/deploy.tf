@@ -18,6 +18,11 @@ module "gcp_api" {
   ])
   voice_job_max_concurrent     = var.voice_job_max_concurrent
   voice_job_republish_after_ms = var.voice_job_republish_after_ms
+
+  voice_job_deadline_seconds     = local.voice_job_deadline_seconds
+  voice_clone_startup_seconds    = var.voice_clone_startup_seconds
+  voice_clone_seconds_per_char   = var.voice_clone_seconds_per_char
+  voice_clone_transcribe_seconds = var.voice_clone_transcribe_seconds
 }
 
 output "api_url" {

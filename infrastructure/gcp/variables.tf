@@ -86,7 +86,39 @@ variable "voice_job_ttl_days" {
 variable "voice_job_task_timeout_seconds" {
   type        = number
   default     = 10800
-  description = "Cloud Run job task timeout; covers the worst-case long-text clone (#35)"
+  description = "Cloud Run job task timeout (3 hours)"
+}
+
+variable "voice_job_deadline_margin_seconds" {
+  type        = number
+  default     = 300
+  description = "How long before the task timeout the worker stops itself and reports a timeout failure (#35)"
+
+  validation {
+    condition     = var.voice_job_deadline_margin_seconds > 0
+    error_message = "voice_job_deadline_margin_seconds must be positive"
+  }
+}
+
+# Clone duration model used by the API for estimatedTime and to reject texts
+# that cannot finish before the worker's deadline. Measured on the deployed
+# 4 vCPU / 16 GiB job (#35); see the sizing section of README.md.
+variable "voice_clone_startup_seconds" {
+  type        = number
+  default     = 130
+  description = "Fixed time per clone: execution start, model copy and load, reference prep and upload"
+}
+
+variable "voice_clone_seconds_per_char" {
+  type        = number
+  default     = 1.5
+  description = "F5-TTS generation seconds per character of text on the job's CPU"
+}
+
+variable "voice_clone_transcribe_seconds" {
+  type        = number
+  default     = 40
+  description = "Extra time when a request has no sampleTranscript and Whisper transcribes the sample"
 }
 
 variable "voice_job_max_concurrent" {

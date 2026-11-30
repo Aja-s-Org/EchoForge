@@ -1,3 +1,9 @@
+locals {
+  # The worker stops itself at this point and publishes a timeout failure,
+  # instead of being killed by Cloud Run at the task timeout.
+  voice_job_deadline_seconds = var.voice_job_task_timeout_seconds - var.voice_job_deadline_margin_seconds
+}
+
 # One Cloud Run job execution runs one clone. max_retries is zero: a retry
 # would find the Firestore claim taken and exit without publishing anything.
 resource "google_cloud_run_v2_job" "voice_clone" {
@@ -59,6 +65,10 @@ resource "google_cloud_run_v2_job" "voice_clone" {
           # cpu_limit() reports 6-8 visible cores on a 4 vCPU Cloud Run task.
           name  = "TORCH_NUM_THREADS"
           value = var.voice_inference_cpu
+        }
+        env {
+          name  = "VOICE_JOB_DEADLINE_SECONDS"
+          value = tostring(local.voice_job_deadline_seconds)
         }
         env {
           name  = "VOICE_JOB_HEARTBEAT_SECONDS"
