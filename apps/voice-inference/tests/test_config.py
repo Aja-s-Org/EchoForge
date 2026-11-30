@@ -38,3 +38,10 @@ def test_environment_overrides():
 
 def test_empty_bucket_means_no_bucket():
     assert Settings.from_env({"MODEL_BUCKET": ""}).model_bucket is None
+
+
+def test_device_defaults_to_cpu_and_reads_voice_device() -> None:
+    from voice_inference.config import Settings
+
+    assert Settings.from_env({}).device == "cpu"
+    assert Settings.from_env({"VOICE_DEVICE": " CUDA "}).device == "cuda"

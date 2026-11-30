@@ -16,6 +16,7 @@ export const VOICE_JOB_STATUSES = [
   'queued',
   'dispatched',
   'running',
+  'provisioning',
   'transcribing',
   'generating',
   'uploading',
@@ -34,14 +35,38 @@ export interface VoiceJobProgress {
   total?: number;
 }
 
+/**
+ * Where a clone runs (#52): the CPU Cloud Run job, or the Vertex AI GPU
+ * endpoint for texts whose CPU estimate is over the GPU threshold.
+ */
+export type VoiceJobBackend = 'cpu' | 'gpu';
+
 /** One entry in the single `voice-job-slots/active` document. */
 export interface JobSlot {
   leaseUntil: Date;
+  /** Missing on entries written before #52, which were all CPU jobs. */
+  backend?: VoiceJobBackend;
 }
 
 export const JOB_SLOTS_COLLECTION = 'voice-job-slots';
 export const JOB_SLOTS_DOCUMENT = 'active';
 export const DEFAULT_VOICE_JOB_MAX_CONCURRENT = 2;
+/**
+ * GPU jobs at once. Vertex autoscales on utilisation, not queued requests, so
+ * a second clone would share the one L4 instead of starting a node (#52).
+ */
+export const DEFAULT_VOICE_GPU_MAX_CONCURRENT = 1;
+
+/** Slots that `backend` holds; entries without a backend count as CPU. */
+export function countSlots(
+  slots: Record<string, JobSlot>,
+  backend: VoiceJobBackend,
+  exceptJobId?: string
+): number {
+  return Object.entries(slots).filter(
+    ([id, slot]) => id !== exceptJobId && (slot.backend ?? 'cpu') === backend
+  ).length;
+}
 /** Covers the measured ~50 s launch-to-claim window with room to spare. */
 export const DEFAULT_JOB_LEASE_MS = 10 * 60 * 1000;
 
@@ -55,6 +80,8 @@ export interface VoiceJob {
   speed?: number;
   status: VoiceJobStatus;
   progress?: VoiceJobProgress;
+  /** Missing means cpu. */
+  backend?: VoiceJobBackend;
   outputFile?: string;
   error?: string;
   metadata?: Record<string, unknown>;
@@ -81,6 +108,7 @@ export type NewVoiceJob = Pick<VoiceJob, 'voiceSampleFile' | 'transcription'> &
       | 'speed'
       | 'status'
       | 'progress'
+      | 'backend'
       | 'metadata'
       | 'executionName'
       | 'leaseUntil'
@@ -144,10 +172,14 @@ export interface JobStore {
   list(options?: ListJobsOptions): Promise<VoiceJob[]>;
   countRunning(): Promise<number>;
 
-  /** Atomically reserve a slot and move `queued` to `dispatched`. */
+  /**
+   * Atomically reserve a slot and move `queued` to `dispatched`. CPU and GPU
+   * jobs have separate caps; the job's `backend` decides which one applies.
+   */
   reserveDispatch(input: {
     jobId: string;
     maxConcurrent: number;
+    maxConcurrentGpu?: number;
     leaseUntil: Date;
     now?: Date;
   }): Promise<DispatchReservation>;
@@ -181,6 +213,7 @@ export const VOICE_JOB_TTL_MS = 24 * 60 * 60 * 1000;
 const ACTIVE_STATUSES = new Set<VoiceJobStatus>([
   'dispatched',
   'running',
+  'provisioning',
   'transcribing',
   'generating',
   'uploading',
@@ -233,6 +266,7 @@ export function isTerminalStatus(status: VoiceJobStatus): boolean {
 export function isWorkerActiveStatus(status: VoiceJobStatus): boolean {
   return (
     status === 'running' ||
+    status === 'provisioning' ||
     status === 'transcribing' ||
     status === 'generating' ||
     status === 'uploading'

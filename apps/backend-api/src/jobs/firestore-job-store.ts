@@ -23,7 +23,9 @@ import {
   SweepCandidates,
   SweepCutoffs,
   VOICE_JOB_TTL_MS,
+  DEFAULT_VOICE_GPU_MAX_CONCURRENT,
   claimTransition,
+  countSlots,
   eventTransition,
   filterAndPaginateJobs,
   generateJobId,
@@ -69,6 +71,7 @@ export class FirestoreJobStore implements JobStore {
       speed: input.speed,
       status: input.status ?? 'queued',
       progress: input.progress ? { ...input.progress } : undefined,
+      backend: input.backend,
       metadata: input.metadata ? { ...input.metadata } : undefined,
       executionName: input.executionName,
       leaseUntil: input.leaseUntil ? new Date(input.leaseUntil) : undefined,
@@ -177,6 +180,7 @@ export class FirestoreJobStore implements JobStore {
   async reserveDispatch(input: {
     jobId: string;
     maxConcurrent: number;
+    maxConcurrentGpu?: number;
     leaseUntil: Date;
     now?: Date;
   }): Promise<DispatchReservation> {
@@ -193,13 +197,17 @@ export class FirestoreJobStore implements JobStore {
       const slots = this.deserializeSlots(
         await transaction.get(this.slotRef())
       );
-      const others = Object.keys(slots).filter((id) => id !== input.jobId);
-      if (others.length >= input.maxConcurrent) {
+      const backend = job.backend ?? 'cpu';
+      const cap =
+        backend === 'gpu'
+          ? input.maxConcurrentGpu ?? DEFAULT_VOICE_GPU_MAX_CONCURRENT
+          : input.maxConcurrent;
+      if (countSlots(slots, backend, input.jobId) >= cap) {
         return { outcome: 'at-cap', job };
       }
 
       const now = input.now ?? new Date();
-      slots[input.jobId] = { leaseUntil: new Date(input.leaseUntil) };
+      slots[input.jobId] = { leaseUntil: new Date(input.leaseUntil), backend };
       const patch: Partial<VoiceJob> = {
         status: 'dispatched',
         dispatchedAt: now,
@@ -292,6 +300,7 @@ export class FirestoreJobStore implements JobStore {
         this.collection
           .where('status', 'in', [
             'running',
+            'provisioning',
             'transcribing',
             'generating',
             'uploading',
@@ -461,7 +470,10 @@ export class FirestoreJobStore implements JobStore {
       | undefined;
     const result: Record<string, JobSlot> = {};
     for (const [jobId, slot] of Object.entries(entries ?? {})) {
-      result[jobId] = { leaseUntil: new Date(slot.leaseUntil) };
+      result[jobId] = {
+        leaseUntil: new Date(slot.leaseUntil),
+        ...(slot.backend ? { backend: slot.backend } : {}),
+      };
     }
     return result;
   }
@@ -469,7 +481,10 @@ export class FirestoreJobStore implements JobStore {
   private serializeSlots(slots: Record<string, JobSlot>): DocumentData {
     const entries: Record<string, unknown> = {};
     for (const [jobId, slot] of Object.entries(slots)) {
-      entries[jobId] = { leaseUntil: this.serializeValue(slot.leaseUntil) };
+      entries[jobId] = {
+        leaseUntil: this.serializeValue(slot.leaseUntil),
+        ...(slot.backend ? { backend: slot.backend } : {}),
+      };
     }
     return { entries };
   }

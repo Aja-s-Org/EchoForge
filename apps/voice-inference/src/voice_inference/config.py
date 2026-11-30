@@ -31,6 +31,8 @@ class Settings:
     max_sample_bytes: int
     max_text_chars: int
     port: int
+    # "cpu" for the Cloud Run job; "cuda" for the Vertex AI GPU endpoint (#52).
+    device: str = "cpu"
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -47,4 +49,5 @@ class Settings:
             max_sample_bytes=int(env.get("VOICE_SAMPLE_MAX_BYTES", 50 * 1024 * 1024)),
             max_text_chars=int(env.get("MAX_TEXT_CHARS", 5000)),
             port=int(env.get("PORT", 8080)),
+            device=(env.get("VOICE_DEVICE") or "cpu").strip().lower(),
         )

@@ -14,6 +14,7 @@ timer publishes the job's terminal event.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 
 
@@ -48,9 +49,17 @@ class Deadline:
         self._timer = threading.Timer(seconds, on_expire)
         self._timer.daemon = True
         self._timer.name = "job-deadline"
+        self._started: float | None = None
 
     def start(self) -> None:
+        self._started = time.monotonic()
         self._timer.start()
+
+    def remaining(self) -> float:
+        """Seconds until the deadline fires; the full span before ``start``."""
+        if self._started is None:
+            return self.seconds
+        return max(0.0, self.seconds - (time.monotonic() - self._started))
 
     def cancel(self) -> None:
         self._timer.cancel()

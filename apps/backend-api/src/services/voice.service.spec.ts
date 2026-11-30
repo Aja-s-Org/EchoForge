@@ -193,6 +193,36 @@ describe('VoiceService', () => {
     }
   });
 
+  it('routes long texts to the GPU and records the backend on the job (#52)', async () => {
+    vi.stubEnv('VOICE_JOB_DEADLINE_SECONDS', '1000');
+    vi.stubEnv('VOICE_CLONE_STARTUP_SECONDS', '100');
+    vi.stubEnv('VOICE_CLONE_SECONDS_PER_CHAR', '1');
+    vi.stubEnv('VOICE_GPU_THRESHOLD_SECONDS', '300');
+    vi.stubEnv('VOICE_GPU_STARTUP_SECONDS', '200');
+    vi.stubEnv('VOICE_GPU_SECONDS_PER_CHAR', '0.1');
+    try {
+      // CPU: 100 + 200 = 300 s, at the threshold, so it stays on CPU.
+      const short = await voiceService.cloneVoice({
+        ...request,
+        sampleTranscript: 'Hi.',
+        transcription: 'a'.repeat(200),
+      });
+      expect(short.estimatedTime).toBe(300);
+      expect((await store.get(short.jobId))!.backend).toBeUndefined();
+
+      // 801 characters is over the CPU limit (800) but fine on the GPU.
+      const long = await voiceService.cloneVoice({
+        ...request,
+        sampleTranscript: 'Hi.',
+        transcription: 'a'.repeat(801),
+      });
+      expect(long.estimatedTime).toBe(Math.ceil(200 + 80.1));
+      expect((await store.get(long.jobId))!.backend).toBe('gpu');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('reads dispatched status and progress from the store', async () => {
     const job = await store.create({ ...request, status: 'queued' });
     await store.reserveDispatch({

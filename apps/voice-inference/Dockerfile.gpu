@@ -1,0 +1,48 @@
+# syntax=docker/dockerfile:1
+# GPU image for the Vertex AI endpoint that runs long clones (#52). Same code
+# as the CPU job image, but PyTorch comes from PyPI with its CUDA libraries and
+# the entrypoint is the Vertex prediction server. Build it in Cloud Build with
+# apps/voice-inference/scripts/build-gpu-image.sh: the CUDA wheels make the
+# image several GB, too much to push over a slow upstream.
+
+FROM docker.io/python:3.12-slim-bookworm
+
+# FFmpeg is used by pydub and torchcodec to decode samples; libsndfile by soundfile.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ffmpeg libsndfile1 \
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# PyTorch from the CUDA 12.6 index. PyPI's default torch wheels (2.15) are built
+# for CUDA 13.2, which the Vertex AI L4 driver doesn't support: the #52 smoke
+# test saw torch.cuda.is_available() == False with them. CUDA 12.x wheels run
+# on any CUDA 12 driver. The installed versions are then pinned as constraints,
+# so f5-tts's dependencies can't pull the CUDA 13 build back in from PyPI.
+ARG TORCH_INDEX=https://download.pytorch.org/whl/cu126
+COPY apps/voice-inference/requirements.txt ./
+RUN --mount=type=bind,source=dist/third_party/f5-tts/wheel,target=/tmp/f5-tts-wheel \
+  pip install --no-cache-dir --index-url "$TORCH_INDEX" torch torchaudio torchcodec \
+  && pip freeze | grep -E '^(torch|torchaudio|torchcodec)==' > /tmp/torch-constraints.txt \
+  && cat /tmp/torch-constraints.txt \
+  && pip install --no-cache-dir -c /tmp/torch-constraints.txt -r requirements.txt /tmp/f5-tts-wheel/*.whl \
+  && python -c "import torch; assert torch.version.cuda.startswith('12.'), torch.version.cuda; print('torch', torch.__version__)"
+
+COPY apps/voice-inference/src ./src
+COPY docs ./docs
+
+# Models are copied from MODEL_BUCKET into MODEL_DIR at startup, as on the job.
+RUN useradd --system --uid 10001 --create-home app \
+  && mkdir -p /models \
+  && chown app /models
+ENV PYTHONPATH=/app/src \
+  PYTHONUNBUFFERED=1 \
+  MODEL_DIR=/models \
+  HF_HUB_OFFLINE=1 \
+  TRANSFORMERS_OFFLINE=1 \
+  VOICE_DEVICE=cuda
+USER app
+
+# Vertex AI sets AIP_HTTP_PORT, AIP_HEALTH_ROUTE and AIP_PREDICT_ROUTE.
+EXPOSE 8080
+CMD ["python", "-m", "voice_inference.vertex_server"]

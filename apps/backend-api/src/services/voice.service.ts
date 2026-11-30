@@ -10,7 +10,7 @@ import {
   getVoiceSampleMaxBytes,
   isAllowedAudioContentType,
 } from '../config/voice-constants';
-import { estimateCloneSeconds, getCloneTimeModel, maxCloneChars } from '../config/clone-estimate';
+import { routeClone } from '../config/clone-estimate';
 import { StorageService } from './storage.service';
 import { DatabaseService, DatabaseVoiceCloningJob } from './database.service';
 import { MetricsService } from './metrics.service';
@@ -76,16 +76,16 @@ export class VoiceService {
       throw new BadRequestException('transcription must be 5000 characters or fewer');
     }
 
-    // Reject texts the job cannot finish before its deadline instead of
-    // queuing them to fail hours later (#35).
+    // Long texts go to the GPU endpoint (#52). Reject texts the chosen backend
+    // cannot finish before the deadline instead of queuing them to fail hours
+    // later (#35).
     const hasSampleTranscript = Boolean(request.sampleTranscript?.trim());
-    const timeModel = getCloneTimeModel();
-    const maxChars = maxCloneChars(hasSampleTranscript, timeModel);
-    if (maxChars !== undefined && request.transcription.length > maxChars) {
+    const route = routeClone(request.transcription.length, hasSampleTranscript);
+    if (route.maxChars !== undefined && request.transcription.length > route.maxChars) {
       throw new BadRequestException(
         `transcription is ${request.transcription.length} characters; the most this ` +
-          `deployment can clone within its ${timeModel.deadlineSeconds} s job time limit is ` +
-          `${maxChars} characters${hasSampleTranscript ? '' : ' without a sampleTranscript'}`,
+          `deployment can clone within its ${route.model.deadlineSeconds} s job time limit is ` +
+          `${route.maxChars} characters${hasSampleTranscript ? '' : ' without a sampleTranscript'}`,
       );
     }
 
@@ -119,6 +119,7 @@ export class VoiceService {
       language: request.language || 'en',
       speed: request.speed || 1.0,
       status: 'queued',
+      ...(route.backend === 'gpu' ? { backend: 'gpu' as const } : {}),
     });
 
     // Publishing failure never reaches the client; the sweep retries it.
@@ -132,11 +133,7 @@ export class VoiceService {
     return {
       jobId: job.id,
       status: 'queued',
-      estimatedTime: estimateCloneSeconds(
-        request.transcription.length,
-        hasSampleTranscript,
-        timeModel,
-      ),
+      estimatedTime: route.estimatedSeconds,
     };
   }
 
@@ -207,7 +204,9 @@ export class VoiceService {
 
     const queuedJobs = allJobs.filter((job) => job.status === 'queued').length;
     const runningJobs = allJobs.filter((job) =>
-      ['dispatched', 'running', 'transcribing', 'generating', 'uploading'].includes(job.status)
+      ['dispatched', 'running', 'provisioning', 'transcribing', 'generating', 'uploading'].includes(
+        job.status,
+      )
     ).length;
 
     return {

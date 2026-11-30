@@ -23,6 +23,8 @@ module "gcp_api" {
   voice_clone_startup_seconds    = var.voice_clone_startup_seconds
   voice_clone_seconds_per_char   = var.voice_clone_seconds_per_char
   voice_clone_transcribe_seconds = var.voice_clone_transcribe_seconds
+
+  extra_env = local.api_gpu_env
 }
 
 output "api_url" {
@@ -42,6 +44,11 @@ output "models_bucket" {
 output "image_tag" {
   description = "Release tag of the deployed images"
   value       = var.image_tag
+}
+
+output "samples_bucket" {
+  description = "Bucket holding voice samples and results (ECHOFORGE_SAMPLES_BUCKET)"
+  value       = google_storage_bucket.samples.name
 }
 
 output "voice_clone_job_name" {

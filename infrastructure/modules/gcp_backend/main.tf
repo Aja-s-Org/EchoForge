@@ -96,6 +96,15 @@ resource "google_cloud_run_v2_service" "api" {
         name  = "INTERNAL_SERVICE_ACCOUNTS"
         value = var.internal_service_accounts
       }
+      # Optional settings, such as GPU routing (#52). Last, so adding or
+      # removing them doesn't reorder the variables above.
+      dynamic "env" {
+        for_each = var.extra_env
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
 
       # Standard port for NestJS
       ports {

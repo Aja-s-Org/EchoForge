@@ -112,6 +112,33 @@ describe('InMemoryJobStore', () => {
     expect(await store.delete(job.id)).toBe(false);
   });
 
+  it('caps GPU jobs separately from CPU jobs (#52)', async () => {
+    const leaseUntil = new Date(Date.now() + 10 * 60 * 1000);
+    const cpu = await store.create(newJob);
+    const gpu = await store.create({ ...newJob, backend: 'gpu' });
+    const secondGpu = await store.create({ ...newJob, backend: 'gpu' });
+    const reserve = (jobId: string) =>
+      store.reserveDispatch({ jobId, maxConcurrent: 1, maxConcurrentGpu: 1, leaseUntil });
+
+    // A full CPU slot doesn't block the GPU, and the GPU cap is its own.
+    expect((await reserve(cpu.id)).outcome).toBe('reserved');
+    expect((await reserve(gpu.id)).outcome).toBe('reserved');
+    expect((await reserve(secondGpu.id)).outcome).toBe('at-cap');
+    expect((await store.get(gpu.id))!.backend).toBe('gpu');
+
+    // Finishing the GPU job frees the GPU slot only.
+    await store.claim(gpu.id, 'execution-gpu');
+    await store.applyEvent({
+      jobId: gpu.id,
+      executionName: 'execution-gpu',
+      seq: 1,
+      type: 'completed',
+      at: new Date().toISOString(),
+      outputFile: 'voice_results/out.wav',
+    });
+    expect((await reserve(secondGpu.id)).outcome).toBe('reserved');
+  });
+
   it('lets only one of two dispatches win the last slot', async () => {
     const first = await store.create(newJob);
     const second = await store.create(newJob);

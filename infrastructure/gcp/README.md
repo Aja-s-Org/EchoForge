@@ -15,6 +15,7 @@ public API only handles requests and Firestore state, so it can scale to zero.
 | `google_storage_bucket.models` | Model files each job copies at startup |
 | `google_storage_bucket.tf_state` | Terraform state (versioned, locked by the GCS backend) |
 | `google_cloudbuild_trigger.release_deploy` | Builds and deploys every release tag as `echoforge-deploy-sa` ([Release and deploy](#release-and-deploy-50)) |
+| `gpu.tf` and `scripts/vertex-gpu-endpoint.sh` | Optional Vertex AI L4 endpoint for long clones, off by default; see [GPU clones](#gpu-clones-on-vertex-ai-52) |
 
 ## Presigned uploads and downloads
 
@@ -46,7 +47,9 @@ the Cloud Run job as `VOICE_SAMPLE_MAX_BYTES`. Set both variables in `terraform.
    `echoforge-voice-clone` with `JOB_ID` set.
 3. The worker claims the document, generates the audio and publishes ordered
    `job-events`: `running` → `transcribing` → `generating` → `uploading` →
-   `completed` or `failed`. (`queued` is a job status, not an event.)
+   `completed` or `failed`. (`queued` is a job status, not an event.) A
+   GPU-routed job instead sends `running` → `provisioning` (only while the
+   endpoint scales up from zero) → `generating` → `completed` or `failed`.
 4. Pub/Sub pushes those events to `/api/internal/job-events`; the API applies
    them atomically to Firestore and frees the slot.
 5. Clients poll the public job endpoints and see progress while the job runs.

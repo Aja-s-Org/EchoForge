@@ -23,6 +23,7 @@ describe('job event schema', () => {
     );
     expect(schema.properties?.['type']?.enum).toEqual([
       'running',
+      'provisioning',
       'transcribing',
       'generating',
       'uploading',

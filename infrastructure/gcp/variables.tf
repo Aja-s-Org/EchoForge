@@ -154,3 +154,62 @@ variable "voice_job_republish_after_ms" {
   default     = 1800000
   description = "How long a queued job waits before the sweep republishes it (30 minutes)"
 }
+
+# Long clones on a Vertex AI L4 endpoint (#52). Off by default: with
+# voice_gpu_enabled = false nothing GPU-related exists and every clone runs on
+# the CPU job. The endpoint itself is created by scripts/vertex-gpu-endpoint.sh
+# (scale to zero is Preview and the google provider can't set it); that script
+# prints the predict URL for voice_gpu_predict_url.
+variable "voice_gpu_enabled" {
+  type        = bool
+  default     = false
+  description = "Route clones whose CPU estimate is over voice_gpu_threshold_seconds to the Vertex AI GPU endpoint"
+}
+
+variable "voice_gpu_predict_url" {
+  type        = string
+  default     = ""
+  description = "The GPU endpoint's dedicated predict URL, printed by scripts/vertex-gpu-endpoint.sh"
+
+  validation {
+    condition     = var.voice_gpu_predict_url == "" || can(regex("^https://[^/]+[.]prediction[.]vertexai[.]goog/v1/projects/[^/]+/locations/[^/]+/endpoints/[0-9]+:predict$", var.voice_gpu_predict_url))
+    error_message = "voice_gpu_predict_url must be a dedicated endpoint predict URL"
+  }
+}
+
+variable "voice_gpu_threshold_seconds" {
+  type        = number
+  default     = 1800
+  description = "Clones whose CPU estimate is over this run on the GPU (30 minutes, about 840 characters)"
+}
+
+# GPU time model: placeholders until the #52 measurements replace them.
+variable "voice_gpu_startup_seconds" {
+  type        = number
+  default     = 600
+  description = "Fixed GPU time per clone: job start, endpoint scale-up from zero, reference prep and upload"
+}
+
+variable "voice_gpu_seconds_per_char" {
+  type        = number
+  default     = 0.05
+  description = "F5-TTS generation seconds per character on one L4"
+}
+
+variable "voice_gpu_transcribe_seconds" {
+  type        = number
+  default     = 10
+  description = "Extra GPU time when Whisper transcribes the sample"
+}
+
+variable "voice_gpu_max_concurrent" {
+  type        = number
+  default     = 1
+  description = "GPU clones at once. Vertex scales on utilisation, not queued requests, so keep it at the endpoint's max replicas"
+}
+
+variable "voice_gpu_scaleup_timeout_seconds" {
+  type        = number
+  default     = 900
+  description = "How long the job waits for the endpoint to scale up from zero before failing"
+}
