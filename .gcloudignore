@@ -1,0 +1,15 @@
+# Files `gcloud builds submit` (manual deploy, see cloudbuild.yaml) leaves out.
+# Cloud Build rebuilds dist/ and installs node_modules itself; local Terraform
+# state and provider binaries must never reach the build.
+.git/
+.gcloudignore
+#!include:.gitignore
+# .gitignore drops lock files, but this one is tracked and pins the providers.
+!infrastructure/gcp/.terraform.lock.hcl
+**/.terraform/
+**/terraform.tfstate*
+**/*.tfplan
+.venv/
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/

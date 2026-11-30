@@ -1,5 +1,7 @@
 {
   "$comment": "Model files the inference service loads, pinned to Hugging Face commits. scripts/stage_models.py copies them into the models bucket in the layout the service expects (see README). Note the F5-TTS checkpoint is licensed CC-BY-NC-4.0 (non-commercial); Vocos and Whisper are MIT.",
+  "bucketPrefix": "models/v1",
+  "$bucketPrefixComment": "Prefix in the models bucket. Change it (e.g. models/v2) whenever the files below change, so the deploy stages them under a new prefix and the running job keeps the old ones until it switches.",
   "models": [
     {
       "repository": "SWivid/F5-TTS",

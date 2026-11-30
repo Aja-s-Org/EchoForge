@@ -13,6 +13,8 @@ public API only handles requests and Firestore state, so it can scale to zero.
 | `google_firestore_database.voice_jobs` | Native Firestore `voice-jobs` collection, with a 1-day TTL on `expiresAt` |
 | `google_storage_bucket.samples` | Uploaded voice samples and generated audio (deleted after 1 day) |
 | `google_storage_bucket.models` | Model files each job copies at startup |
+| `google_storage_bucket.tf_state` | Terraform state (versioned, locked by the GCS backend) |
+| `google_cloudbuild_trigger.release_deploy` | Builds and deploys every release tag as `echoforge-deploy-sa` ([Release and deploy](#release-and-deploy-50)) |
 
 ## Presigned uploads and downloads
 
@@ -159,34 +161,93 @@ copied at startup. Every clone used the same 5.3 s mono 24 kHz reference with a
 
 The F5-TTS checkpoint (`SWivid/F5-TTS`, `F5TTS_v1_Base`) is licensed **CC-BY-NC-4.0 (non-commercial)**. The Vocos vocoder and Whisper turbo are MIT. Check that non-commercial use is acceptable before deploying these weights; see `apps/voice-inference/models.json` for the pinned sources.
 
-## First deployment
+## Release and deploy (#50)
 
-Each job copies the models from the bucket at startup, so on the first
-deployment create and fill the bucket before applying the API and the job:
+Nothing large is built or uploaded from a local machine. A merge to `main`
+deploys like this:
+
+1. The release job in `.github/workflows/build-test-common.yml` (`nx release`,
+   alpha track, as the `echoforge-bot` GitHub App) tags `vX.Y.Z-alpha.N` when
+   the merged commits include a `feat` or `fix`. Other merges (docs, chores)
+   create no tag and deploy nothing.
+2. The tag push starts the Cloud Build trigger `echoforge-release-deploy`, which
+   runs [`cloudbuild.yaml`](../../cloudbuild.yaml) as `echoforge-deploy-sa`:
+   - builds `backend-api` and `voice-inference` in GCP and pushes both tagged
+     with the release (`v0.1.0-alpha.1`), the commit SHA and `latest` (the
+     voice-inference build reuses the previous image's layers);
+   - stages the model files if `models.json`'s `bucketPrefix` is new (below);
+   - runs `terraform plan` and `apply` with `-var image_tag=<release>`.
+3. The trigger reports a check on the tagged commit. A failed build, staging
+   step or plan stops before `apply`, so the previous release keeps running.
+
+Changing the job's image only affects new executions; clones already running
+finish on the old image.
+
+**Every plan or apply names the release.** `image_tag` has no default and
+rejects `latest`, so a plan can't roll the services back by accident:
 
 ```bash
 cd infrastructure/gcp
-terraform init
-
-# 1. Create the models bucket
-terraform apply -target=google_storage_bucket.models
-
-# 2. Stage the pinned model files (about 3 GB from Hugging Face; needs
-#    `gcloud auth application-default login` with write access to the bucket)
-cd ../..
-MODEL_BUCKET="$(terraform -chdir=infrastructure/gcp output -raw voice_inference_model_bucket)" \
-  npx nx run voice-inference:stage-models
-
-# 3. Build and push both images, then apply everything
-npx nx run backend-api:deploy -c gcp
+terraform init            # state is in gs://echoforge-tfstate-bf08ed2d
+terraform plan -var image_tag="$(terraform output -raw image_tag)"
 ```
 
-After that, `npx nx run backend-api:deploy -c gcp` builds and pushes both images
-(backend-api and the voice-inference image used by the job) and applies the
-Terraform. Re-run `stage-models` only when `apps/voice-inference/models.json`
-changes; to switch model versions, stage under a new
-`voice_inference_model_prefix` and then change the variable. Future job
-executions pick it up without a service to redeploy.
+### Roll back
+
+Run the manual deploy below from the older tag (`git checkout v0.1.0-alpha.0`).
+It rebuilds that tag's images and applies that tag's Terraform. To roll back
+only the images, without rebuilding, apply with the older tag from the current
+checkout: `terraform apply -var image_tag=v0.1.0-alpha.0`.
+
+### Manual deploy (CI down)
+
+`npx nx run backend-api:deploy -c gcp --tag=<tag>` uploads the checkout (minus
+`.gcloudignore`, a few MB) and runs the same `cloudbuild.yaml` in Cloud Build as
+`echoforge-deploy-sa`. Images are tagged with `<tag>`; use the release tag you
+have checked out. It needs `roles/cloudbuild.builds.editor` and
+`roles/iam.serviceAccountUser` on the deploy account.
+
+### New model files
+
+Model files live under `gs://<models bucket>/<bucketPrefix>`, with
+`bucketPrefix` in `apps/voice-inference/models.json`. When the pinned files
+change, also change `bucketPrefix` (e.g. `models/v1` to `models/v2`). The next
+deploy stages the files under the new prefix in Cloud Build (about 3 GB from
+Hugging Face, once), writes a `_STAGED` marker, and only then applies the job
+with the new `MODEL_BUCKET`. Deploys with an already-staged prefix skip the
+step. The old prefix stays until it's deleted by hand.
+
+### Deploy service account
+
+`echoforge-deploy-sa` (`ci.tf`) holds the roles Terraform needs to manage this
+configuration, including project IAM, service accounts and custom roles. That
+makes it effectively a project admin: only the trigger and maintainers use it,
+and no key exists for it. GitHub Actions doesn't call GCP at all (Cloud Build
+reads the repository through its own GitHub connection), so no Workload
+Identity Federation or JSON key is needed in GitHub.
+
+### One-time setup
+
+Already done for `echoforge-494507`; for a new project:
+
+1. **State bucket.** Comment out `backend "gcs"` in `versions.tf`, then
+   `terraform init && terraform apply -var image_tag=<tag> -target=google_storage_bucket.tf_state -target=google_storage_bucket.models -target=google_service_account.deploy_sa -target=google_project_iam_member.deploy_sa`.
+   Restore the backend block, set its bucket to `terraform output -raw tf_state_bucket`,
+   and run `terraform init -migrate-state`, then
+   `terraform apply -refresh-only -var image_tag=<tag>` to record the outputs
+   the pipeline reads. `terraform plan` must then show no changes other than
+   the image tag.
+2. **GitHub connection.** In the console, Cloud Build > Repositories (2nd gen) >
+   Create host connection, GitHub, region `us-central1`, named `github`.
+   Authorise it and install the Google Cloud Build GitHub App on
+   `Aja-s-Org/EchoForge` only. This can't be done in Terraform (it's an OAuth
+   grant).
+3. Set `cloudbuild_github_connection = "github"` in `terraform.tfvars` and deploy
+   (manually, or by releasing). That links the repository and creates the trigger.
+4. **Models.** The models bucket exists after step 1, so the first deploy
+   stages the models before the job uses them; no separate step is needed.
+   The Artifact Registry repository `echoforge-repo` is not in Terraform and
+   must exist.
 
 ## Sizing and idle cost
 
