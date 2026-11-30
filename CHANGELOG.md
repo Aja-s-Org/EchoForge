@@ -1,3 +1,13 @@
+## 0.1.0-alpha.2 (2026-11-30)
+
+### 🩹 Fixes
+
+- **api:** install storage-utils from the image, not the npm registry ([3b27599](https://github.com/Aja-s-Org/EchoForge/commit/3b27599))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.1 (2026-11-30)
 
 ### 🚀 Features
