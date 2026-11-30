@@ -48,19 +48,19 @@ variable "voice_inference_model_prefix" {
   description = "Prefix of the staged model files in the models bucket"
 }
 
-# Sizing for the voice-clone Cloud Run job, from a local run of the image with
-# the real models (16 s of generated speech from a 5 s sample):
-#
-#   4 vCPU: 318 s per clone (343 s when Whisper transcribes the sample)
-#   8 vCPU: 229 s per clone (250 s with Whisper), 1.4x faster for 2x the CPU
-#   memory: 5.6 GiB peak with F5-TTS and Whisper loaded, on either
+# Sizing for the voice-clone Cloud Run job, measured on GCP (#35, see the
+# README sizing section): F5-TTS generates at about 20x real time on 4 vCPU,
+# 1.85-1.91 s per character of text, so a 4883-character clone took 2 h 34 min.
+# Peak memory was 5.1-5.6 GiB with a sample transcript. Locally, 8 vCPU was
+# 1.4x faster than 4 vCPU for 2x the CPU.
 #
 # Cloud Run keeps the container filesystem in memory, so the ~3 GB of models
 # copied to /models at startup count against the memory limit as well: 8 GiB
 # ran out (signal 9) as soon as Whisper loaded. 16 GiB is the most 4 vCPU allows.
 #
 # 4 vCPU is the cheaper option per clone; 8 vCPU (Cloud Run's maximum) gives
-# lower latency. The job has a 3-hour task timeout, so long texts are covered.
+# lower latency. Texts that would not finish before the 3-hour task timeout
+# are rejected by the API (voice_clone_* variables below).
 variable "voice_inference_cpu" {
   type    = string
   default = "4"
@@ -86,7 +86,39 @@ variable "voice_job_ttl_days" {
 variable "voice_job_task_timeout_seconds" {
   type        = number
   default     = 10800
-  description = "Cloud Run job task timeout; covers the worst-case long-text clone (#35)"
+  description = "Cloud Run job task timeout (3 hours)"
+}
+
+variable "voice_job_deadline_margin_seconds" {
+  type        = number
+  default     = 300
+  description = "How long before the task timeout the worker stops itself and reports a timeout failure (#35)"
+
+  validation {
+    condition     = var.voice_job_deadline_margin_seconds > 0
+    error_message = "voice_job_deadline_margin_seconds must be positive"
+  }
+}
+
+# Clone duration model used by the API for estimatedTime and to reject texts
+# that cannot finish before the worker's deadline. Measured on the deployed
+# 4 vCPU / 16 GiB job (#35); see the sizing section of README.md.
+variable "voice_clone_startup_seconds" {
+  type        = number
+  default     = 210
+  description = "Fixed time per clone: execution start, model copy and load, reference prep and upload"
+}
+
+variable "voice_clone_seconds_per_char" {
+  type        = number
+  default     = 1.9
+  description = "F5-TTS generation seconds per character of text on the job's CPU"
+}
+
+variable "voice_clone_transcribe_seconds" {
+  type        = number
+  default     = 40
+  description = "Extra time when a request has no sampleTranscript and Whisper transcribes the sample"
 }
 
 variable "voice_job_max_concurrent" {

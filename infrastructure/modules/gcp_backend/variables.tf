@@ -70,3 +70,23 @@ variable "voice_job_republish_after_ms" {
   default     = 1800000
   description = "How long a queued job waits before the sweep republishes it"
 }
+
+variable "voice_job_deadline_seconds" {
+  type        = number
+  description = "Seconds a clone may run before the worker reports a timeout"
+}
+
+variable "voice_clone_startup_seconds" {
+  type        = number
+  description = "Fixed per-clone time used for estimatedTime and the length check"
+}
+
+variable "voice_clone_seconds_per_char" {
+  type        = number
+  description = "Generation seconds per character used for estimatedTime and the length check"
+}
+
+variable "voice_clone_transcribe_seconds" {
+  type        = number
+  description = "Extra seconds when Whisper transcribes the sample"
+}

@@ -6,7 +6,7 @@ public API only handles requests and Firestore state, so it can scale to zero.
 | Resource | Purpose |
 |---|---|
 | `google_cloud_run_v2_service.api` (`modules/gcp_backend`) | `backend-api`, public, scales to zero; internal routes require OIDC |
-| `google_cloud_run_v2_job.voice_clone` | One clone per execution with `max_retries = 0`, a 3-hour task timeout and no idle cost |
+| `google_cloud_run_v2_job.voice_clone` | One clone per execution with `max_retries = 0`, a 3-hour task timeout (the worker stops itself 5 minutes before it) and no idle cost |
 | `google_pubsub_topic.clone_jobs` | Queued job IDs, pushed to the API dispatcher |
 | `google_pubsub_topic.job_events` | Ordered progress events from the worker, pushed to the API store |
 | `google_cloud_scheduler_job.sweep` | Recovers expired leases and dropped messages |
@@ -103,6 +103,58 @@ FUSE makes every read a Cloud Storage request. The job therefore keeps
 in-memory filesystem, and the deployed copy peak is 8.03 GiB (the job was
 killed at 8 GiB on Cloud Run in #36 as soon as Whisper loaded).
 
+## Clone time by text length (#35)
+
+Measured on 2026-11-30 through the deployed API (`request-upload` → `clone` →
+`jobs/:id`), one clone at a time, on the job as configured on `main`:
+4 vCPU / 16 GiB, `TORCH_NUM_THREADS=4`, one F5-TTS chunk at a time, models
+copied at startup. Every clone used the same 5.3 s mono 24 kHz reference with a
+`sampleTranscript`, so Whisper did not run.
+
+| Text | Chunks | Execution start | Model copy | Load | Generate | Upload | End to end | Speech out | Speech s per generation s | Peak memory |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 202 chars | 2 | 35 s | 43 s | 44 s | 386 s (6.4 min) | <10 s | 508 s (8.5 min) | 19.0 s | 0.049 (20×) | 5.1 GiB |
+| 1013 chars | 8 | 58 s | 44 s | 52 s | 1571 s (26 min) | <10 s | 1726 s (29 min) | 94.8 s | 0.060 (17×) | 5.3 GiB |
+| 2511 chars | 18 | 31 s | 45 s | 55 s | 4722 s (79 min) | <10 s | 4853 s (81 min) | 235.1 s | 0.050 (20×) | 5.4 GiB |
+| 4883 chars | 34 | 105 s | 45 s | 55 s | 9037 s (2 h 31 min) | <10 s | 9241 s (2 h 34 min) | 457.1 s | 0.051 (20×) | 5.6 GiB |
+
+- **Execution start** is from the execution's creation to the worker's
+  Firestore claim. **Model copy** is from the claim to the `Synced` log line.
+  **Load** is from there to `Model loaded`, including Python imports.
+  **Generate** is from `Model loaded` to the `uploading` stage, and includes
+  the few seconds of reference preparation. The API was polled every 10 s, so
+  the upload never showed up as a separate stage; it took under 10 s.
+- **Peak memory** is the 99th percentile of
+  `run.googleapis.com/container/memory/utilizations` in each execution's
+  window, times 16 GiB. It is lower than the 8.03 GiB in #43, because Whisper
+  is not loaded when a `sampleTranscript` is given.
+- Executions: `echoforge-voice-clone-fp4ps`, `-4v6xh`, `-d89fl` and `-tt4vx`.
+
+**What the numbers mean:**
+- Generation runs at about 20× real time and grows linearly with the text, at
+  1.85–1.91 s per character (1.55 for the 1013-character run). The output is
+  about 0.094 s of speech per character.
+- The fixed cost per clone (start, copy, load) was 122–204 s. Execution start
+  varies the most: 31–105 s.
+- A ~5000-character clone takes about 2 h 34 min. That fits under the 3-hour
+  task timeout, but with only about 12% margin to the worker's deadline.
+- At Cloud Run job list prices (4 vCPU × $0.000018 + 16 GiB × $0.000002 per
+  second, about $0.37 an hour, before the free tier), a short clone costs about
+  $0.05 and a 4883-character clone about $0.96. Either one holds one of the
+  `voice_job_max_concurrent` (2) slots for its whole run.
+
+**Limits derived from them:**
+- The API's time model is `voice_clone_startup_seconds = 210` plus
+  `voice_clone_seconds_per_char = 1.9`, plus `voice_clone_transcribe_seconds =
+  40` without a `sampleTranscript`. These values are the top of the measured
+  ranges. `estimatedTime` in the 202 response comes from this model.
+- The worker stops itself at `VOICE_JOB_DEADLINE_SECONDS` = 10800 − 300 =
+  10500 s and publishes `failed` with a `TimeoutError:` message.
+- The API rejects, with a 400, any text whose estimate is over 90% of that
+  deadline. That works out to **about 4860 characters with a
+  `sampleTranscript`, and 4840 without one**. So the full 5000-character schema
+  maximum does not fit with margin on the current CPU setup.
+
 ## Model licences
 
 The F5-TTS checkpoint (`SWivid/F5-TTS`, `F5TTS_v1_Base`) is licensed **CC-BY-NC-4.0 (non-commercial)**. The Vocos vocoder and Whisper turbo are MIT. Check that non-commercial use is acceptable before deploying these weights; see `apps/voice-inference/models.json` for the pinned sources.
@@ -157,22 +209,8 @@ executions pick it up without a service to redeploy.
   read-only mount when `MODEL_BUCKET` is unset, but #43 kept the faster copy
   path.
 
-  Measured with the real models:
-
-  - **GCP (#31/#41), short clone with copy at startup:** about 50 s container
-    start, 45 s model copy, 35 s load and 1.5 min generation; about 4 min end
-    to end (297 s through the API).
-  - **Locally:** 12–19 s to load once the ~3 GB is available; clone times:
-
-  | | 4 vCPU | 8 vCPU |
-  |---|---|---|
-  | Clone with a sample transcript | 318 s | 229 s |
-  | Clone without one (Whisper transcribes the sample) | 343 s | 250 s |
-  | Peak memory | 5.6 GiB | 5.6 GiB |
-
-  Generation runs at roughly 20× real time on 4 vCPU (14× on 8). See
-  [Model access measurement](#model-access-measurement-43) for the local and GCP
-  comparisons; both FUSE mounts were much slower.
+  See [Clone time by text length](#clone-time-by-text-length-35) for the
+  measured clone times and the limits the API derives from them.
 - **Idle cost:** there is no always-on Cloud Run service or reserved instance.
   The every-minute Scheduler sweep wakes the API, so an instance usually
   exists, but `cpu_idle = true` throttles CPU between requests: only request

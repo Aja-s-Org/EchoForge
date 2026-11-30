@@ -487,3 +487,143 @@ def test_main_uses_the_same_claim_and_execution_path(
     assert engine.references
     assert engine.requests
     assert fake_store.updates == []
+
+
+def test_deadline_reports_a_timeout_failure_instead_of_being_killed(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+
+    exited: list[int] = []
+    exit_called = threading.Event()
+    original_infer = FakeF5TTS.infer
+
+    def slow_infer(self: FakeF5TTS, **kwargs: Any):
+        # Generation outlives the deadline, as a long text does on CPU.
+        assert exit_called.wait(timeout=5), "deadline never fired"
+        return original_infer(self, **kwargs)
+
+    def fake_exit(code: int) -> None:
+        exited.append(code)
+        exit_called.set()
+
+    monkeypatch.setattr(FakeF5TTS, "infer", slow_infer)
+
+    assert run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        engine_factory(worker_settings),
+        deadline_seconds=0.05,
+        exit_process=fake_exit,
+    ) == 1
+
+    assert exited == [1]
+    # The fake generation keeps running after the fake exit; the real
+    # process is gone by then, so only the terminal events matter here.
+    types = [event["type"] for event in fake_publisher.events]
+    assert types.count("failed") == 1
+    assert "completed" not in types
+    assert "uploading" not in types
+    error = next(e for e in fake_publisher.events if e["type"] == "failed")["error"]
+    assert error.startswith("TimeoutError:")
+    assert "time limit" in error
+    assert "secret request words" not in error
+    for event in fake_publisher.events:
+        validate_event(event)
+    # Nothing is uploaded once the deadline has reported the failure.
+    assert fake_samples.uploads == []
+
+
+def test_deadline_falls_back_to_firestore_when_publish_fails(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+
+    exit_called = threading.Event()
+    original_infer = FakeF5TTS.infer
+
+    def slow_infer(self: FakeF5TTS, **kwargs: Any):
+        assert exit_called.wait(timeout=5)
+        return original_infer(self, **kwargs)
+
+    monkeypatch.setattr(FakeF5TTS, "infer", slow_infer)
+    fake_publisher.fail_on = {"failed"}
+
+    assert run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        engine_factory(worker_settings),
+        deadline_seconds=0.05,
+        exit_process=lambda code: exit_called.set(),
+    ) == 1
+
+    document = fake_store.get(worker_job["id"])
+    assert document is not None
+    assert document["status"] == "failed"
+    assert document["error"].startswith("TimeoutError:")
+    validate_job(document)
+
+
+def test_a_job_that_finishes_in_time_cancels_its_deadline(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+) -> None:
+    import time
+
+    exited: list[int] = []
+    assert run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        engine_factory(worker_settings),
+        deadline_seconds=0.3,
+        exit_process=exited.append,
+    ) == 0
+    time.sleep(0.5)
+    assert exited == []
+    assert [event["type"] for event in fake_publisher.events][-1] == "completed"
+
+
+def test_main_reads_the_deadline_from_the_environment(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_job: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("JOB_ID", "a" * 32)
+    monkeypatch.setenv("CLOUD_RUN_EXECUTION", "exec-main")
+    monkeypatch.setenv("VOICE_JOB_DEADLINE_SECONDS", "10500")
+    monkeypatch.setattr(worker, "create_job_store", lambda env: fake_store)
+    monkeypatch.setattr(worker, "create_event_publisher", lambda env: fake_publisher)
+    monkeypatch.setattr(worker, "GcsSampleStorage", lambda bucket: fake_samples)
+    seen: dict[str, Any] = {}
+
+    def fake_run_job(*args: Any, **kwargs: Any) -> int:
+        seen.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(worker, "run_job", fake_run_job)
+    assert worker.main([]) == 0
+    assert 10490 < seen["deadline_seconds"] <= 10500

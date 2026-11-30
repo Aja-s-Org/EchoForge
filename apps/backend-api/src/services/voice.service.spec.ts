@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
+  BadRequestException,
   PayloadTooLargeException,
   ServiceUnavailableException,
   UnprocessableEntityException,
@@ -13,6 +14,7 @@ import { VoiceInferenceService } from './voice-inference.service';
 import { InMemoryJobStore } from '../jobs/in-memory-job-store';
 import { InMemoryCloneJobQueue } from '../jobs/job-queue';
 import { JobQueueService } from '../jobs/job-queue.service';
+import { estimateCloneSeconds } from '../config/clone-estimate';
 
 /** A minimal 16-bit mono PCM WAV file. */
 function wavFile(sampleRate: number, samples: number): Buffer {
@@ -94,7 +96,11 @@ describe('VoiceService', () => {
 
     const result = await voiceService.cloneVoice(request);
 
-    expect(result).toEqual({ jobId: result.jobId, status: 'queued', estimatedTime: 30 });
+    expect(result).toEqual({
+      jobId: result.jobId,
+      status: 'queued',
+      estimatedTime: estimateCloneSeconds(request.transcription.length, false),
+    });
     expect((await store.get(result.jobId))!.lastQueuedPublishAt).toBeUndefined();
   });
 
@@ -141,10 +147,50 @@ describe('VoiceService', () => {
     expect(queue.published).toEqual([]);
   });
 
-  it('rejects an over-long transcription', async () => {
+  it('rejects an over-long transcription with 400', async () => {
     await expect(
       voiceService.cloneVoice({ ...request, transcription: 'a'.repeat(6000) })
-    ).rejects.toThrow('Transcription too long');
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(queue.published).toEqual([]);
+  });
+
+  it('bases estimatedTime on the text length', async () => {
+    vi.stubEnv('VOICE_CLONE_STARTUP_SECONDS', '100');
+    vi.stubEnv('VOICE_CLONE_SECONDS_PER_CHAR', '2');
+    try {
+      const short = await voiceService.cloneVoice({ ...request, sampleTranscript: 'Hi.' });
+      const long = await voiceService.cloneVoice({
+        ...request,
+        sampleTranscript: 'Hi.',
+        transcription: 'a'.repeat(1000),
+      });
+      expect(short.estimatedTime).toBe(100 + 2 * request.transcription.length);
+      expect(long.estimatedTime).toBe(2100);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('rejects text it cannot finish before the job deadline with 400 and the limit', async () => {
+    vi.stubEnv('VOICE_JOB_DEADLINE_SECONDS', '1000');
+    vi.stubEnv('VOICE_CLONE_STARTUP_SECONDS', '100');
+    vi.stubEnv('VOICE_CLONE_SECONDS_PER_CHAR', '1');
+    try {
+      // 1000 s * 0.9 safety - 100 s startup = 800 characters.
+      const error = await voiceService
+        .cloneVoice({ ...request, sampleTranscript: 'Hi.', transcription: 'a'.repeat(801) })
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as Error).message).toContain('800 characters');
+      expect(storageService.getObjectMetadata).not.toHaveBeenCalled();
+      expect(queue.published).toEqual([]);
+
+      await expect(
+        voiceService.cloneVoice({ ...request, sampleTranscript: 'Hi.', transcription: 'a'.repeat(800) }),
+      ).resolves.toMatchObject({ status: 'queued' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('reads dispatched status and progress from the store', async () => {

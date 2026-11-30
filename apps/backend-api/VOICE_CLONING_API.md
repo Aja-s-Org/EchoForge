@@ -107,7 +107,14 @@ Queue the clone job using the `fileName` returned in step 1.
 }
 ```
 
-Before queuing, the API checks the stored object:
+Before queuing, the API checks the text length and the stored object:
+
+- `transcription` longer than the deployment can clone before the job's time
+  limit → **400 Bad Request**, with the character limit in the message. On GCP
+  the limit comes from the measured generation rate and
+  `VOICE_JOB_DEADLINE_SECONDS`; it is lower without a `sampleTranscript`,
+  because Whisper then transcribes the sample first. Local runs have no
+  deadline and only the 5000-character schema limit applies.
 
 - missing object → **422 Unprocessable Entity**
 - empty object → **422 Unprocessable Entity**
@@ -120,9 +127,15 @@ Response (202 Accepted):
 {
   "jobId": "414620dcabed6c687c360e54940dd1f4",
   "status": "queued",
-  "estimatedTime": 30
+  "estimatedTime": 312
 }
 ```
+
+`estimatedTime` is the expected seconds from the start of the job execution to
+the result, based on the text length: a fixed start-up cost plus the measured
+F5-TTS rate per character (`VOICE_CLONE_STARTUP_SECONDS`,
+`VOICE_CLONE_SECONDS_PER_CHAR`, and `VOICE_CLONE_TRANSCRIBE_SECONDS` without a
+`sampleTranscript`). It does not include time spent queued behind other clones.
 
 `sampleTranscript` is optional. F5-TTS uses only about the first 12 seconds of
 the reference audio. If a sample longer than 12 seconds includes a
@@ -156,6 +169,10 @@ is temporarily unavailable, the status response omits `downloadUrl` and
 
 Status values: `queued`, `dispatched`, `running`, `transcribing`, `generating`,
 `uploading`, `completed`, `failed`.
+
+A job that runs out of time ends `failed` with an `error` starting
+`TimeoutError:`. The worker stops itself at `VOICE_JOB_DEADLINE_SECONDS`, a few
+minutes before the Cloud Run task timeout, instead of being killed.
 
 ### 5. Download the result
 
