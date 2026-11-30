@@ -26,7 +26,13 @@
     "default": {
       "runner": "nx/tasks-runners/default",
       "options": {
-        "cacheableOperations": ["build", "coverage", "lint", "fetch-f5-tts", "build-f5-tts"],
+        "cacheableOperations": [
+          "build",
+          "coverage",
+          "lint",
+          "fetch-f5-tts",
+          "build-f5-tts"
+        ],
         "useLegacyCache": true
       }
     }
@@ -63,7 +69,7 @@
         "createRelease": "github"
       }
     },
-    "projects": ["apps/*", "packages/*"],
+    "projects": ["apps/*", "packages/*", "!voice-inference"],
     "releaseTagPatternStrictPreid": true,
     "version": {
       "conventionalCommits": true,

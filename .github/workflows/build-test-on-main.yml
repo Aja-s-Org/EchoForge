@@ -3,10 +3,22 @@ on:
   push:
     branches:
       - main
-    paths-ignore:
-      - 'CONTRIBUTING.md'
-      - '**/README.md'
-concurrency: main-${{ github.ref}}-${{ github.event_name }}
+  # Graduating to a stable version must be done by the App, because the main
+  # ruleset only lets the App push. The job-level chore(release) check cannot
+  # help here: a push with GITHUB_TOKEN would be rejected before it runs.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Stable version to release (for example 1.0.0); leave empty for the normal alpha release'
+        required: false
+        type: string
+# A release commit must not join the same concurrency group as a merge run
+# that is still waiting. GitHub keeps only one waiting run per group, so a new
+# waiting release-commit run would cancel the queued merge, and that merge
+# would never be built, tested or released.
+concurrency:
+  group: ${{ startsWith(github.event.head_commit.message, 'chore(release)') && format('release-commit-{0}', github.sha) || format('main-{0}', github.ref) }}
+  cancel-in-progress: false
 permissions:
   contents: write
   deployments: write
@@ -17,10 +29,11 @@ permissions:
   actions: read
 jobs:
   build-and-test:
-    if: ${{ !startsWith( github.event.head_commit.message, 'chore(release)' ) }}
+    if: ${{ github.ref == 'refs/heads/main' && !startsWith( github.event.head_commit.message, 'chore(release)' ) }}
     uses: ./.github/workflows/build-test-common.yml
     with:
       ref: ${{ github.ref }}
       commit_sha: ${{ github.sha }}
       is_default_branch: true
+      release_specifier: ${{ inputs.version }}
     secrets: inherit

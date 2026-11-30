@@ -6,6 +6,7 @@ on:
     types:
       - opened
       - synchronize
+      - reopened
 concurrency: echoforge-pr-${{ github.event.pull_request.head.ref}}
 permissions:
   contents: write
@@ -16,7 +17,6 @@ permissions:
   actions: read
 jobs:
   build-and-test:
-    if: ${{ !startsWith( github.event.pull_request.head.ref, 'release-please-' ) }}
     uses: ./.github/workflows/build-test-common.yml
     with:
       ref: ${{ github.event.pull_request.head.ref }}
@@ -25,17 +25,40 @@ jobs:
     secrets: inherit
   dependabot-auto-merge:
     needs: build-and-test
-    if: ${{ github.actor == 'dependabot[bot]' }}
+    # Check the PR author, not github.actor: a person re-running checks or
+    # recreating a Dependabot PR must not silently skip the merge.
+    if: ${{ github.event.pull_request.user.login == 'dependabot[bot]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # Runs only after build-and-test passes, so merge directly.
-      # No approval step: the main ruleset requires 0 reviews.
-      - name: Squash-merge Dependabot PR
+      # A GITHUB_TOKEN merge does not trigger main CI or the release job. Use
+      # the same GitHub App token as the release workflow instead. These must
+      # also exist as Dependabot secrets: Dependabot-triggered runs cannot read
+      # Actions secrets.
+      - uses: actions/create-github-app-token@v2
+        id: app-token
+        with:
+          app-id: ${{ secrets.OPERATIONS_CLIENT_ID }}
+          private-key: ${{ secrets.OPERATIONS_PRIVATE_KEY }}
+      - uses: dependabot/fetch-metadata@v3
+        id: metadata
+        with:
+          github-token: ${{ steps.app-token.outputs.token }}
+      - name: Squash-merge patch and minor updates
+        if: >-
+          ${{ steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
+              steps.metadata.outputs.update-type == 'version-update:semver-minor' }}
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: gh pr merge --squash "$PR_URL"
+      - name: Comment on major updates
+        if: ${{ steps.metadata.outputs.update-type == 'version-update:semver-major' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          gh pr comment "$PR_URL" --body "This is a major Dependabot update. It will not be merged automatically; please review and merge it manually."
   lint-commits:
     if: ${{ github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest

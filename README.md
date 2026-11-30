@@ -27,3 +27,46 @@ open coverage/apps/backend-api/index.html
 
 - [Test Coverage Details →](./TEST_COVERAGE.md)
 - [Testing Quick Start →](./TESTING_QUICK_START.md)
+
+## 🚀 Releases
+
+Every merge to `main` runs `nx release` after lint and tests pass. PR titles
+must be conventional commits because a squash merge uses the title as the
+commit message on `main`; on the alpha track a `feat:` or `fix:` produces the
+next `-alpha.N` (the underlying bump is minor or patch respectively). `docs:`,
+`chore:`, `test:`, `ci:` and similar commits produce no release, and the run
+still succeeds.
+
+Releases currently use the alpha track (`--preid=alpha`). From `0.0.1` the
+first releasable merge publishes `v0.1.0-alpha.0`; later releasable merges
+publish `v0.1.0-alpha.1`, `-alpha.2`, and so on. The release job commits
+`chore(release): publish <version>` to `main`, bumps `backend-api`,
+`@echoforge/storage-utils` and `@echoforge/voice-cloning-addon` plus
+`package-lock.json`, tags that commit as `v<version>`, and creates a GitHub
+release with the same notes as the entry in the root [`CHANGELOG.md`](./CHANGELOG.md).
+That release commit does not trigger another release, and it uses its own
+concurrency group so it cannot cancel a queued merge run. `voice-inference` is
+a Python project and is not versioned by `nx release`; its `pyproject.toml`
+version stays as it is and the repo-wide tag covers it.
+
+Before the first tag, preview everything locally with:
+
+```bash
+npm run release:alpha:dry-run -- --first-release
+```
+
+To graduate from the alpha track to a stable version, run `Build & Test Main`
+with its `version` input on `main`, either from the Actions UI or with:
+
+```bash
+gh workflow run "Build & Test Main" -f version=1.0.0
+```
+
+The workflow passes the version to `nx release` without `--preid=alpha`, uses
+the GitHub App to commit, tag and push (the main ruleset only lets the App
+push), and passes `--skip-publish` because the packages are private. Do not
+run `nx release 1.0.0` locally: its push would be rejected by the ruleset, and
+without `--skip-publish` it would also try to publish the packages.
+
+Dependabot patch and minor updates are squash-merged by the bot once CI is
+green; major updates stay open for manual review.

@@ -11,6 +11,11 @@ on:
       is_default_branch:
         required: true
         type: boolean
+      release_specifier:
+        description: 'Explicit stable version from workflow_dispatch; empty means the alpha track'
+        required: false
+        type: string
+        default: ''
     outputs:
       releaseSha:
         value: ${{ jobs.semantic-release.outputs.latestGitRef }}
@@ -98,8 +103,8 @@ jobs:
           hide-unchanged: false
 
   semantic-release:
+    needs: [lint, test]
     runs-on: ubuntu-latest
-    continue-on-error: true
     outputs:
       latestGitRef: ${{ steps.git-ref.outputs.latestGitRef }}
     timeout-minutes: 5
@@ -129,6 +134,13 @@ jobs:
       - name: set remote
         run: |
           git remote set-url origin https://x-access-token:${{ steps.app-token.outputs.token }}@github.com/$GITHUB_REPOSITORY
+      - name: sync latest main
+        run: |
+          # Runs are serialised by the main workflow's concurrency group, so
+          # this picks up the release commit from a previous merge if one
+          # landed while this run was queued.
+          git fetch origin main
+          git checkout --force -B main origin/main
       - name: semver release
         id: semver-release
         env:
@@ -138,6 +150,7 @@ jobs:
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 919191+github-actions[bot]@users.noreply.github.com
           HUSKY: 0
+          RELEASE_SPECIFIER: ${{ inputs.release_specifier }}
         run: |
           npm ci
           npm run build
@@ -150,11 +163,19 @@ jobs:
             FIRST_RELEASE="--first-release"
           fi
 
-          # Alpha track: conventional commits decide the bump, --preid turns it
-          # into its prerelease equivalent (patch -> prepatch -> x.y.z-alpha.0),
-          # and every subsequent run stays on the track (-alpha.0 -> -alpha.1)
-          # until someone graduates it with an explicit specifier.
-          npm run release:alpha -- $FIRST_RELEASE
+          if [ -n "$RELEASE_SPECIFIER" ]; then
+            # Graduation from the alpha track. Passed via the environment so a
+            # workflow input can never be interpreted as shell syntax. The
+            # packages are private, so publishing is always skipped here.
+            echo "Releasing explicit version $RELEASE_SPECIFIER"
+            npm run release -- "$RELEASE_SPECIFIER" --skip-publish
+          else
+            # Alpha track: conventional commits decide the bump, --preid turns
+            # it into its prerelease equivalent (patch -> prepatch ->
+            # x.y.z-alpha.0), and every subsequent run stays on the track
+            # (-alpha.0 -> -alpha.1) until someone graduates it explicitly.
+            npm run release:alpha -- $FIRST_RELEASE
+          fi
 
           # The root package.json is not part of the release group, so read the
           # version back off the tag nx just created.
