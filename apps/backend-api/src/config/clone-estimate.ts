@@ -16,7 +16,8 @@ export const DEFAULT_CLONE_SECONDS_PER_CHAR = 1.9;
 export const DEFAULT_CLONE_TRANSCRIBE_SECONDS = 40;
 /**
  * Texts whose estimate is above this share of the deadline are rejected. The
- * measured rate varied by about 10% between runs (1.55-1.91 s per character).
+ * measured rate varied by about 20% between runs (1.55-1.91 s per character);
+ * the defaults above already use the top of that range.
  */
 export const CLONE_DEADLINE_SAFETY = 0.9;
 

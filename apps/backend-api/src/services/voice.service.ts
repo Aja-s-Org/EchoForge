@@ -73,7 +73,7 @@ export class VoiceService {
 
   async cloneVoice(request: CloneVoiceRequest, clientIp?: string): Promise<CloneVoiceResponse> {
     if (request.transcription.length > 5000) {
-      throw new Error('Transcription too long. Maximum length is 5000 characters.');
+      throw new BadRequestException('transcription must be 5000 characters or fewer');
     }
 
     // Reject texts the job cannot finish before its deadline instead of

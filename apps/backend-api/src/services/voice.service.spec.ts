@@ -147,10 +147,11 @@ describe('VoiceService', () => {
     expect(queue.published).toEqual([]);
   });
 
-  it('rejects an over-long transcription', async () => {
+  it('rejects an over-long transcription with 400', async () => {
     await expect(
       voiceService.cloneVoice({ ...request, transcription: 'a'.repeat(6000) })
-    ).rejects.toThrow('Transcription too long');
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(queue.published).toEqual([]);
   });
 
   it('bases estimatedTime on the text length', async () => {
