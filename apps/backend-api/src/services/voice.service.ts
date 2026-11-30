@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   Logger,
   PayloadTooLargeException,
@@ -9,6 +10,7 @@ import {
   getVoiceSampleMaxBytes,
   isAllowedAudioContentType,
 } from '../config/voice-constants';
+import { estimateCloneSeconds, getCloneTimeModel, maxCloneChars } from '../config/clone-estimate';
 import { StorageService } from './storage.service';
 import { DatabaseService, DatabaseVoiceCloningJob } from './database.service';
 import { MetricsService } from './metrics.service';
@@ -70,6 +72,23 @@ export class VoiceService {
   ) {}
 
   async cloneVoice(request: CloneVoiceRequest, clientIp?: string): Promise<CloneVoiceResponse> {
+    if (request.transcription.length > 5000) {
+      throw new Error('Transcription too long. Maximum length is 5000 characters.');
+    }
+
+    // Reject texts the job cannot finish before its deadline instead of
+    // queuing them to fail hours later (#35).
+    const hasSampleTranscript = Boolean(request.sampleTranscript?.trim());
+    const timeModel = getCloneTimeModel();
+    const maxChars = maxCloneChars(hasSampleTranscript, timeModel);
+    if (maxChars !== undefined && request.transcription.length > maxChars) {
+      throw new BadRequestException(
+        `transcription is ${request.transcription.length} characters; the most this ` +
+          `deployment can clone within its ${timeModel.deadlineSeconds} s job time limit is ` +
+          `${maxChars} characters${hasSampleTranscript ? '' : ' without a sampleTranscript'}`,
+      );
+    }
+
     const object = await this.storageService.getObjectMetadata(request.voiceSampleFile);
     if (!object) {
       throw new UnprocessableEntityException(
@@ -93,10 +112,6 @@ export class VoiceService {
       );
     }
 
-    if (request.transcription.length > 5000) {
-      throw new Error('Transcription too long. Maximum length is 5000 characters.');
-    }
-
     const job = await this.databaseService.createJob({
       voiceSampleFile: request.voiceSampleFile,
       transcription: request.transcription,
@@ -117,7 +132,11 @@ export class VoiceService {
     return {
       jobId: job.id,
       status: 'queued',
-      estimatedTime: 30,
+      estimatedTime: estimateCloneSeconds(
+        request.transcription.length,
+        hasSampleTranscript,
+        timeModel,
+      ),
     };
   }
 
