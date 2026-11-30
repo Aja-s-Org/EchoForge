@@ -1,3 +1,14 @@
+## 0.1.0-alpha.3 (2026-11-30)
+
+### 🚀 Features
+
+- **voice:** add a Vertex AI GPU clone path, off by default ([#52](https://github.com/Aja-s-Org/EchoForge/pull/52))
+- **voice:** split long CPU clones across parallel tasks ([#52](https://github.com/Aja-s-Org/EchoForge/pull/52))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.2 (2026-11-30)
 
 ### 🩹 Fixes
