@@ -22,6 +22,7 @@ from typing import Any
 import soundfile as sf
 
 from .config import Settings
+from .deadline import Deadline, TerminalGuard, timeout_error
 from .engine import CloneRequest, Engine, F5Engine, transcript_for_reference
 from .events import EventEmitter, JobEvent, JobEventPublisher, create_event_publisher
 from .heartbeat import Heartbeat
@@ -96,6 +97,33 @@ class _DroppingPublisher:
         raise RuntimeError("Job event publisher is unavailable")
 
 
+def _report_failure(
+    emitter: EventEmitter, store: JobStore, job_id: str, error: str
+) -> None:
+    """Publish ``failed``; write it to the store only if the publish fails."""
+    if emitter.emit("failed", error=error, terminal=True):
+        return
+    try:
+        store.update(
+            job_id,
+            {
+                "status": "failed",
+                "progress": {"stage": "failed"},
+                "error": error,
+                "completedAt": _utc_now_iso(),
+            },
+        )
+    except Exception:
+        # No exception details: a validation error could echo the document.
+        logger.error("Could not write failed status for job %s", job_id)
+
+
+def _exit_process(code: int) -> None:
+    """Exit at once from the deadline thread; generation cannot be interrupted."""
+    logging.shutdown()
+    os._exit(code)
+
+
 def prepare_engine(
     settings: Settings,
     sync: Callable[[str, Path], int] = sync_from_gcs,
@@ -122,6 +150,8 @@ def _execute_claimed_job(
     progress_interval_seconds: float = 3.0,
     publish_attempts: int = 3,
     retry_delay_seconds: float = 1.0,
+    deadline_seconds: float | None = None,
+    exit_process: Callable[[int], None] = _exit_process,
 ) -> int:
     emitter = EventEmitter(
         publisher,
@@ -135,8 +165,25 @@ def _execute_claimed_job(
     current: dict[str, Any] = {}
     secrets: list[str] = []
     exit_code = 1
+    guard = TerminalGuard()
+    deadline: Deadline | None = None
+
+    def on_deadline() -> None:
+        if not guard.take("deadline"):
+            return
+        assert deadline is not None
+        error = timeout_error(deadline.seconds)
+        try:
+            logger.error("Voice job %s stopped at its deadline: %s", job_id, error)
+            _report_failure(emitter, store, job_id, error)
+        finally:
+            guard.timed_out_done.set()
+            exit_process(1)
 
     try:
+        if deadline_seconds:
+            deadline = Deadline(deadline_seconds, on_deadline)
+            deadline.start()
         heartbeat = Heartbeat(store, job_id, heartbeat_interval_seconds)
         heartbeat.start()
         try:
@@ -189,6 +236,10 @@ def _execute_claimed_job(
                     progress=progress.report,
                 )
             )
+            if guard.owner is not None:
+                # The deadline has reported the timeout; don't upload a result.
+                guard.timed_out_done.wait()
+                return 1
             progress.finish()
 
             _set_stage(emitter, "uploading")
@@ -197,6 +248,10 @@ def _execute_claimed_job(
             sf.write(wav, result.audio, result.sample_rate, format="WAV", subtype="PCM_16")
             samples.upload(output_file, wav.getvalue(), "audio/wav")
 
+            if not guard.take("worker"):
+                # The deadline fired during upload and is reporting the timeout.
+                guard.timed_out_done.wait()
+                return 1
             # Events are the source of truth. Only write the final document
             # ourselves if the terminal event could not be published.
             if not emitter.emit("completed", outputFile=output_file, terminal=True):
@@ -211,24 +266,15 @@ def _execute_claimed_job(
                 )
             exit_code = 0
     except Exception as error:
+        if not guard.take("worker"):
+            guard.timed_out_done.wait()
+            return 1
         safe_error = _safe_error(error, secrets)
-        published = emitter.emit("failed", error=safe_error, terminal=True)
-        if not published:
-            try:
-                store.update(
-                    job_id,
-                    {
-                        "status": "failed",
-                        "progress": {"stage": "failed"},
-                        "error": safe_error,
-                        "completedAt": _utc_now_iso(),
-                    },
-                )
-            except Exception:
-                # No exception details: a validation error could echo the document.
-                logger.error("Could not write failed status for job %s", job_id)
+        _report_failure(emitter, store, job_id, safe_error)
         logger.error("Voice job %s failed: %s", job_id, safe_error)
     finally:
+        if deadline is not None:
+            deadline.cancel()
         if heartbeat is not None:
             heartbeat.stop()
         emitter.close()
@@ -281,7 +327,22 @@ def _positive_float(env: Mapping[str, str], name: str, default: float) -> float:
     return value if value > 0 else default
 
 
+def _optional_seconds(env: Mapping[str, str], name: str) -> float | None:
+    raw = env.get(name, "").strip()
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning("Ignoring invalid %s", name)
+        return None
+    return value if value > 0 else None
+
+
 def main(argv: list[str] | None = None) -> int:
+    # The deadline counts from process start, the closest the worker can get
+    # to the start of the Cloud Run task.
+    started = time.monotonic()
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -312,6 +373,10 @@ def main(argv: list[str] | None = None) -> int:
     def engine_factory() -> Engine:
         return prepare_engine(settings)
 
+    deadline_seconds = _optional_seconds(env, "VOICE_JOB_DEADLINE_SECONDS")
+    if deadline_seconds is not None:
+        deadline_seconds = max(1.0, deadline_seconds - (time.monotonic() - started))
+
     return run_job(
         job_id,
         execution_name,
@@ -328,6 +393,7 @@ def main(argv: list[str] | None = None) -> int:
         ),
         publish_attempts=3,
         retry_delay_seconds=1.0,
+        deadline_seconds=deadline_seconds,
     )
 
 
