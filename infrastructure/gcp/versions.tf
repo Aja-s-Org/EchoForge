@@ -1,6 +1,13 @@
 terraform {
   required_version = ">= 1.5.0"
 
+  # Shared state for Cloud Build and maintainers (#50); the bucket is
+  # google_storage_bucket.tf_state in ci.tf. See "One-time setup" in README.md.
+  backend "gcs" {
+    bucket = "echoforge-tfstate-bf08ed2d"
+    prefix = "infrastructure/gcp"
+  }
+
   required_providers {
     google = {
       source  = "hashicorp/google"
