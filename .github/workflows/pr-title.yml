@@ -18,9 +18,9 @@ jobs:
         with:
           node-version-file: .github/workflows/.node-version
           cache: 'npm'
-      - name: Install commitlint
-        run: npm i @commitlint/cli @commitlint/config-conventional conventional-commit-types conventional-changelog-angular
       - name: Check PR title
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: printf '%s\n' "$PR_TITLE" | npx commitlint --verbose
+        # No npm install: npx fetches only commitlint and its config preset,
+        # and the repo config keeps this check identical to lint-commits.
+        run: printf '%s\n' "$PR_TITLE" | npx --yes -p @commitlint/cli -p @commitlint/config-conventional commitlint --config .commitlintrc.js --verbose
