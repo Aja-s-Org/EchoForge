@@ -59,9 +59,10 @@ huggingface/               Hugging Face cache with openai/whisper-large-v3-turbo
                            used when a request has no sample_transcript
 ```
 
-Both the HTTP service and the worker only read these files after staging, so a
-read-only Cloud Storage FUSE mount at `/models` works with `MODEL_BUCKET` unset.
-The Terraform job currently copies the bucket into the container at startup;
+At startup the worker copies everything under `MODEL_BUCKET` into `MODEL_DIR`;
+leaving `MODEL_BUCKET` unset instead reads files already in `MODEL_DIR`, so a
+read-only Cloud Storage FUSE mount also works. The GCP job kept the copy path
+after the #43 deployed A/B (see `infrastructure/gcp/README.md`).
 `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` prevent network lookups either
 way.
 
@@ -74,11 +75,11 @@ with Whisper transcription), seconds:
 | Mounted read-only tree | 0 | 10.7 | 21.7 | 68.1 | 6.54 GiB |
 
 The mounted run used a local bind mount, not GCS FUSE: it is an optimistic proxy
-for a warm FUSE cache and does not include Cloud Storage network latency. It is
-about 18 s faster end to end locally, but the copy-at-startup path is retained.
-Real FUSE latency and cold-start numbers must be measured on GCP; if that is not
-done with this change, the FUSE switch is a follow-up. Both paths produced the
-same peak memory locally.
+for a warm cache and omits Cloud Storage network latency. The deployed GCP A/B
+reversed that: copying took 25 s and loaded in seconds, while GCS FUSE needed
+6–7 minutes to load F5-TTS and 9–12 minutes to load Whisper. GCP therefore
+keeps `MODEL_BUCKET`; the mount remains an option for runs where the files are
+already in `MODEL_DIR`.
 
 `models.json` pins each of these to a Hugging Face commit. To fill a bucket:
 

@@ -60,6 +60,46 @@ the `voice-inference` HTTP app stay for the local launcher path; GCP no longer
 deploys the private inference service or passes `VOICE_INFERENCE_*` variables
 to the API.
 
+## Model access measurement (#43)
+
+The GCP job keeps the copy-at-startup path (`MODEL_BUCKET`) because the
+read-only GCS FUSE alternatives were much slower. The worker can still read an
+already-populated `MODEL_DIR` with `MODEL_BUCKET` unset.
+
+#41 measured both paths locally in the built image (4 vCPU, one clone with
+Whisper transcription). Seconds, except peak memory:
+
+| Model access | Stage | Load | Transcribe | Generate | Peak memory |
+|---|---:|---:|---:|---:|---:|
+| Copy at startup | 24.4 | 6.6 | 18.6 | 68.4 | 6.54 GiB |
+| Mounted read-only tree | 0 | 10.7 | 21.7 | 68.1 | 6.54 GiB |
+
+The mounted row used a local bind mount, not GCS FUSE: it omits Cloud Storage
+network latency and is an optimistic proxy for a warm cache. #43 therefore ran
+the same clone through the deployed 4 vCPU / 16 GiB Cloud Run job. Stage and
+load come from worker logs; transcribe/generate from API stage transitions;
+peak memory is the maximum `run.googleapis.com/container/memory/usage` mean in
+each execution's time window:
+
+| Model access (GCP) | Stage | Load | Transcribe | Generate | Peak memory |
+|---|---:|---:|---:|---:|---:|
+| Copy at startup | 25 s | 3.5 s F5-TTS + 0.5 s Whisper (~51 s from sync to ready, including imports) | 12 s | 188 s | 8.03 GiB |
+| GCS FUSE, default mount | 0 | 6m49s F5-TTS; Whisper weights still loading at cancellation after 8m51s | not reached | not reached | 4.92 GiB |
+| GCS FUSE, tuned mount | 0 | 7m15s F5-TTS + 12m33s Whisper weights | 12m51s | 232 s | 5.39 GiB |
+
+Executions were `echoforge-voice-clone-kzd7d` (copy),
+`echoforge-voice-clone-m9vqk` (default, cancelled) and
+`echoforge-voice-clone-c5qt6` (tuned).
+
+The tuned mount used `only-dir=models/v1`, `sequential-read-size-mb=200` and
+`client-protocol=grpc`; it did not recover the loss. The default mount was
+cancelled after Whisper spent almost nine minutes loading weights through
+FUSE. Copy-at-startup costs about 25 s once, then loads in seconds, whereas
+FUSE makes every read a Cloud Storage request. The job therefore keeps
+`MODEL_BUCKET` and 16 GiB: the copied weights count against the container's
+in-memory filesystem, and the deployed copy peak is 8.03 GiB (8 GiB was killed
+locally as soon as Whisper loaded).
+
 ## Model licences
 
 The F5-TTS checkpoint (`SWivid/F5-TTS`, `F5TTS_v1_Base`) is licensed **CC-BY-NC-4.0 (non-commercial)**. The Vocos vocoder and Whisper turbo are MIT. Check that non-commercial use is acceptable before deploying these weights; see `apps/voice-inference/models.json` for the pinned sources.
@@ -109,25 +149,27 @@ executions pick it up without a service to redeploy.
   (`voice_job_task_timeout_seconds`) and `max_retries = 0` (a retry would find
   the Firestore claim taken). Each execution runs as `echoforge-voice-clone-sa`,
   which gets only model/sample read access, sample object creation, Firestore
-  access and publish rights on `job-events`. Models are copied from the bucket
-  today; the worker also works with a read-only FUSE mount at `/models` when
-  `MODEL_BUCKET` is unset. Real GCS FUSE latency is not measured here, so the
-  switch from copying stays a follow-up (#43).
+  access and publish rights on `job-events`. The job copies the models bucket
+  into `/models` at startup with `MODEL_BUCKET`; the worker also works with a
+  read-only mount when `MODEL_BUCKET` is unset, but #43 kept the faster copy
+  path.
 
   Measured with the real models:
 
-  - **GCP (#31/#41), short clone:** about 50 s container start, 45 s model
-    copy, 35 s load and 1.5 min generation; about 4 min end to end (297 s
-    through the API).
+  - **GCP (#31/#41), short clone with copy at startup:** about 50 s container
+    start, 45 s model copy, 35 s load and 1.5 min generation; about 4 min end
+    to end (297 s through the API).
   - **Locally:** 12–19 s to load once the ~3 GB is available; clone times:
 
   | | 4 vCPU | 8 vCPU |
   |---|---|---|
   | Clone with a sample transcript | 318 s | 229 s |
   | Clone without one (Whisper transcribes the sample) | 343 s | 250 s |
-  | Peak memory | 5.6 GiB | 5.6 GiB |
+  | Peak memory | 6.54 GiB | 6.54 GiB |
 
-  Generation runs at roughly 20× real time on 4 vCPU (14× on 8).
+  Generation runs at roughly 20× real time on 4 vCPU (14× on 8). See
+  [Model access measurement](#model-access-measurement-43) for the local and GCP
+  comparisons; both FUSE mounts were much slower.
 - **Idle cost:** there is no always-on Cloud Run service or reserved instance.
   The every-minute Scheduler sweep wakes the API, so an instance usually
   exists, but `cpu_idle = true` throttles CPU between requests: only request
