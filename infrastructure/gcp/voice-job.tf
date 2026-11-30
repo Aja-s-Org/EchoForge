@@ -2,6 +2,16 @@ locals {
   # The worker stops itself at this point and publishes a timeout failure,
   # instead of being killed by Cloud Run at the task timeout.
   voice_job_deadline_seconds = var.voice_job_task_timeout_seconds - var.voice_job_deadline_margin_seconds
+
+  registry              = "${var.gcp_region}-docker.pkg.dev/${var.gcp_project_id}/${var.artifact_registry_repository}"
+  backend_api_image     = "${local.registry}/backend-api:${var.image_tag}"
+  voice_inference_image = "${local.registry}/voice-inference:${var.image_tag}"
+
+  # models.json names the bucket prefix its files are staged under. Bump it
+  # whenever the pinned files change: Cloud Build stages the new prefix before
+  # this apply points the job at it (#50).
+  model_prefix     = trim(jsondecode(file("${path.module}/../../apps/voice-inference/models.json")).bucketPrefix, "/")
+  model_bucket_uri = "gs://${google_storage_bucket.models.name}/${local.model_prefix}"
 }
 
 # One Cloud Run job execution runs one clone. max_retries is zero: a retry
@@ -17,7 +27,7 @@ resource "google_cloud_run_v2_job" "voice_clone" {
       timeout         = "${var.voice_job_task_timeout_seconds}s"
 
       containers {
-        image   = var.gcp_voice_inference_image
+        image   = local.voice_inference_image
         command = ["python"]
         args    = ["-m", "voice_inference.worker"]
 
@@ -47,7 +57,7 @@ resource "google_cloud_run_v2_job" "voice_clone" {
         }
         env {
           name  = "MODEL_BUCKET"
-          value = "gs://${google_storage_bucket.models.name}/${var.voice_inference_model_prefix}"
+          value = local.model_bucket_uri
         }
         env {
           name  = "MODEL_DIR"

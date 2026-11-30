@@ -11,18 +11,46 @@ variable "gcp_region" {
   default = "us-central1"
 }
 
-variable "gcp_docker_image" {
-  type        = string
-  description = "The URI of the Docker image from Artifact Registry"
-}
-
 variable "environment" {
   default = "production"
 }
 
-variable "gcp_voice_inference_image" {
+# Both images are deployed with the same tag. Cloud Build passes the release
+# tag (#50); a manual plan or apply has to name the deployed release too, e.g.
+# `-var image_tag=v0.1.0-alpha.1`, so it can't roll the services back to an
+# unpinned image.
+variable "image_tag" {
   type        = string
-  description = "The URI of the voice-inference Docker image from Artifact Registry"
+  description = "Release tag of the backend-api and voice-inference images in Artifact Registry"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", var.image_tag)) && var.image_tag != "latest"
+    error_message = "image_tag must be a release tag (or commit SHA) pushed by Cloud Build, not latest"
+  }
+}
+
+variable "artifact_registry_repository" {
+  type        = string
+  default     = "echoforge-repo"
+  description = "Docker repository in Artifact Registry holding both images"
+}
+
+variable "github_repository" {
+  type        = string
+  default     = "Aja-s-Org/EchoForge"
+  description = "owner/name of the GitHub repository Cloud Build deploys from"
+}
+
+variable "cloudbuild_github_connection" {
+  type        = string
+  default     = ""
+  description = "Name of the Cloud Build (2nd gen) GitHub connection in gcp_region. Empty until the one-time console step in README.md is done; no trigger exists without it"
+}
+
+variable "release_tag_pattern" {
+  type        = string
+  default     = "^v[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.]+)?$"
+  description = "Tags that trigger a deploy (the release job tags vX.Y.Z and vX.Y.Z-alpha.N)"
 }
 
 variable "voice_sample_max_bytes" {
@@ -40,12 +68,6 @@ variable "cors_origins" {
   type        = list(string)
   default     = ["http://localhost:4200"]
   description = "Browser origins allowed to use presigned sample uploads and result downloads"
-}
-
-variable "voice_inference_model_prefix" {
-  type        = string
-  default     = "models/v1"
-  description = "Prefix of the staged model files in the models bucket"
 }
 
 # Sizing for the voice-clone Cloud Run job, measured on GCP (#35, see the

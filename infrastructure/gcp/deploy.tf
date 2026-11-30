@@ -2,7 +2,7 @@
 module "gcp_api" {
   source                 = "../modules/gcp_backend"
   app_name               = var.app_name
-  docker_image           = var.gcp_docker_image
+  docker_image           = local.backend_api_image
   bucket_name            = google_storage_bucket.samples.name
   gcp_region             = var.gcp_region
   voice_sample_max_bytes = var.voice_sample_max_bytes
@@ -31,7 +31,17 @@ output "api_url" {
 
 output "voice_inference_model_bucket" {
   description = "MODEL_BUCKET for `nx run voice-inference:stage-models`"
-  value       = "gs://${google_storage_bucket.models.name}/${var.voice_inference_model_prefix}"
+  value       = local.model_bucket_uri
+}
+
+output "models_bucket" {
+  description = "Bucket holding the staged model files (read by the Cloud Build stage-models step)"
+  value       = google_storage_bucket.models.name
+}
+
+output "image_tag" {
+  description = "Release tag of the deployed images"
+  value       = var.image_tag
 }
 
 output "voice_clone_job_name" {
