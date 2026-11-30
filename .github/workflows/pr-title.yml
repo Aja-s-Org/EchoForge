@@ -1,0 +1,26 @@
+name: PR Title ✅
+on:
+  pull_request:
+    types:
+      - opened
+      - edited
+      - synchronize
+      - reopened
+permissions:
+  contents: read
+jobs:
+  conventional-title:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .github/workflows/.node-version
+          cache: 'npm'
+      - name: Install commitlint
+        run: npm i @commitlint/cli @commitlint/config-conventional conventional-commit-types conventional-changelog-angular
+      - name: Check PR title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: printf '%s\n' "$PR_TITLE" | npx commitlint --verbose

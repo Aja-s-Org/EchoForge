@@ -98,8 +98,8 @@ jobs:
           hide-unchanged: false
 
   semantic-release:
+    needs: [lint, test]
     runs-on: ubuntu-latest
-    continue-on-error: true
     outputs:
       latestGitRef: ${{ steps.git-ref.outputs.latestGitRef }}
     timeout-minutes: 5
@@ -129,6 +129,13 @@ jobs:
       - name: set remote
         run: |
           git remote set-url origin https://x-access-token:${{ steps.app-token.outputs.token }}@github.com/$GITHUB_REPOSITORY
+      - name: sync latest main
+        run: |
+          # Runs are serialised by the main workflow's concurrency group, so
+          # this picks up the release commit from a previous merge if one
+          # landed while this run was queued.
+          git fetch origin main
+          git checkout --force -B main origin/main
       - name: semver release
         id: semver-release
         env:

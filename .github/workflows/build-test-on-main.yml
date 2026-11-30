@@ -3,10 +3,11 @@ on:
   push:
     branches:
       - main
-    paths-ignore:
-      - 'CONTRIBUTING.md'
-      - '**/README.md'
-concurrency: main-${{ github.ref}}-${{ github.event_name }}
+# Queue pushes instead of cancelling them: a release commit can land while
+# the next merge is queued, and the later run must start from that commit.
+concurrency:
+  group: main-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
 permissions:
   contents: write
   deployments: write
