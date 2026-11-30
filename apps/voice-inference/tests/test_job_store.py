@@ -110,3 +110,40 @@ def test_firestore_claim_is_atomic_against_emulator() -> None:
     assert store.get(created["id"])["heartbeatAt"] == updated["heartbeatAt"]
 
     store._collection.document(created["id"]).delete()
+
+
+def test_parts_are_claimed_once_by_one_execution_and_the_last_joins() -> None:
+    from voice_inference.job_store import InMemoryJobStore
+
+    store = InMemoryJobStore()
+    store.create(job(partTexts=["one.", "two.", "three."]))
+    job_id = "b" * 32
+
+    assert store.claim_part(job_id, "exec-1", 1) is True
+    document = store.get(job_id)
+    assert document["status"] == "running" and document["executionName"] == "exec-1"
+    assert store.claim_part(job_id, "exec-1", 1) is False  # claimed once
+    assert store.claim_part(job_id, "exec-2", 0) is False  # other execution
+    assert store.claim_part(job_id, "exec-1", 3) is False  # no such part
+    assert store.claim_part(job_id, "exec-1", 0) is True
+    assert store.claim_part(job_id, "exec-1", 2) is True
+
+    assert store.record_part_output(job_id, 2, "voice_results/x-part2.wav") is False
+    assert store.record_part_output(job_id, 0, "voice_results/x-part0.wav") is False
+    assert store.record_part_output(job_id, 1, "voice_results/x-part1.wav") is True
+    assert store.get(job_id)["assembledBy"] == 1
+    # Joining is elected once, even if a part is recorded again.
+    assert store.record_part_output(job_id, 1, "voice_results/x-part1.wav") is False
+
+
+def test_nothing_is_recorded_for_a_finished_job() -> None:
+    from voice_inference.job_store import InMemoryJobStore
+
+    store = InMemoryJobStore()
+    store.create(job(partTexts=["one.", "two."]))
+    job_id = "b" * 32
+    assert store.claim_part(job_id, "exec-1", 0) is True
+    store.update(job_id, {"status": "failed", "error": "part 1 failed"})
+    assert store.record_part_output(job_id, 0, "voice_results/x-part0.wav") is False
+    assert store.claim_part(job_id, "exec-1", 1) is False
+    assert "partOutputs" not in store.get(job_id)

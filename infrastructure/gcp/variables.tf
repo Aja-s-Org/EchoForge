@@ -145,8 +145,8 @@ variable "voice_clone_transcribe_seconds" {
 
 variable "voice_job_max_concurrent" {
   type        = number
-  default     = 2
-  description = "Maximum number of entries in the shared voice-job-slots document"
+  default     = 4
+  description = "Most CPU tasks running at once; a split clone holds a slot per part (#52)"
 }
 
 variable "voice_job_republish_after_ms" {

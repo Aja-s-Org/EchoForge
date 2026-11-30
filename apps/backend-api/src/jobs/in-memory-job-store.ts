@@ -15,6 +15,8 @@ import {
   cloneJob,
   countSlots,
   eventTransition,
+  fitsUnderCap,
+  jobTaskCount,
   filterAndPaginateJobs,
   generateJobId,
   isRunningStatus,
@@ -45,6 +47,7 @@ export class InMemoryJobStore implements JobStore {
       status: input.status ?? 'queued',
       progress: input.progress ? { ...input.progress } : undefined,
       backend: input.backend,
+      partTexts: input.partTexts ? [...input.partTexts] : undefined,
       metadata: input.metadata ? { ...input.metadata } : undefined,
       executionName: input.executionName,
       leaseUntil: input.leaseUntil ? new Date(input.leaseUntil) : undefined,
@@ -145,12 +148,17 @@ export class InMemoryJobStore implements JobStore {
       backend === 'gpu'
         ? input.maxConcurrentGpu ?? DEFAULT_VOICE_GPU_MAX_CONCURRENT
         : input.maxConcurrent;
-    if (countSlots(Object.fromEntries(this.slots), backend, input.jobId) >= cap) {
+    const tasks = jobTaskCount(job);
+    if (!fitsUnderCap(countSlots(Object.fromEntries(this.slots), backend, input.jobId), tasks, cap)) {
       return { outcome: 'at-cap', job: cloneJob(job) };
     }
 
     const now = input.now ?? new Date();
-    this.slots.set(input.jobId, { leaseUntil: new Date(input.leaseUntil), backend });
+    this.slots.set(input.jobId, {
+      leaseUntil: new Date(input.leaseUntil),
+      backend,
+      ...(tasks > 1 ? { tasks } : {}),
+    });
     const updated = applyPatch(job, {
       status: 'dispatched',
       dispatchedAt: now,

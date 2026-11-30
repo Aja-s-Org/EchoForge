@@ -94,6 +94,82 @@ export interface CloneRoute {
   estimatedSeconds: number;
   /** Undefined without a deadline (local runs). */
   maxChars?: number;
+  /** CPU tasks the text is split across (#52); 1 means not split. */
+  parts: number;
+}
+
+/*
+ * CPU split (#52). A text whose single-task CPU estimate is over the split
+ * threshold is split at sentence boundaries into parts that run as parallel
+ * tasks of one Cloud Run execution; the last task to finish joins them. Each
+ * part pays the fixed start-up cost, so the total CPU time grows a little,
+ * but the wait drops to about one part's time and texts up to the 5000
+ * character limit fit under the task timeout.
+ */
+
+/** Split when the single-task CPU estimate is over this (30 minutes). */
+export const DEFAULT_SPLIT_THRESHOLD_SECONDS = 1800;
+/** Aim for about this much generation per part (20 minutes). */
+export const DEFAULT_SPLIT_TARGET_SECONDS = 1200;
+/** At most this many parts (tasks) per clone. */
+export const DEFAULT_SPLIT_MAX_PARTS = 4;
+/** Downloading, joining and uploading the parts. */
+export const DEFAULT_SPLIT_ASSEMBLE_SECONDS = 30;
+/**
+ * Parts end at sentence boundaries, so they are not exactly equal. Size the
+ * estimate and the length limit for a part this much longer than the average.
+ */
+export const SPLIT_IMBALANCE = 1.15;
+
+export interface SplitSettings {
+  thresholdSeconds: number;
+  targetSeconds: number;
+  maxParts: number;
+  assembleSeconds: number;
+}
+
+/** The split settings, or undefined when splitting is off (VOICE_SPLIT_MAX_PARTS=1). */
+export function getSplitSettings(env: NodeJS.ProcessEnv = process.env): SplitSettings | undefined {
+  const maxParts = Math.floor(positive(env['VOICE_SPLIT_MAX_PARTS'], DEFAULT_SPLIT_MAX_PARTS));
+  if (maxParts < 2) return undefined;
+  return {
+    thresholdSeconds: positive(env['VOICE_SPLIT_THRESHOLD_SECONDS'], DEFAULT_SPLIT_THRESHOLD_SECONDS),
+    targetSeconds: positive(env['VOICE_SPLIT_TARGET_SECONDS'], DEFAULT_SPLIT_TARGET_SECONDS),
+    maxParts: Math.min(maxParts, 16),
+    assembleSeconds: positive(env['VOICE_SPLIT_ASSEMBLE_SECONDS'], DEFAULT_SPLIT_ASSEMBLE_SECONDS),
+  };
+}
+
+/** Parts for a text of `chars`: enough to keep each near the target, within the maximum. */
+export function splitPartCount(chars: number, model: CloneTimeModel, split: SplitSettings): number {
+  const generation = chars * model.secondsPerChar;
+  return Math.max(2, Math.min(split.maxParts, Math.ceil(generation / split.targetSeconds)));
+}
+
+function splitEstimate(
+  chars: number,
+  parts: number,
+  hasSampleTranscript: boolean,
+  model: CloneTimeModel,
+  split: SplitSettings,
+): number {
+  const longestPart = (chars / parts) * SPLIT_IMBALANCE;
+  return Math.ceil(
+    fixedSeconds(model, hasSampleTranscript) + longestPart * model.secondsPerChar + split.assembleSeconds,
+  );
+}
+
+function splitMaxChars(
+  hasSampleTranscript: boolean,
+  model: CloneTimeModel,
+  split: SplitSettings,
+): number | undefined {
+  if (model.deadlineSeconds === undefined) return undefined;
+  const perPart = maxCloneChars(hasSampleTranscript, {
+    ...model,
+    startupSeconds: model.startupSeconds + split.assembleSeconds,
+  });
+  return perPart === undefined ? undefined : Math.floor((perPart * split.maxParts) / SPLIT_IMBALANCE);
 }
 
 /**
@@ -116,8 +192,17 @@ export function getGpuTimeModel(
 }
 
 /**
- * CPU when the CPU estimate is at or under the GPU threshold (or no GPU is
- * configured), otherwise GPU. The limit and estimate come from that backend.
+ * Where a clone runs, from its single-task CPU estimate:
+ *
+ * 1. the GPU, when GPU routing is switched on (Terraform's voice_gpu_enabled)
+ *    and the estimate is over its threshold;
+ * 2. otherwise split across CPU tasks, when the estimate is over the split
+ *    threshold;
+ * 3. otherwise one CPU task.
+ *
+ * The length limit and estimate come from the chosen route. A text over the
+ * single-task limit is always split when splitting is on, even if its estimate
+ * is under the threshold.
  */
 export function routeClone(
   chars: number,
@@ -127,12 +212,35 @@ export function routeClone(
   const cpu = getCloneTimeModel(env);
   const cpuEstimate = estimateCloneSeconds(chars, hasSampleTranscript, cpu);
   const gpu = getGpuTimeModel(env);
-  const useGpu = gpu !== undefined && cpuEstimate > gpu.thresholdSeconds;
-  const model = useGpu ? gpu : cpu;
+  if (gpu !== undefined && cpuEstimate > gpu.thresholdSeconds) {
+    return {
+      backend: 'gpu',
+      model: gpu,
+      estimatedSeconds: estimateCloneSeconds(chars, hasSampleTranscript, gpu),
+      maxChars: maxCloneChars(hasSampleTranscript, gpu),
+      parts: 1,
+    };
+  }
+
+  const singleMax = maxCloneChars(hasSampleTranscript, cpu);
+  const split = getSplitSettings(env);
+  const overSingleLimit = singleMax !== undefined && chars > singleMax;
+  if (split && (cpuEstimate > split.thresholdSeconds || overSingleLimit)) {
+    const parts = splitPartCount(chars, cpu, split);
+    return {
+      backend: 'cpu',
+      model: cpu,
+      estimatedSeconds: splitEstimate(chars, parts, hasSampleTranscript, cpu, split),
+      maxChars: splitMaxChars(hasSampleTranscript, cpu, split),
+      parts,
+    };
+  }
+
   return {
-    backend: useGpu ? 'gpu' : 'cpu',
-    model,
-    estimatedSeconds: useGpu ? estimateCloneSeconds(chars, hasSampleTranscript, model) : cpuEstimate,
-    maxChars: maxCloneChars(hasSampleTranscript, model),
+    backend: 'cpu',
+    model: cpu,
+    estimatedSeconds: cpuEstimate,
+    maxChars: singleMax,
+    parts: 1,
   };
 }

@@ -89,6 +89,71 @@ def claim_transition(
     }
 
 
+TERMINAL_STATUSES = frozenset({"completed", "failed"})
+
+
+def claim_part_transition(
+    job: Mapping[str, Any],
+    owner_id: str,
+    part: int,
+    now: datetime | None = None,
+) -> JobDocument | None:
+    """Claim one part of a split clone (#52) for a task of ``owner_id``.
+
+    Every task of the execution claims its own part. The first claim also
+    moves the job to ``running`` like ``claim_transition``; later claims need
+    the same execution to own the job already. A part is claimed once, so a
+    retried task finds its part taken and exits.
+    """
+    status = job.get("status")
+    owner = job.get("executionName")
+    if status in TERMINAL_STATUSES:
+        return None
+    if owner and owner != owner_id:
+        return None
+    if not owner and status not in ("queued", "dispatched"):
+        return None
+    texts = job.get("partTexts") or []
+    if not 0 <= part < len(texts):
+        return None
+    claims = dict(job.get("partClaims") or {})
+    if str(part) in claims:
+        return None
+
+    moment = iso_timestamp(now)
+    claims[str(part)] = moment
+    patch: JobDocument = {"partClaims": claims, "heartbeatAt": moment, "updatedAt": moment}
+    if status in ("queued", "dispatched"):
+        patch.update(
+            {
+                "status": "running",
+                "executionName": owner_id,
+                "startedAt": job.get("startedAt") or moment,
+            }
+        )
+    return patch
+
+
+def record_part_transition(
+    job: Mapping[str, Any], part: int, output_file: str
+) -> tuple[JobDocument | None, bool]:
+    """Record a finished part; return (patch, whether this task joins the parts).
+
+    The task that records the last missing part is elected to join them, once.
+    Nothing is recorded for a job that has already failed or completed.
+    """
+    if job.get("status") in TERMINAL_STATUSES:
+        return None, False
+    outputs = dict(job.get("partOutputs") or {})
+    outputs[str(part)] = output_file
+    patch: JobDocument = {"partOutputs": outputs}
+    count = len(job.get("partTexts") or [])
+    elected = len(outputs) >= count and job.get("assembledBy") is None
+    if elected:
+        patch["assembledBy"] = part
+    return patch, elected
+
+
 class JobStore(Protocol):
     """Minimal contract used by the worker; SNS-style stores can come later."""
 
@@ -99,6 +164,10 @@ class JobStore(Protocol):
     def claim(self, job_id: str, owner_id: str) -> bool: ...
 
     def update(self, job_id: str, patch: Mapping[str, Any]) -> JobDocument | None: ...
+
+    def claim_part(self, job_id: str, owner_id: str, part: int) -> bool: ...
+
+    def record_part_output(self, job_id: str, part: int, output_file: str) -> bool: ...
 
 
 class InMemoryJobStore:
@@ -159,6 +228,31 @@ class InMemoryJobStore:
             validate_job(updated)
             self._jobs[job_id] = updated
             return deepcopy(updated)
+
+    def _modify(self, job_id: str, decide: Any) -> Any:
+        """Atomically apply ``decide(current) -> (patch | None, result)``."""
+        with self._lock:
+            current = self._jobs.get(job_id)
+            if current is None:
+                return None
+            patch, result = decide(deepcopy(current))
+            if patch:
+                updated = {**current, **patch}
+                validate_job(updated)
+                self._jobs[job_id] = updated
+            return result
+
+    def claim_part(self, job_id: str, owner_id: str, part: int) -> bool:
+        def decide(job: JobDocument) -> tuple[JobDocument | None, bool]:
+            patch = claim_part_transition(job, owner_id, part)
+            return patch, patch is not None
+
+        return bool(self._modify(job_id, decide))
+
+    def record_part_output(self, job_id: str, part: int, output_file: str) -> bool:
+        return bool(
+            self._modify(job_id, lambda job: record_part_transition(job, part, output_file))
+        )
 
 
 class FirestoreJobStore:
@@ -241,6 +335,40 @@ class FirestoreJobStore:
             return updated
 
         return update_in_transaction(self._db.transaction())
+
+    def _modify(self, job_id: str, decide: Any) -> Any:
+        """Atomically apply ``decide(current) -> (patch | None, result)``.
+
+        Only the fields in the patch are written, so this never overwrites
+        fields the API writes from events (``parts``, ``status`` on events).
+        """
+        ref = self._collection.document(job_id)
+
+        @self._firestore.transactional
+        def modify_in_transaction(transaction: Any) -> Any:
+            snapshot = _transaction_snapshot(transaction, ref)
+            if snapshot is None or not snapshot.exists:
+                return None
+            current = self._deserialize(snapshot.to_dict() or {}, job_id)
+            patch, result = decide(current)
+            if patch:
+                validate_job({**current, **patch})
+                transaction.update(ref, self._serialize(patch))
+            return result
+
+        return modify_in_transaction(self._db.transaction())
+
+    def claim_part(self, job_id: str, owner_id: str, part: int) -> bool:
+        def decide(job: JobDocument) -> tuple[JobDocument | None, bool]:
+            patch = claim_part_transition(job, owner_id, part)
+            return patch, patch is not None
+
+        return bool(self._modify(job_id, decide))
+
+    def record_part_output(self, job_id: str, part: int, output_file: str) -> bool:
+        return bool(
+            self._modify(job_id, lambda job: record_part_transition(job, part, output_file))
+        )
 
     @property
     def _collection(self) -> Any:

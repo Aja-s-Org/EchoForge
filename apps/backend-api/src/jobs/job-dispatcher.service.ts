@@ -4,6 +4,7 @@ import {
   DEFAULT_VOICE_GPU_MAX_CONCURRENT,
   DEFAULT_VOICE_JOB_MAX_CONCURRENT,
   JobStore,
+  jobTaskCount,
 } from './job-store';
 import { JOB_STORE } from './job-store.factory';
 import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from './job-launcher';
@@ -37,7 +38,10 @@ export class JobDispatcherService {
     if (reservation.outcome !== 'reserved') return reservation.outcome;
 
     try {
-      await this.launcher.launch(jobId);
+      const taskCount = reservation.job ? jobTaskCount(reservation.job) : 1;
+      await (taskCount > 1
+        ? this.launcher.launch(jobId, { taskCount })
+        : this.launcher.launch(jobId));
       return 'dispatched';
     } catch (error) {
       this.logger.error(`Voice job launch failed for ${jobId}: ${errorMessage(error)}`);

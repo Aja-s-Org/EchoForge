@@ -26,6 +26,8 @@ import {
   DEFAULT_VOICE_GPU_MAX_CONCURRENT,
   claimTransition,
   countSlots,
+  fitsUnderCap,
+  jobTaskCount,
   eventTransition,
   filterAndPaginateJobs,
   generateJobId,
@@ -72,6 +74,7 @@ export class FirestoreJobStore implements JobStore {
       status: input.status ?? 'queued',
       progress: input.progress ? { ...input.progress } : undefined,
       backend: input.backend,
+      partTexts: input.partTexts ? [...input.partTexts] : undefined,
       metadata: input.metadata ? { ...input.metadata } : undefined,
       executionName: input.executionName,
       leaseUntil: input.leaseUntil ? new Date(input.leaseUntil) : undefined,
@@ -202,12 +205,17 @@ export class FirestoreJobStore implements JobStore {
         backend === 'gpu'
           ? input.maxConcurrentGpu ?? DEFAULT_VOICE_GPU_MAX_CONCURRENT
           : input.maxConcurrent;
-      if (countSlots(slots, backend, input.jobId) >= cap) {
+      const tasks = jobTaskCount(job);
+      if (!fitsUnderCap(countSlots(slots, backend, input.jobId), tasks, cap)) {
         return { outcome: 'at-cap', job };
       }
 
       const now = input.now ?? new Date();
-      slots[input.jobId] = { leaseUntil: new Date(input.leaseUntil), backend };
+      slots[input.jobId] = {
+        leaseUntil: new Date(input.leaseUntil),
+        backend,
+        ...(tasks > 1 ? { tasks } : {}),
+      };
       const patch: Partial<VoiceJob> = {
         status: 'dispatched',
         dispatchedAt: now,
@@ -473,6 +481,7 @@ export class FirestoreJobStore implements JobStore {
       result[jobId] = {
         leaseUntil: new Date(slot.leaseUntil),
         ...(slot.backend ? { backend: slot.backend } : {}),
+        ...(slot.tasks ? { tasks: slot.tasks } : {}),
       };
     }
     return result;
@@ -484,6 +493,7 @@ export class FirestoreJobStore implements JobStore {
       entries[jobId] = {
         leaseUntil: this.serializeValue(slot.leaseUntil),
         ...(slot.backend ? { backend: slot.backend } : {}),
+        ...(slot.tasks ? { tasks: slot.tasks } : {}),
       };
     }
     return { entries };
