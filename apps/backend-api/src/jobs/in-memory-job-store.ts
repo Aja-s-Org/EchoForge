@@ -10,8 +10,10 @@ import {
   SweepCandidates,
   SweepCutoffs,
   CreateWebSessionInput,
+  CreateWebSessionJobInput,
+  CreateWebSessionJobResult,
+  RefreshWebSessionInput,
   WebSessionRecord,
-  VOICE_JOB_TTL_MS,
   DEFAULT_VOICE_GPU_MAX_CONCURRENT,
   claimTransition,
   cloneJob,
@@ -21,10 +23,12 @@ import {
   jobTaskCount,
   filterAndPaginateJobs,
   generateJobId,
+  makeVoiceJob,
   isRunningStatus,
   isWebJobActive,
   isTerminalStatus,
   isWorkerActiveStatus,
+  webSessionLimitOutcome,
 } from './job-store';
 
 /** Local/test implementation. Mutations are synchronous so claims are atomic. */
@@ -41,37 +45,10 @@ export class InMemoryJobStore implements JobStore {
   ) {}
 
   async create(input: NewVoiceJob): Promise<VoiceJob> {
-    const now = new Date();
-    const job: VoiceJob = {
-      voiceSampleFile: input.voiceSampleFile,
-      transcription: input.transcription,
-      sampleTranscript: input.sampleTranscript,
-      language: input.language,
-      speed: input.speed,
-      status: input.status ?? 'queued',
-      progress: input.progress ? { ...input.progress } : undefined,
-      backend: input.backend,
-      partTexts: input.partTexts ? [...input.partTexts] : undefined,
-      metadata: input.metadata ? { ...input.metadata } : undefined,
-      webSessionId: input.webSessionId,
-      executionName: input.executionName,
-      leaseUntil: input.leaseUntil ? new Date(input.leaseUntil) : undefined,
-      dispatchedAt: input.dispatchedAt
-        ? new Date(input.dispatchedAt)
-        : undefined,
-      heartbeatAt: input.heartbeatAt ? new Date(input.heartbeatAt) : undefined,
-      lastEventSeq: input.lastEventSeq,
-      lastQueuedPublishAt: input.lastQueuedPublishAt
-        ? new Date(input.lastQueuedPublishAt)
-        : undefined,
+    const job = makeVoiceJob(input, {
       id: (this.options.idGenerator ?? generateJobId)(),
-      createdAt: now,
-      updatedAt: now,
-      expiresAt: new Date(
-        now.getTime() + (this.options.ttlMs ?? VOICE_JOB_TTL_MS)
-      ),
-    };
-
+      ttlMs: this.options.ttlMs,
+    });
     this.jobs.set(job.id, job);
     return cloneJob(job);
   }
@@ -160,23 +137,21 @@ export class InMemoryJobStore implements JobStore {
   }
 
   async countWebSessionsByIp(clientIp: string, since: Date): Promise<number> {
-    let count = 0;
-    for (const record of this.webSessions.values()) {
-      if (
+    return this.recentSessionsByIp(clientIp, since).length;
+  }
+
+  private recentSessionsByIp(clientIp: string, since: Date): WebSessionRecord[] {
+    return [...this.webSessions.values()].filter(
+      (record) =>
         record.clientIp === clientIp &&
-        record.createdAt.getTime() >= since.getTime()
-      ) {
-        count += 1;
-      }
-    }
-    return count;
+        record.createdAt.getTime() >= since.getTime(),
+    );
   }
 
   async createWebSession(input: CreateWebSessionInput): Promise<boolean> {
-    if (
-      (await this.countWebSessionsByIp(input.clientIp, input.rateLimitSince)) >=
-      input.maxPerIp
-    ) {
+    // No await between the count and the insert: concurrent calls in one
+    // process cannot all observe an empty window.
+    if (this.recentSessionsByIp(input.clientIp, input.rateLimitSince).length >= input.maxPerIp) {
       return false;
     }
     this.webSessions.set(input.sessionId, {
@@ -186,6 +161,46 @@ export class InMemoryJobStore implements JobStore {
       expiresAt: new Date(input.expiresAt),
     });
     return true;
+  }
+
+  async getWebSession(sessionId: string): Promise<WebSessionRecord | null> {
+    const record = this.webSessions.get(sessionId);
+    return record ? { ...record, createdAt: new Date(record.createdAt), expiresAt: new Date(record.expiresAt) } : null;
+  }
+
+  async refreshWebSession(input: RefreshWebSessionInput): Promise<boolean> {
+    const record = this.webSessions.get(input.sessionId);
+    if (!record || record.expiresAt.getTime() < input.notBefore.getTime()) {
+      return false;
+    }
+    this.webSessions.set(input.sessionId, {
+      ...record,
+      expiresAt: new Date(input.expiresAt),
+    });
+    return true;
+  }
+
+  async deleteWebSession(sessionId: string): Promise<boolean> {
+    return this.webSessions.delete(sessionId);
+  }
+
+  async createWebSessionJob(
+    input: CreateWebSessionJobInput,
+  ): Promise<CreateWebSessionJobResult> {
+    // Synchronous check-and-insert; no await yields to another request here.
+    const jobs = [...this.jobs.values()].filter(
+      (job) => job.webSessionId === input.webSessionId,
+    );
+    const outcome = webSessionLimitOutcome(jobs, input);
+    if (outcome) return { outcome };
+
+    const job = makeVoiceJob(input, {
+      id: (this.options.idGenerator ?? generateJobId)(),
+      ttlMs: this.options.ttlMs,
+      now: input.now,
+    });
+    this.jobs.set(job.id, job);
+    return { outcome: 'created', job: cloneJob(job) };
   }
 
   async reserveDispatch(input: {

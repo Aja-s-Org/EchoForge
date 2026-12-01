@@ -19,6 +19,7 @@ import { WebApiKeyGuard } from '../auth/web-api-key.guard';
 import { ErrorHandlerService } from '../services/error-handler.service';
 import { StorageService } from '../services/storage.service';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
+import { clientIpFromRequest } from '../config/trust-proxy.config';
 
 interface MulterFile {
   fieldname: string;
@@ -78,7 +79,7 @@ export class VoiceController {
       };
 
       // Get client IP for rate limiting
-      const clientIp = req.ip || req.connection.remoteAddress;
+      const clientIp = clientIpFromRequest(req);
 
       const sessionId = req.user?.webSessionId;
       return sessionId
@@ -91,7 +92,7 @@ export class VoiceController {
       // Use error handler service for consistent error handling
       throw this.errorHandler.createHttpException(error, {
         endpoint: 'clone',
-        clientIp: req.ip || req.connection.remoteAddress,
+        clientIp: clientIpFromRequest(req),
         // Log only non-sensitive metadata. Transcripts are user text and must
         // not be copied into error logs.
         requestBody: {
@@ -214,7 +215,7 @@ export class VoiceController {
       };
 
       // Get client IP for rate limiting
-      const clientIp = req.ip || req.connection.remoteAddress;
+      const clientIp = clientIpFromRequest(req);
 
       return await this.voiceService.cloneVoice(request, clientIp);
     } catch (error) {
@@ -225,7 +226,7 @@ export class VoiceController {
       // Use error handler service for consistent error handling
       throw this.errorHandler.createHttpException(error, {
         endpoint: 'cloneWithUpload',
-        clientIp: req.ip || req.connection.remoteAddress,
+        clientIp: clientIpFromRequest(req),
         fileInfo: file ? {
           originalName: file.originalname,
           mimeType: file.mimetype,

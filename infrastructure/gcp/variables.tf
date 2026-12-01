@@ -272,9 +272,30 @@ variable "web_session_max_creates_per_ip_per_hour" {
   }
 }
 
-variable "turnstile_secret_key" {
-  type        = string
-  default     = ""
-  sensitive   = true
-  description = "Cloudflare Turnstile secret for /api/web/session, added as a Secret Manager version when non-empty. Prefer TF_VAR_turnstile_secret_key so it is not stored in tfvars or Git"
+variable "web_session_max_age_seconds" {
+  type        = number
+  default     = 604800
+  description = "Longest a browser web session can be kept alive by refreshing (7 days); afterwards the tab starts a new session"
+
+  validation {
+    condition     = var.web_session_max_age_seconds > 0 && floor(var.web_session_max_age_seconds) == var.web_session_max_age_seconds
+    error_message = "web_session_max_age_seconds must be a positive whole number"
+  }
+}
+
+variable "turnstile_enabled" {
+  type        = bool
+  default     = false
+  description = "Mount TURNSTILE_SECRET_KEY from Secret Manager. Set true only after adding a version to the <app>-turnstile-secret-key secret; until then the API refuses to create web sessions"
+}
+
+variable "api_trust_proxy_hops" {
+  type        = number
+  default     = 1
+  description = "Proxies in front of the API that append X-Forwarded-For: 1 for Cloud Run alone, 2 when Firebase Hosting rewrites to it. Used to find the client IP for per-IP limits"
+
+  validation {
+    condition     = var.api_trust_proxy_hops >= 0 && var.api_trust_proxy_hops <= 10 && floor(var.api_trust_proxy_hops) == var.api_trust_proxy_hops
+    error_message = "api_trust_proxy_hops must be a whole number from 0 to 10"
+  }
 }

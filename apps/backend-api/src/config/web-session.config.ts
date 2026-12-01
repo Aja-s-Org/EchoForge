@@ -1,6 +1,8 @@
 /** Defaults shared by the web-session service and its tests. */
 export const DEFAULT_WEB_SESSION_TTL_SECONDS = 12 * 60 * 60;
 export const DEFAULT_WEB_SESSION_REFRESH_GRACE_SECONDS = 60 * 60;
+/** No refresh extends a session past this age; the tab must start a new one. */
+export const DEFAULT_WEB_SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 export const DEFAULT_WEB_SESSION_MAX_ACTIVE_JOBS = 2;
 export const DEFAULT_WEB_SESSION_MAX_CLONES_PER_HOUR = 10;
 export const DEFAULT_WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR = 20;
@@ -37,6 +39,23 @@ export function getWebSessionRefreshGraceSeconds(): number {
     'WEB_SESSION_REFRESH_GRACE_SECONDS',
     DEFAULT_WEB_SESSION_REFRESH_GRACE_SECONDS,
     true,
+  );
+}
+
+export function getWebSessionMaxAgeSeconds(): number {
+  return positiveEnv(
+    'WEB_SESSION_MAX_AGE_SECONDS',
+    DEFAULT_WEB_SESSION_MAX_AGE_SECONDS,
+  );
+}
+
+/**
+ * Deployed APIs set this so a missing Turnstile secret disables session
+ * creation instead of silently skipping the bot check.
+ */
+export function isTurnstileRequired(): boolean {
+  return /^(1|true|yes)$/i.test(
+    (process.env['WEB_SESSION_REQUIRE_TURNSTILE'] ?? '').trim(),
   );
 }
 

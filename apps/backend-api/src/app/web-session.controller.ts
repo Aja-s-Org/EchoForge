@@ -1,5 +1,9 @@
 import { Body, Controller, HttpCode, Post, Req, UsePipes } from '@nestjs/common';
 import { WebSessionService } from '../auth/web-session.service';
+import {
+  clientIpFromRequest,
+  ClientRequestLike,
+} from '../config/trust-proxy.config';
 import { ZodValidationPipe } from '../pipes/zod-validation.pipe';
 import {
   RefreshWebSessionDto,
@@ -8,10 +12,7 @@ import {
   WebSessionSchema,
 } from './dto/web-session.schemas';
 
-interface ClientRequest {
-  ip?: string;
-  connection?: { remoteAddress?: string };
-}
+type ClientRequest = ClientRequestLike;
 
 @Controller('web')
 export class WebSessionController {
@@ -26,7 +27,7 @@ export class WebSessionController {
   ) {
     return this.webSessions.createSession(
       body.turnstileToken,
-      req.ip ?? req.connection?.remoteAddress,
+      clientIpFromRequest(req),
     );
   }
 

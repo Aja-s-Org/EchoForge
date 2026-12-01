@@ -98,4 +98,63 @@ describe('JobStore web-session counters', () => {
       ),
     ).toBe(0);
   });
+
+  it('enforces the active-job cap when clones arrive in parallel', async () => {
+    const store = new InMemoryJobStore();
+    const results = await Promise.all(
+      Array.from({ length: 5 }, (_, index) =>
+        store.createWebSessionJob({
+          voiceSampleFile: `uploads/${SID}/${index}-a.wav`,
+          transcription: 'parallel',
+          webSessionId: SID,
+          maxActiveJobs: 2,
+          maxClonesPerHour: 10,
+          clonesSince: new Date(now.getTime() - 60 * 60 * 1000),
+          now,
+        }),
+      ),
+    );
+
+    expect(results.filter((r) => r.outcome === 'created')).toHaveLength(2);
+    expect(results.filter((r) => r.outcome === 'active-limit')).toHaveLength(3);
+    expect(await store.countActiveWebSessionJobs(SID)).toBe(2);
+  });
+
+  it('applies the hourly cap to finished jobs too', async () => {
+    const store = new InMemoryJobStore();
+    const input = {
+      voiceSampleFile: `uploads/${SID}/1-a.wav`,
+      transcription: 'hourly',
+      webSessionId: SID,
+      maxActiveJobs: 5,
+      maxClonesPerHour: 1,
+      clonesSince: new Date(now.getTime() - 60 * 60 * 1000),
+      now,
+    };
+    const first = await store.createWebSessionJob(input);
+    expect(first.outcome).toBe('created');
+    if (first.outcome === 'created') {
+      await store.update(first.job.id, { status: 'completed' });
+    }
+
+    await expect(store.createWebSessionJob(input)).resolves.toEqual({
+      outcome: 'hourly-limit',
+    });
+  });
+
+  it('refreshes a live session record and refuses a missing one', async () => {
+    const store = new InMemoryJobStore();
+    await store.createWebSession(sessionInput());
+    const later = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+
+    await expect(
+      store.refreshWebSession({ sessionId: SID, expiresAt: later, notBefore: now }),
+    ).resolves.toBe(true);
+    expect((await store.getWebSession(SID))?.expiresAt).toEqual(later);
+
+    await store.deleteWebSession(SID);
+    await expect(
+      store.refreshWebSession({ sessionId: SID, expiresAt: later, notBefore: now }),
+    ).resolves.toBe(false);
+  });
 });

@@ -14,7 +14,11 @@ job is queued.
 Authorization: Bearer <api-key>
 ```
 
-`ApiKey <api-key>` is also accepted. The legacy `/voice/process` check is not
+`ApiKey <api-key>` and an `x-api-key: <api-key>` header are also accepted; if
+both headers are sent, either one being valid is enough. Only keys listed in
+`ECHOFORGE_API_KEYS` (comma-separated, from Secret Manager when deployed) are
+valid: a `sk_`, `ek_` or `vc_` prefix alone is not a credential, and with the
+variable empty every key is rejected. The legacy `/voice/process` check is not
 behind this guard. Set `apiKey` in the Postman collection before running the
 clone requests; the direct storage upload and signed download requests
 deliberately send no `Authorization` header.
@@ -40,7 +44,9 @@ list lives in `sessionStorage`.
 
 The token is verified with Cloudflare Turnstile's `siteverify` before anything
 is issued; a failed check returns **403**. `TURNSTILE_SECRET_KEY` unset skips
-verification and logs a startup warning — local development only. If
+verification and logs a startup warning — local development only. Deployed APIs
+set `WEB_SESSION_REQUIRE_TURNSTILE=true`, and then a missing Turnstile secret
+makes this route return **503** instead of skipping the check. If
 `WEB_SESSION_SIGNING_KEY` is not configured, every `/api/web/*` route returns
 **503** and the other routes keep working.
 
@@ -53,8 +59,14 @@ Response:
 }
 ```
 
-`token` is an HS256 JWT containing `sid` (a random 128-bit session ID), `iat`
-and `exp`. It lasts `WEB_SESSION_TTL_SECONDS`, by default 43200 seconds (12 h).
+`token` is an HS256 JWT containing `sid` (a random 128-bit session ID), `iat`,
+`exp` and `maxExp`. It lasts `WEB_SESSION_TTL_SECONDS`, by default 43200 seconds
+(12 h). `maxExp` is fixed when the session is created, at
+`WEB_SESSION_MAX_AGE_SECONDS` later (default 604800 seconds, 7 days).
+
+Per-IP limits use the client address from `X-Forwarded-For`, skipping the
+`TRUST_PROXY_HOPS` proxies nearest the API (default 1, for Cloud Run alone; 2
+behind a Firebase Hosting rewrite).
 
 ### 2. `POST /api/web/session/refresh`
 
@@ -65,8 +77,11 @@ and `exp`. It lasts `WEB_SESSION_TTL_SECONDS`, by default 43200 seconds (12 h).
 Returns a new `{ "token", "expiresAt" }` with the **same `sid`**, so the tab
 keeps access to its own jobs. A token that expired less than
 `WEB_SESSION_REFRESH_GRACE_SECONDS` ago (default 3600 seconds, 1 h) can still
-be refreshed; after that, create a new session. The token is sent in the body
-of this one route, not as an `Authorization` header.
+be refreshed; after that, create a new session. A refreshed token never
+outlives the session's `maxExp`, and refresh returns **401** once the session
+reaches it or its server-side record is gone; the tab then starts a new
+session. The token is sent in the body of this one route, not as an
+`Authorization` header.
 
 ### 3. Use the token on the four voice routes
 
@@ -108,6 +123,8 @@ Requests that exceed a limit return **429** with a `Retry-After` header:
 | `WEB_SESSION_MAX_CLONES_PER_HOUR` | 10 | Clone requests per session in one hour |
 | `WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR` | 20 | Session creations per client IP in one hour |
 
+The two per-session clone limits are checked in the same store transaction that
+creates the job, so parallel requests from one tab cannot get past them.
 `VOICE_JOB_MAX_CONCURRENT` still caps the total number of clone tasks across
 all sessions; the per-session limits are additional.
 
@@ -334,10 +351,18 @@ ECHOFORGE_SAMPLES_BUCKET=echoforge-samples
 AWS_REGION=us-east-1          # AWS only
 VOICE_SAMPLE_MAX_BYTES=52428800  # default: 50 MiB
 
+# API keys (required: with none listed, every API key is rejected)
+ECHOFORGE_API_KEYS=sk_one,ek_two  # comma-separated accepted keys
+
+# Client IP for per-IP limits
+TRUST_PROXY_HOPS=1                # default: 1 (Cloud Run); 2 behind Firebase Hosting
+
 # Web sessions (plain env vars; no cloud-specific SDK in the API)
 WEB_SESSION_SIGNING_KEY=<secret>  # required for /api/web/* (at least 32 random bytes)
-TURNSTILE_SECRET_KEY=<secret>     # optional; unset skips Turnstile (local dev only)
+TURNSTILE_SECRET_KEY=<secret>     # unset skips Turnstile (local dev only)
+WEB_SESSION_REQUIRE_TURNSTILE=true         # deployed APIs: no Turnstile secret means 503, never a skipped check
 WEB_SESSION_TTL_SECONDS=43200              # default: 12 h
+WEB_SESSION_MAX_AGE_SECONDS=604800         # default: 7 days; refresh cannot extend past this
 WEB_SESSION_REFRESH_GRACE_SECONDS=3600     # default: 1 h
 WEB_SESSION_MAX_ACTIVE_JOBS=2              # default: 2 queued/running jobs per session
 WEB_SESSION_MAX_CLONES_PER_HOUR=10         # default: 10 clones/session/hour
@@ -348,10 +373,11 @@ WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR=20 # default: 20 sessions/IP/hour
 the `/voice/clone` object check, and the Cloud Run worker. Terraform exposes it
 as `voice_sample_max_bytes`.
 
-Both web-session secrets are read as ordinary environment variables. On GCP,
-Cloud Run injects them from Secret Manager (the signing key is generated by
-Terraform; the Turnstile value is the sensitive `turnstile_secret_key` root
-variable), and ECS/Lambda can inject them from Secrets Manager. See
+The API-key list and both web-session secrets are read as ordinary environment
+variables. On GCP, Cloud Run injects them from Secret Manager (Terraform
+generates the signing key and the first service API key; the Turnstile value is
+added to its secret by hand), and ECS/Lambda can inject them from Secrets
+Manager. See
 [`infrastructure/gcp/README.md`](../../infrastructure/gcp/README.md) for the
 Terraform variables and defaults.
 
