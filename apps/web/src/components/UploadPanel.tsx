@@ -1,0 +1,294 @@
+import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import { ApiError } from '../api/errors';
+import { ACCEPT_ATTRIBUTE, audioDuration, sampleContentType, sampleProblem } from '../lib/audio';
+import { formatClock, formatCount } from '../lib/format';
+import { useServices } from '../state/AppContext';
+import { titleFromScript } from '../state/jobStore';
+import { AlertIcon, ClockIcon, CloseIcon, NoteIcon, UploadIcon } from './icons';
+
+export const MAX_SCRIPT_CHARS = 5000;
+
+export const LANGUAGES = [
+  { code: 'en', label: 'English' },
+  { code: 'zh', label: 'Chinese' },
+] as const;
+
+/** A script to put back in the form, for "Try again". */
+export interface Draft {
+  script: string;
+  language: string;
+  /** Changes on every request, so the same draft can be applied twice. */
+  nonce: number;
+}
+
+type Phase = 'idle' | 'uploading' | 'queuing';
+
+interface ChosenFile {
+  file: File;
+  duration?: number;
+}
+
+function sampleNote(duration: number | undefined): string | undefined {
+  if (duration === undefined) return undefined;
+  if (duration < 5) return 'Under 5 seconds. A longer clip (5 to 30 s) clones more reliably.';
+  if (duration > 30) return 'Only about the first 12 seconds are used.';
+  return undefined;
+}
+
+/** Explains an API refusal in the words of the form. */
+export function submitError(error: unknown): string {
+  if (!(error instanceof ApiError)) {
+    return 'Could not reach EchoForge. Check your connection and try again.';
+  }
+  if (error.status === 429) {
+    const wait = error.retryAfterSeconds
+      ? ` Try again in about ${Math.ceil(error.retryAfterSeconds / 60)} min.`
+      : '';
+    return `${error.message}${wait}`;
+  }
+  if (error.status === 503) return 'Cloning is unavailable right now. Try again in a few minutes.';
+  if (error.status >= 500) return 'EchoForge hit a problem. Try again in a moment.';
+  return error.message;
+}
+
+export function UploadPanel({
+  draft,
+  onStarted,
+}: {
+  draft?: Draft;
+  onStarted: (jobId: string) => void;
+}) {
+  const { api, jobs } = useServices();
+  const ids = { script: useId(), lang: useId(), file: useId(), status: useId() };
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [chosen, setChosen] = useState<ChosenFile>();
+  const [fileError, setFileError] = useState<string>();
+  const [script, setScript] = useState('');
+  const [language, setLanguage] = useState('en');
+  const [dragging, setDragging] = useState(false);
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    if (!draft) return;
+    setScript(draft.script);
+    setLanguage(draft.language);
+    setError(undefined);
+    document.getElementById('clone-title')?.scrollIntoView?.({ behavior: 'smooth' });
+  }, [draft]);
+
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    const problem = sampleProblem(file);
+    setError(undefined);
+    if (problem) {
+      setFileError(problem);
+      setChosen(undefined);
+      return;
+    }
+    setFileError(undefined);
+    setChosen({ file });
+    const duration = await audioDuration(file);
+    setChosen((current) => (current?.file === file ? { file, duration } : current));
+  };
+
+  const onDrop = (event: DragEvent) => {
+    event.preventDefault();
+    setDragging(false);
+    void pick(event.dataTransfer.files[0]);
+  };
+
+  const trimmed = script.trim();
+  const tooLong = script.length > MAX_SCRIPT_CHARS;
+  const busy = phase !== 'idle';
+  const ready = Boolean(chosen) && trimmed.length > 0 && !tooLong && !busy;
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!chosen || !ready) return;
+    const contentType = sampleContentType(chosen.file);
+    if (!contentType) return;
+    setError(undefined);
+    try {
+      setPhase('uploading');
+      const ticket = await api.requestUpload(chosen.file.name, contentType);
+      await api.upload(ticket, chosen.file);
+      setPhase('queuing');
+      const accepted = await api.clone({
+        voiceSampleFile: ticket.fileName,
+        transcription: trimmed,
+        language,
+      });
+      jobs.add({
+        jobId: accepted.jobId,
+        title: titleFromScript(trimmed),
+        voice: chosen.file.name,
+        script: trimmed,
+        language,
+        createdAt: new Date().toISOString(),
+        estimatedTime: accepted.estimatedTime,
+      });
+      setChosen(undefined);
+      setScript('');
+      if (fileInput.current) fileInput.current.value = '';
+      onStarted(accepted.jobId);
+    } catch (caught) {
+      setError(submitError(caught));
+    } finally {
+      setPhase('idle');
+    }
+  };
+
+  const note = sampleNote(chosen?.duration);
+  const buttonLabel =
+    phase === 'uploading' ? 'Uploading voice…' : phase === 'queuing' ? 'Starting…' : 'Start cloning';
+
+  return (
+    <section aria-labelledby="clone-title" className="stack-24">
+      <div className="stack-8">
+        <h1 id="clone-title" className="page-title">Clone a voice</h1>
+        <p className="lede">
+          Upload a short recording of the voice, then type what it should say. Long scripts are
+          split into parts and generated side by side.
+        </p>
+      </div>
+
+      <form className="panel clone-form" onSubmit={submit} aria-describedby={ids.status}>
+        <div className="clone-step clone-step-voice">
+          <div className="step-heading">
+            <span className="step-badge" aria-hidden="true">1</span>
+            <h2 className="step-title">Reference voice</h2>
+          </div>
+
+          <div
+            className={`dropzone${dragging ? ' is-dragging' : ''}${chosen ? ' has-file' : ''}`}
+            onDragOver={(event) => {
+              event.preventDefault();
+              if (!busy) setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={busy ? (event) => event.preventDefault() : onDrop}
+          >
+            <input
+              ref={fileInput}
+              id={ids.file}
+              className="visually-hidden"
+              type="file"
+              tabIndex={-1}
+              aria-label="Reference recording"
+              accept={ACCEPT_ATTRIBUTE}
+              disabled={busy}
+              onChange={(event) => void pick(event.target.files?.[0])}
+            />
+            {dragging ? (
+              <>
+                <div className="dropzone-icon is-live"><UploadIcon size={28} strokeWidth={1.8} /></div>
+                <p className="dropzone-title">Release to use this recording</p>
+              </>
+            ) : chosen ? (
+              <>
+                <div className="dropzone-icon"><NoteIcon size={26} /></div>
+                <div className="stack-4 center">
+                  <p className="dropzone-title file-name" title={chosen.file.name}>{chosen.file.name}</p>
+                  <p className="dropzone-hint mono">
+                    {chosen.duration !== undefined ? formatClock(chosen.duration) : '…'} ·{' '}
+                    {(chosen.file.size / 1024 / 1024).toFixed(1)} MB
+                  </p>
+                </div>
+                {note && <p className="field-note warn">{note}</p>}
+                <div className="row-8">
+                  <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => fileInput.current?.click()}>
+                    Choose another
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-icon"
+                    aria-label="Remove recording"
+                    disabled={busy}
+                    onClick={() => {
+                      setChosen(undefined);
+                      if (fileInput.current) fileInput.current.value = '';
+                    }}
+                  >
+                    <CloseIcon size={18} />
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="dropzone-icon"><UploadIcon size={28} strokeWidth={1.8} /></div>
+                <div className="stack-4 center">
+                  <p className="dropzone-title">Drop an audio file here</p>
+                  <p className="dropzone-hint">WAV, MP3, FLAC or OGG · one speaker · 5 to 30 seconds</p>
+                </div>
+                <button type="button" className="btn btn-primary" onClick={() => fileInput.current?.click()}>
+                  <NoteIcon size={18} />
+                  Choose audio file
+                </button>
+              </>
+            )}
+            {fileError && (
+              <p className="field-note error" role="alert">{fileError}</p>
+            )}
+          </div>
+        </div>
+
+        <div className="clone-step clone-step-script">
+          <div className="step-heading">
+            <span className="step-badge" aria-hidden="true">2</span>
+            <label htmlFor={ids.script} className="step-title">What should it say?</label>
+          </div>
+          <textarea
+            id={ids.script}
+            className="script-input"
+            placeholder="Paste or type the script…"
+            value={script}
+            disabled={busy}
+            onChange={(event) => setScript(event.target.value)}
+            aria-invalid={tooLong}
+          />
+          <div className="row-between">
+            <div className="row-12">
+              <label htmlFor={ids.lang} className="muted small">Language</label>
+              <select
+                id={ids.lang}
+                className="select"
+                value={language}
+                disabled={busy}
+                onChange={(event) => setLanguage(event.target.value)}
+              >
+                {LANGUAGES.map((option) => (
+                  <option key={option.code} value={option.code}>{option.label}</option>
+                ))}
+              </select>
+            </div>
+            <span className={`mono small ${tooLong ? 'text-red' : 'subtle'}`}>
+              {formatCount(script.length)} / {formatCount(MAX_SCRIPT_CHARS)} characters
+            </span>
+          </div>
+          <div className="row-between submit-row">
+            <p id={ids.status} className={`form-status${error ? ' is-error' : ''}`} role="status">
+              {error ? (
+                <>
+                  <AlertIcon size={16} />
+                  {error}
+                </>
+              ) : (
+                <>
+                  <ClockIcon size={16} />
+                  {ready || busy
+                    ? 'You’ll get a time estimate once it starts'
+                    : 'Add a recording and a script to start'}
+                </>
+              )}
+            </p>
+            <button type="submit" className="btn btn-primary btn-lg" disabled={!ready} aria-busy={busy}>
+              {busy && <span className="spinner" aria-hidden="true" />}
+              {buttonLabel}
+            </button>
+          </div>
+        </div>
+      </form>
+    </section>
+  );
+}

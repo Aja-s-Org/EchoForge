@@ -1,0 +1,66 @@
+/** Content types the API accepts for a voice sample. */
+export const ALLOWED_AUDIO_TYPES = [
+  'audio/wav',
+  'audio/x-wav',
+  'audio/flac',
+  'audio/x-flac',
+  'audio/mpeg',
+  'audio/ogg',
+] as const;
+
+/** VOICE_SAMPLE_MAX_BYTES on the API: storage rejects anything larger. */
+export const MAX_SAMPLE_BYTES = 50 * 1024 * 1024;
+
+export const ACCEPT_ATTRIBUTE = '.wav,.flac,.mp3,.ogg,.oga,' + ALLOWED_AUDIO_TYPES.join(',');
+
+const BY_EXTENSION: Record<string, string> = {
+  wav: 'audio/wav',
+  wave: 'audio/wav',
+  flac: 'audio/flac',
+  mp3: 'audio/mpeg',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+};
+
+const ALIASES: Record<string, string> = {
+  'audio/wave': 'audio/wav',
+  'audio/vnd.wave': 'audio/wav',
+  'audio/mp3': 'audio/mpeg',
+};
+
+/**
+ * The content type to request an upload for, or undefined if the API would
+ * refuse the file. Browsers report types inconsistently (or not at all), so
+ * the extension decides when the reported type is missing or unknown.
+ */
+export function sampleContentType(file: { name: string; type: string }): string | undefined {
+  const reported = ALIASES[file.type] ?? file.type;
+  if ((ALLOWED_AUDIO_TYPES as readonly string[]).includes(reported)) return reported;
+  const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
+  return BY_EXTENSION[extension];
+}
+
+/** Why a file can't be used as a sample, or undefined if it can. */
+export function sampleProblem(file: { name: string; type: string; size: number }): string | undefined {
+  if (!sampleContentType(file)) return 'Use a WAV, MP3, FLAC or OGG recording.';
+  if (file.size === 0) return 'That file is empty.';
+  if (file.size > MAX_SAMPLE_BYTES) return 'That file is over 50 MB. A 5 to 30 second clip is plenty.';
+  return undefined;
+}
+
+/** Reads a recording's length in seconds, or undefined if the browser can't decode it. */
+export function audioDuration(file: Blob): Promise<number | undefined> {
+  return new Promise((resolve) => {
+    if (typeof URL.createObjectURL !== 'function') return resolve(undefined);
+    const url = URL.createObjectURL(file);
+    const audio = new Audio();
+    const done = (value: number | undefined) => {
+      URL.revokeObjectURL(url);
+      resolve(value);
+    };
+    audio.preload = 'metadata';
+    audio.onloadedmetadata = () => done(Number.isFinite(audio.duration) ? audio.duration : undefined);
+    audio.onerror = () => done(undefined);
+    audio.src = url;
+  });
+}
