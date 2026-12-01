@@ -7,6 +7,11 @@ resource "google_project_service" "secretmanager" {
   project            = var.gcp_project_id
   service            = "secretmanager.googleapis.com"
   disable_on_destroy = false
+
+  # Every secret below depends on this, so they also wait for the deploy
+  # account's roles (roles/secretmanager.admin in ci.tf). Without it the first
+  # apply created secrets in parallel with that grant and failed with 403.
+  depends_on = [google_project_iam_member.deploy_sa]
 }
 
 # 64 generated characters (well over 32 bytes of entropy); no special characters
@@ -37,9 +42,9 @@ resource "google_secret_manager_secret_version" "web_session_signing_key" {
 # Cloudflare Turnstile. Terraform owns the secret but never its value, so a
 # release from Cloud Build cannot drop or overwrite it. Add the value once with
 #   gcloud secrets versions add <app>-turnstile-secret-key --data-file=-
-# then set turnstile_enabled = true to mount it. The deployed API always sets
-# WEB_SESSION_REQUIRE_TURNSTILE, so until then POST /api/web/session returns 503
-# instead of issuing sessions without a bot check.
+# then set turnstile_enabled = true to mount it. With
+# web_session_require_turnstile on (the default), POST /api/web/session returns
+# 503 until then instead of issuing sessions without a bot check.
 resource "google_secret_manager_secret" "turnstile_secret_key" {
   project   = var.gcp_project_id
   secret_id = "${var.app_name}-turnstile-secret-key"

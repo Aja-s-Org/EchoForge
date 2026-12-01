@@ -283,6 +283,12 @@ variable "web_session_max_age_seconds" {
   }
 }
 
+variable "web_session_require_turnstile" {
+  type        = bool
+  default     = true
+  description = "Refuse to create web sessions without a Turnstile check. Set false to run without a bot check (alpha); per-IP and per-session limits and voice_job_max_concurrent still apply"
+}
+
 variable "turnstile_enabled" {
   type        = bool
   default     = false
