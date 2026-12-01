@@ -1,3 +1,13 @@
+## 0.1.0-alpha.6 (2026-12-01)
+
+### 🩹 Fixes
+
+- **backend-api:** enforce admin roles with a guard instead of handler args ([ba56fcd](https://github.com/Aja-s-Org/EchoForge/commit/ba56fcd))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.5 (2026-12-01)
 
 ### 🩹 Fixes

@@ -1,11 +1,11 @@
 {
   "name": "backend-api",
-  "version": "0.1.0-alpha.5",
+  "version": "0.1.0-alpha.6",
   "private": true,
   "type": "commonjs",
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1033.0",
-    "@echoforge/storage-utils": "0.1.0-alpha.5",
+    "@echoforge/storage-utils": "0.1.0-alpha.6",
     "@google-cloud/firestore": "^9.4.1",
     "@google-cloud/storage": "^7.19.0",
     "@nestjs/common": "^11.1.19",
