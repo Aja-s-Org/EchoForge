@@ -1,7 +1,7 @@
 # Implementation Summary
 
 > Historical notes from the original upload/process implementation. For the
-> current contract, use [Voice Cloning API](./apps/backend-api/VOICE_CLONING_API.md)
+> current contract, use [the API docs](https://aja-s-org.github.io/EchoForge/api/)
 > and [backend API README](./apps/backend-api/README.md): presigned upload and
 > signed result download are now the primary flow, and `/voice/clone-with-upload`
 > is a 10 MB convenience path.

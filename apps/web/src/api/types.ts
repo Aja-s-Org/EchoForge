@@ -1,4 +1,4 @@
-/** Response and request shapes of the EchoForge API (see VOICE_CLONING_API.md). */
+/** Response and request shapes of the EchoForge API (see https://aja-s-org.github.io/EchoForge/api/reference). */
 
 export type JobStatus =
   | 'queued'

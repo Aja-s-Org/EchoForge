@@ -1,0 +1,64 @@
+/* EchoForge brand tokens (see the Design page). */
+:root {
+  --vp-c-brand-1: #128a74;
+  --vp-c-brand-2: #0f7562;
+  --vp-c-brand-3: #128a74;
+  --vp-c-brand-soft: rgba(43, 212, 180, 0.14);
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: linear-gradient(120deg, #2bd4b4 20%, #4fa8e8);
+}
+
+.dark {
+  --vp-c-bg: #0b1114;
+  --vp-c-bg-alt: #0f171b;
+  --vp-c-bg-elv: #0f171b;
+  --vp-c-bg-soft: #131d22;
+  --vp-c-divider: #1c272d;
+  --vp-c-gutter: #1c272d;
+  --vp-c-text-1: #e6eef0;
+  --vp-c-text-2: #93a7af;
+  --vp-c-text-3: #7d939b;
+  --vp-c-brand-1: #5fe3c8;
+  --vp-c-brand-2: #2bd4b4;
+  --vp-c-brand-3: #2bd4b4;
+  --vp-button-brand-text: #04211c;
+  --vp-button-brand-hover-text: #04211c;
+  --vp-button-brand-active-text: #04211c;
+}
+
+.method {
+  display: inline-block;
+  min-width: 3.6em;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.8em;
+  font-weight: 600;
+  text-align: center;
+}
+.method.get { background: rgba(79, 168, 232, 0.18); color: #4fa8e8; }
+.method.post { background: rgba(43, 212, 180, 0.18); color: var(--vp-c-brand-1); }
+.method.delete { background: rgba(242, 137, 138, 0.18); color: #f2898a; }
+
+/* draw.io diagrams: full width, open full size on click. */
+.vp-doc a.diagram {
+  display: block;
+  margin: 16px 0 24px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.vp-doc a.diagram img {
+  display: block;
+  width: 100%;
+}
+.vp-doc a.diagram::after {
+  content: 'Open full size ↗';
+  display: block;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: var(--vp-c-text-3);
+  background: var(--vp-c-bg-alt);
+  text-align: right;
+}
