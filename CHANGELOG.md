@@ -1,3 +1,13 @@
+## 0.1.0-alpha.5 (2026-12-01)
+
+### 🩹 Fixes
+
+- **web:** run alpha web sessions without Turnstile, with tighter limits ([#62](https://github.com/Aja-s-Org/EchoForge/issues/62))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.4 (2026-12-01)
 
 ### 🚀 Features
