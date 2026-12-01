@@ -142,7 +142,10 @@ describe('WebSessionService', () => {
       UnauthorizedException,
     );
 
-    const tampered = `${header}.${payload}.${`${signature.slice(0, -1)}A`}`;
+    // Change the first character: all 6 of its bits are significant, unlike the
+    // last one, and the replacement always differs from the original.
+    const flipped = signature[0] === 'A' ? 'B' : 'A';
+    const tampered = `${header}.${payload}.${flipped}${signature.slice(1)}`;
     expect(service.verifyToken(tampered, 3600)).toBeNull();
   });
 
