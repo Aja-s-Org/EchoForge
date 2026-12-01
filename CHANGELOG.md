@@ -1,3 +1,13 @@
+## 0.1.0-alpha.8 (2026-12-01)
+
+### 🚀 Features
+
+- **web:** serve the web app from Firebase Hosting ([#59](https://github.com/Aja-s-Org/EchoForge/pull/59), [#66](https://github.com/Aja-s-Org/EchoForge/pull/66))
+
+### ❤️ Thank You
+
+- Aja Sharma
+
 ## 0.1.0-alpha.7 (2026-12-01)
 
 ### 🚀 Features
