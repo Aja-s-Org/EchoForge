@@ -13,6 +13,10 @@ terraform {
       source  = "hashicorp/google"
       version = "~> 5.0"
     }
+    google-beta = {
+      source  = "hashicorp/google-beta"
+      version = "~> 5.0"
+    }
     random = {
       source  = "hashicorp/random"
       version = "~> 3.0"
@@ -29,4 +33,10 @@ provider "google" {
     project    = "echoforge"
     managed-by = "terraform"
   }
+}
+
+# Firebase resources (hosting.tf) are only in the beta provider on 5.x.
+provider "google-beta" {
+  project = var.gcp_project_id
+  region  = var.gcp_region
 }

@@ -94,6 +94,29 @@ spend. To turn Turnstile on, add the secret version, set
 line. Without a signing key, `/api/web/*` returns 503; the API-key routes keep
 working either way.
 
+## Web app on Firebase Hosting (#59)
+
+The browser app (`apps/web`) is served at `https://<project>.web.app`
+(`terraform output web_url`). `hosting.tf` enables the Firebase APIs, adds
+Firebase to the project and creates the default Hosting site; the release
+build's `deploy-web` step uploads `dist/apps/web` with `firebase deploy`, after
+`terraform apply`. `firebase.json` at the repository root rewrites `/api/**` to
+the `echoforge-api` Cloud Run service, so the page and the API share one origin
+and no CORS is needed for API calls.
+
+Two settings in `terraform.tfvars` follow from that:
+
+- `api_trust_proxy_hops = 2`, because the rewrite adds a proxy hop in front of
+  Cloud Run. Without it, every visitor would share the Firebase proxy's address
+  for the per-IP session limit. A caller going straight to the `run.app` URL can
+  then put one made-up address in `X-Forwarded-For`; Turnstile (#62) is the
+  real defence against that.
+- `cors_origins` lists both Hosting domains, because the browser uploads samples
+  straight to the bucket.
+
+To redeploy only the site from a checkout of a release tag:
+`npx nx build web && npx firebase-tools deploy --only hosting --project <project>`.
+
 ## Job flow
 
 1. A public API request writes a job document to Firestore and publishes

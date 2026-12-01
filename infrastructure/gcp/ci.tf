@@ -48,6 +48,7 @@ locals {
     "roles/cloudbuild.connectionAdmin",      # link the GitHub repository to the connection
     "roles/cloudscheduler.admin",            # queue sweep scheduler job
     "roles/datastore.owner",                 # Firestore database and TTL field
+    "roles/firebase.admin",                  # add Firebase, Hosting site and `firebase deploy` (#59)
     "roles/iam.roleAdmin",                   # custom roles
     "roles/iam.serviceAccountAdmin",         # runtime service accounts and their IAM
     "roles/iam.serviceAccountUser",          # deploy services and jobs that run as them

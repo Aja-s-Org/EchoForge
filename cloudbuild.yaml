@@ -1,4 +1,4 @@
-# Release and deploy to GCP (#50).
+# Release and deploy to GCP (#50), including the web app on Firebase Hosting (#59).
 #
 # The Cloud Build trigger in infrastructure/gcp/ci.tf runs this on every
 # release tag (vX.Y.Z[-alpha.N]) that the release job in
@@ -47,7 +47,7 @@ steps:
       - _IMAGE_TAG=$_IMAGE_TAG
       - TAG_NAME=$TAG_NAME
 
-  # Compile the API and the pinned f5-tts wheel that the voice-inference image
+  # Compile the API, the web app (#59) and the pinned f5-tts wheel that the voice-inference image
   # installs. node:24 (Debian) has Python 3; pip builds the pure-Python wheel.
   - id: build-dist
     name: node:24-bookworm
@@ -57,7 +57,7 @@ steps:
       set -euo pipefail
       apt-get update -qq && apt-get install -y -qq --no-install-recommends python3-pip >/dev/null
       npm ci --no-audit --no-fund
-      PYTHON=python3 npx nx run-many -t build -p backend-api --skip-nx-cache
+      PYTHON=python3 npx nx run-many -t build -p backend-api web --skip-nx-cache
       PYTHON=python3 npx nx run voice-inference:build-f5-tts --skip-nx-cache
     env:
       - HUSKY=0
@@ -147,3 +147,16 @@ steps:
     name: hashicorp/terraform:1.9
     dir: infrastructure/gcp
     args: [apply, -input=false, -no-color, /workspace/tfplan]
+
+  # Upload the web app built in build-dist to Firebase Hosting (#59), after the
+  # apply so the site, its /api rewrite target and the bucket CORS origins
+  # exist. firebase-tools signs in as the build's service account.
+  - id: deploy-web
+    name: node:24-bookworm
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      test -f dist/apps/web/index.html
+      npx --yes firebase-tools@15.37.0 deploy --only hosting \
+        --project echoforge-494507 --non-interactive \
+        --message "$(cat /workspace/image_tag)"
