@@ -1,12 +1,9 @@
 name: Docs 📚
+# Publishes the docs site, with fresh test coverage, on every push to main.
 on:
   push:
     branches:
       - main
-    paths:
-      - 'docs/**'
-      - 'package-lock.json'
-      - '.github/workflows/docs.yml'
   workflow_dispatch:
 # One deploy at a time; a newer push replaces a queued one but never cancels a deploy in progress.
 concurrency:
@@ -22,7 +19,7 @@ jobs:
     # CI_ENABLED so the docs keep publishing while CI is off (see the docs' CI/CD page).
     if: ${{ vars.DOCS_ENABLED != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -31,9 +28,24 @@ jobs:
         with:
           node-version-file: .github/workflows/.node-version
           cache: 'npm'
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: apps/voice-inference/requirements-test.txt
       - uses: actions/configure-pages@v6
       - name: install
         run: npm ci
+      # A failing project leaves no report, and the Testing page shows it as missing;
+      # the site still publishes.
+      - name: coverage (TypeScript)
+        continue-on-error: true
+        run: npx nx run-many -t coverage --exclude docs
+      - name: coverage (Python)
+        continue-on-error: true
+        run: npx nx run voice-inference:coverage-python
+      - name: collect coverage
+        run: node docs/scripts/coverage-report.mjs
       - name: build
         run: npx vitepress build docs
       - uses: actions/upload-pages-artifact@v5

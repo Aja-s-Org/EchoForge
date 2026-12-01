@@ -284,8 +284,7 @@ Run `npm test` to see current statistics. Coverage reports are automatically pos
 
 ## 📝 Documentation
 
-- **[TEST_COVERAGE.md](./TEST_COVERAGE.md)** - Detailed coverage breakdown
-- **[TESTING_QUICK_START.md](./TESTING_QUICK_START.md)** - Quick reference guide
+- **[Testing and coverage](https://aja-s-org.github.io/EchoForge/contributing/testing)** - Test commands and live coverage
 - **[apps/backend-api/README.md](./apps/backend-api/README.md)** - API documentation
 - **[packages/storage-utils/README.md](./packages/storage-utils/README.md)** - Library documentation
 

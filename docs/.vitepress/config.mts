@@ -27,6 +27,7 @@ export default defineConfig({
         text: 'More',
         items: [
           { text: 'Performance', link: '/performance/' },
+          { text: 'Testing and coverage', link: '/contributing/testing' },
           { text: 'Contributing', link: '/contributing/releases' },
           { text: 'Design', link: '/design/' },
           { text: 'Changelog', link: `${repo}/blob/main/CHANGELOG.md` },
@@ -101,6 +102,7 @@ export default defineConfig({
         {
           text: 'Contributing',
           items: [
+            { text: 'Testing and coverage', link: '/contributing/testing' },
             { text: 'Releases', link: '/contributing/releases' },
             { text: 'CI/CD switches', link: '/contributing/ci-cd' },
             { text: 'This site', link: '/contributing/docs-site' },

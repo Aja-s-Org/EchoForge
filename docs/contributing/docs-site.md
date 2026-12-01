@@ -31,10 +31,10 @@ The diagrams use the brand colours from [Design](/design/#tokens): teal for comp
 
 ## Publishing
 
-A push to `main` that changes `docs/**` builds and deploys the site; it can also be run by hand from the Actions tab. Setting the repository variable `DOCS_ENABLED` to `false` stops it. The workflow doesn't depend on `CI_ENABLED`, so the docs keep publishing while CI is off.
+Every push to `main` builds and deploys the site, with fresh [test coverage](./testing); it can also be run by hand from the Actions tab. Setting the repository variable `DOCS_ENABLED` to `false` stops it. The workflow doesn't depend on `CI_ENABLED`, so the docs keep publishing while CI is off.
 
 GitHub Pages must be set to deploy from GitHub Actions (Settings › Pages › Source).
 
 ## Not on the site
 
-`TEST_COVERAGE.md`, `TESTING_QUICK_START.md` and `IMPLEMENTATION_SUMMARY.md` stay in the repository root for now.
+`IMPLEMENTATION_SUMMARY.md` stays in the repository root as historical notes.

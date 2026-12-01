@@ -58,3 +58,7 @@ vitest.config.*.timestamp*
 
 # VitePress
 docs/.vitepress/cache
+docs/public/coverage
+
+# coverage.py data
+.coverage

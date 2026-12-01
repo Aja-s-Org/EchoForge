@@ -21,6 +21,19 @@
         "cwd": "{workspaceRoot}"
       }
     },
+    "coverage-report": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "commands": [
+          "npx nx run-many -t coverage --exclude docs",
+          "npx nx run voice-inference:coverage-python",
+          "node docs/scripts/coverage-report.mjs"
+        ],
+        "parallel": false,
+        "cwd": "{workspaceRoot}"
+      }
+    },
     "preview": {
       "executor": "nx:run-commands",
       "continuous": true,
