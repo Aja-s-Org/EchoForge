@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EchoForge — clone a voice</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B1114}
+a{color:#5FE3C8}a:hover{color:#A6F3E3}
+button:focus-visible,a:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #5FE3C8;outline-offset:2px}
+</style>
+</head>
+<body>
+<div style="min-height: 100vh; background: #0B1114; color: #E6EEF0; font-family: Inter, system-ui, sans-serif; font-size: 15px; line-height: 1.5">
+
+  <!-- Header -->
+  <header style="border-bottom: 1px solid #1C272D; background: #0D1418">
+    <div style="max-width: 1200px; margin: 0 auto; padding: 16px 32px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between">
+      <a href="#" style="display: flex; gap: 12px; align-items: center; text-decoration: none; color: #E6EEF0">
+        <svg width="36" height="36" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <rect width="64" height="64" rx="16" fill="#0F1E22"/>
+          <path d="M6 32C11.5 50.67 13.5 50.67 19 32C24.5 13.33 26.5 13.33 32 32C37.5 50.67 39.5 50.67 45 32C50.5 13.33 52.5 13.33 58 32" stroke="#4FA8E8" stroke-width="3" stroke-linecap="round" opacity="0.75"/>
+          <path d="M9.25 26.06V37.94M12.5 19.4V44.6M15.75 27.05V36.95M22.25 24.08V39.92M25.5 25.7V38.3M28.75 22.6V41.4M35.25 25.07V38.93M38.5 18V46M41.75 26.55V37.45M48.25 23.58V40.42M51.5 25V39M54.75 24.57V39.43" stroke="#9FF0DF" stroke-width="2.2" stroke-linecap="round" opacity="0.6"/>
+          <path d="M6 32C11.5 13.33 13.5 13.33 19 32C24.5 50.67 26.5 50.67 32 32C37.5 13.33 39.5 13.33 45 32C50.5 50.67 52.5 50.67 58 32" stroke="#2BD4B4" stroke-width="3.2" stroke-linecap="round"/>
+        </svg>
+        <span style="font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 21px; letter-spacing: -0.01em">Echo<span style="color: #2BD4B4">Forge</span></span>
+      </a>
+      <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center">
+        <div style="display: flex; gap: 8px; align-items: center; padding: 6px 12px; border: 1px solid #22323A; border-radius: 999px; background: #111A1F; color: #A9BCC3; font-size: 13px">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M3 8h18"/></svg>
+          <span>This tab · 4 files</span>
+        </div>
+        <a href="#" style="font-size: 14px; text-decoration: none; padding: 10px 4px">API docs</a>
+      </div>
+    </div>
+  </header>
+
+  <main style="max-width: 1200px; margin: 0 auto; padding: 48px 32px 80px; display: flex; flex-direction: column; gap: 48px">
+
+    <!-- Upload panel -->
+    <section aria-labelledby="clone-title" style="display: flex; flex-direction: column; gap: 24px">
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <h1 id="clone-title" style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 1.1; letter-spacing: -0.02em">Clone a voice</h1>
+        <p style="margin: 0; color: #93A7AF; max-width: 640px">Upload a short recording of the voice, then type what it should say. Long scripts are split into parts and generated side by side.</p>
+      </div>
+
+      <div style="display: flex; flex-wrap: wrap; gap: 24px; padding: 24px; border: 1px solid #1C272D; border-radius: 20px; background: #0F171B">
+
+        <!-- Step 1: reference audio -->
+        <div style="flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+          <div style="display: flex; gap: 10px; align-items: center">
+            <span style="width: 24px; height: 24px; border-radius: 999px; background: #123631; color: #5FE3C8; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center">1</span>
+            <h2 style="margin: 0; font-size: 16px; font-weight: 600">Reference voice</h2>
+          </div>
+          <div style="flex: 1; min-height: 260px; border: 1.5px dashed #2A4A48; border-radius: 16px; background: #0C1417; display: flex; flex-direction: column; gap: 16px; align-items: center; justify-content: center; padding: 32px; text-align: center">
+            <div style="width: 56px; height: 56px; border-radius: 16px; background: #102A27; color: #2BD4B4; display: flex; align-items: center; justify-content: center">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="m6 10 6-6 6 6"/><path d="M4 20h16"/></svg>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 4px">
+              <p style="margin: 0; font-weight: 500">Drop an audio file here</p>
+              <p style="margin: 0; color: #7D939B; font-size: 13px">WAV, MP3 or M4A · one speaker · 5 to 30 seconds</p>
+            </div>
+            <button type="button" style="height: 48px; padding: 0 24px; border: 0; border-radius: 12px; background: #2BD4B4; color: #04211C; font: inherit; font-weight: 600; cursor: pointer; display: flex; gap: 8px; align-items: center">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+              Choose audio file
+            </button>
+            <button type="button" style="height: 44px; padding: 0 12px; border: 0; background: transparent; color: #5FE3C8; font: inherit; font-size: 14px; cursor: pointer; display: flex; gap: 6px; align-items: center">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4"/></svg>
+              or record from microphone
+            </button>
+          </div>
+        </div>
+
+        <!-- Step 2: script -->
+        <div style="flex: 1.3 1 440px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+          <div style="display: flex; gap: 10px; align-items: center">
+            <span style="width: 24px; height: 24px; border-radius: 999px; background: #123631; color: #5FE3C8; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center">2</span>
+            <label for="script" style="font-size: 16px; font-weight: 600">What should it say?</label>
+          </div>
+          <textarea id="script" placeholder="Paste or type the script…" style="flex: 1; min-height: 200px; resize: vertical; padding: 16px; border: 1px solid #22323A; border-radius: 16px; background: #0C1417; color: #E6EEF0; font: inherit; line-height: 1.6"></textarea>
+          <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between">
+            <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center">
+              <label for="lang" style="color: #93A7AF; font-size: 14px">Language</label>
+              <select id="lang" style="height: 44px; padding: 0 12px; border: 1px solid #22323A; border-radius: 10px; background: #111A1F; color: #E6EEF0; font: inherit">
+                <option>English</option>
+              </select>
+            </div>
+            <span style="color: #7D939B; font-size: 13px; font-family: 'JetBrains Mono', monospace">0 characters</span>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; padding-top: 4px">
+            <p style="margin: 0; color: #7D939B; font-size: 13px; display: flex; gap: 8px; align-items: center">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+              Time estimate appears when both steps are filled
+            </p>
+            <button type="button" disabled style="height: 52px; padding: 0 28px; border: 0; border-radius: 12px; background: #1A3A36; color: #6FA79C; font: inherit; font-weight: 600; cursor: not-allowed">Start cloning</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Files in this tab -->
+    <section aria-labelledby="files-title" style="display: flex; flex-direction: column; gap: 16px">
+      <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <h2 id="files-title" style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 24px">Your files in this tab</h2>
+          <p style="margin: 0; color: #7D939B; font-size: 13px">Only clones started from this browser tab are listed. Updates every few seconds.</p>
+        </div>
+        <div role="group" aria-label="Filter" style="display: flex; gap: 4px; padding: 4px; border: 1px solid #1C272D; border-radius: 12px; background: #0F171B">
+          <button type="button" aria-pressed="true" style="height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: #17262B; color: #E6EEF0; font: inherit; font-size: 13px; cursor: pointer">All 4</button>
+          <button type="button" aria-pressed="false" style="height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: transparent; color: #93A7AF; font: inherit; font-size: 13px; cursor: pointer">In progress 2</button>
+          <button type="button" aria-pressed="false" style="height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: transparent; color: #93A7AF; font: inherit; font-size: 13px; cursor: pointer">Ready 1</button>
+        </div>
+      </div>
+
+      <div style="border: 1px solid #1C272D; border-radius: 20px; background: #0F171B; overflow: hidden">
+
+        <!-- Row: generating, split -->
+        <a href="job-detail.html" style="display: flex; flex-wrap: wrap; gap: 20px; align-items: center; padding: 20px 24px; border-bottom: 1px solid #1A242A; text-decoration: none; color: inherit">
+          <div style="width: 44px; height: 44px; border-radius: 12px; background: #102A27; color: #2BD4B4; display: flex; align-items: center; justify-content: center; flex: none">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg>
+          </div>
+          <div style="flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+            <span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">“Chapter three. The harbour was quiet when…”</span>
+            <span style="color: #7D939B; font-size: 13px">Voice: narrator-sample.wav · 4,918 characters · split into 4 parts</span>
+          </div>
+          <div style="flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+            <div style="display: flex; justify-content: space-between; font-size: 13px">
+              <span style="color: #5FE3C8; font-weight: 500">Generating · 1 of 4 parts done</span>
+              <span style="color: #93A7AF">about 22 min left</span>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px">
+              <div style="height: 6px; border-radius: 3px; background: linear-gradient(90deg, #2BD4B4 87%, #1C2E33 87%)"></div>
+              <div style="height: 6px; border-radius: 3px; background: #2BD4B4"></div>
+              <div style="height: 6px; border-radius: 3px; background: linear-gradient(90deg, #2BD4B4 75%, #1C2E33 75%)"></div>
+              <div style="height: 6px; border-radius: 3px; background: linear-gradient(90deg, #2BD4B4 87%, #1C2E33 87%)"></div>
+            </div>
+          </div>
+          <span style="width: 120px; display: flex; justify-content: flex-end; color: #93A7AF; font-size: 14px">Details →</span>
+        </a>
+
+        <!-- Row: queued -->
+        <div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: center; padding: 20px 24px; border-bottom: 1px solid #1A242A">
+          <div style="width: 44px; height: 44px; border-radius: 12px; background: #2A2312; color: #E9B44C; display: flex; align-items: center; justify-content: center; flex: none">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          </div>
+          <div style="flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+            <span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">“Welcome to the show. Today we’re talking about…”</span>
+            <span style="color: #7D939B; font-size: 13px">Voice: host-intro.m4a · 640 characters</span>
+          </div>
+          <div style="flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+            <div style="display: flex; justify-content: space-between; font-size: 13px">
+              <span style="color: #E9B44C; font-weight: 500">Starting a worker</span>
+              <span style="color: #93A7AF">usually 3–5 min</span>
+            </div>
+            <div style="height: 6px; border-radius: 3px; background: repeating-linear-gradient(90deg, #3A3220 0 12px, #1C2E33 12px 24px)"></div>
+          </div>
+          <div style="width: 120px; display: flex; justify-content: flex-end">
+            <button type="button" aria-label="Copy job ID" style="width: 44px; height: 44px; border: 1px solid #22323A; border-radius: 10px; background: transparent; color: #93A7AF; cursor: pointer; display: flex; align-items: center; justify-content: center">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Row: completed -->
+        <div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: center; padding: 20px 24px; border-bottom: 1px solid #1A242A">
+          <div style="width: 44px; height: 44px; border-radius: 12px; background: #2BD4B4; color: #04211C; display: flex; align-items: center; justify-content: center; flex: none">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>
+          </div>
+          <div style="flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+            <span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">“Thanks for listening. New episodes every…”</span>
+            <span style="color: #7D939B; font-size: 13px">Voice: host-intro.m4a · 1:12 of audio</span>
+          </div>
+          <div style="flex: 1 1 280px; min-width: 0; display: flex; gap: 12px; align-items: center">
+            <button type="button" aria-label="Play" style="width: 44px; height: 44px; border: 0; border-radius: 999px; background: #17262B; color: #E6EEF0; cursor: pointer; display: flex; align-items: center; justify-content: center; flex: none">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
+            </button>
+            <svg viewBox="0 0 240 32" preserveAspectRatio="none" style="flex: 1; height: 32px; min-width: 0" aria-hidden="true">
+              <path d="M2 16v0M8 10v12M14 6v20M20 12v8M26 4v24M32 9v14M38 13v6M44 7v18M50 11v10M56 5v22M62 10v12M68 14v4M74 8v16M80 3v26M86 10v12M92 12v8M98 6v20M104 9v14M110 13v6M116 5v22M122 10v12M128 7v18M134 12v8M140 4v24M146 9v14M152 14v4M158 8v16M164 11v10M170 5v22M176 9v14M182 13v6M188 7v18M194 10v12M200 6v20M206 12v8M212 9v14M218 14v4M224 10v12M230 12v8M236 15v2" stroke="#2BD4B4" stroke-width="3" stroke-linecap="round" opacity="0.8"/>
+            </svg>
+            <span style="color: #93A7AF; font-size: 13px; font-family: 'JetBrains Mono', monospace">1:12</span>
+          </div>
+          <div style="width: 120px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end">
+            <button type="button" style="height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: #2BD4B4; color: #04211C; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; display: flex; gap: 6px; align-items: center">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12"/><path d="m6 10 6 6 6-6"/><path d="M4 20h16"/></svg>
+              WAV
+            </button>
+            <span style="color: #7D939B; font-size: 12px">kept for [RETENTION]</span>
+          </div>
+        </div>
+
+        <!-- Row: failed -->
+        <div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: center; padding: 20px 24px">
+          <div style="width: 44px; height: 44px; border-radius: 12px; background: #2E1719; color: #F2898A; display: flex; align-items: center; justify-content: center; flex: none">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/></svg>
+          </div>
+          <div style="flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+            <span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">“Big news: our spring range lands this…”</span>
+            <span style="color: #7D939B; font-size: 13px">Voice: promo-take2.mp3 · 310 characters</span>
+          </div>
+          <div style="flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+            <span style="color: #F2898A; font-size: 13px; font-weight: 500">Failed</span>
+            <span style="color: #93A7AF; font-size: 13px">The reference recording is under 5 seconds. Try a longer one.</span>
+          </div>
+          <div style="width: 120px; display: flex; justify-content: flex-end">
+            <button type="button" style="height: 44px; padding: 0 16px; border: 1px solid #2A4A48; border-radius: 10px; background: transparent; color: #5FE3C8; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer">Try again</button>
+          </div>
+        </div>
+      </div>
+
+      <p style="margin: 0; display: flex; gap: 8px; align-items: flex-start; color: #7D939B; font-size: 13px">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; margin-top: 2px"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+        This list lives in this tab only. Closing the tab clears it; download anything you want to keep first. Jobs already running still finish.
+      </p>
+    </section>
+  </main>
+</div>
+</body>
+</html>
