@@ -122,8 +122,29 @@ resource "google_cloud_run_v2_service" "api" {
         }
       }
       env {
+        name  = "WEB_SESSION_REQUIRE_TURNSTILE"
+        value = "true"
+      }
+      env {
+        name = "ECHOFORGE_API_KEYS"
+        value_source {
+          secret_key_ref {
+            secret  = var.api_keys_secret_id
+            version = "latest"
+          }
+        }
+      }
+      env {
+        name  = "TRUST_PROXY_HOPS"
+        value = tostring(var.trust_proxy_hops)
+      }
+      env {
         name  = "WEB_SESSION_TTL_SECONDS"
         value = tostring(var.web_session_ttl_seconds)
+      }
+      env {
+        name  = "WEB_SESSION_MAX_AGE_SECONDS"
+        value = tostring(var.web_session_max_age_seconds)
       }
       env {
         name  = "WEB_SESSION_REFRESH_GRACE_SECONDS"

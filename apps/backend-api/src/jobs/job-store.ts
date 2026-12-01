@@ -189,6 +189,28 @@ export interface CreateWebSessionInput extends WebSessionRecord {
   maxPerIp: number;
 }
 
+export interface RefreshWebSessionInput {
+  sessionId: string;
+  /** New token expiry, also stored on the session record. */
+  expiresAt: Date;
+  /** Refuse records that expired earlier than this. */
+  notBefore: Date;
+}
+
+/** Count and insert in one transaction so parallel clones cannot beat the cap. */
+export interface CreateWebSessionJobInput extends Omit<NewVoiceJob, 'webSessionId'> {
+  webSessionId: string;
+  maxActiveJobs: number;
+  maxClonesPerHour: number;
+  clonesSince: Date;
+  now?: Date;
+}
+
+export type CreateWebSessionJobResult =
+  | { outcome: 'created'; job: VoiceJob }
+  | { outcome: 'active-limit' }
+  | { outcome: 'hourly-limit' };
+
 export type DispatchOutcome =
   | 'reserved'
   | 'already-active'
@@ -242,6 +264,16 @@ export interface JobStore {
   countWebSessionsByIp(clientIp: string, since: Date): Promise<number>;
   /** Atomically reject or record a new session for an IP. */
   createWebSession(input: CreateWebSessionInput): Promise<boolean>;
+  /** Look up a session record before refreshing a token. */
+  getWebSession(sessionId: string): Promise<WebSessionRecord | null>;
+  /** Atomically extend a live session record, or return false if it is gone. */
+  refreshWebSession(input: RefreshWebSessionInput): Promise<boolean>;
+  /** Remove a session record (revocation and tests). */
+  deleteWebSession(sessionId: string): Promise<boolean>;
+  /** Atomically enforce both per-tab limits and create the job. */
+  createWebSessionJob(
+    input: CreateWebSessionJobInput,
+  ): Promise<CreateWebSessionJobResult>;
 
   /**
    * Atomically reserve a slot and move `queued` to `dispatched`. CPU and GPU
@@ -300,6 +332,26 @@ export function isRunningStatus(status: VoiceJobStatus): boolean {
 /** `queued` plus every active worker state; used by per-session caps (#58). */
 export function isWebJobActive(status: VoiceJobStatus): boolean {
   return status === 'queued' || isRunningStatus(status);
+}
+
+/** Shared by both stores so their atomic decisions cannot drift apart. */
+export function webSessionLimitOutcome(
+  jobs: VoiceJob[],
+  limits: {
+    maxActiveJobs: number;
+    maxClonesPerHour: number;
+    clonesSince: Date;
+  },
+): 'active-limit' | 'hourly-limit' | null {
+  let active = 0;
+  let recent = 0;
+  for (const job of jobs) {
+    if (isWebJobActive(job.status)) active += 1;
+    if (job.createdAt.getTime() >= limits.clonesSince.getTime()) recent += 1;
+  }
+  if (active >= limits.maxActiveJobs) return 'active-limit';
+  if (recent >= limits.maxClonesPerHour) return 'hourly-limit';
+  return null;
 }
 
 /** Generate the unguessable 32-hex ID the job endpoints validate. */
@@ -470,6 +522,39 @@ function cloneParts(
   return Object.fromEntries(
     Object.entries(parts).map(([key, part]) => [key, { ...part }])
   );
+}
+
+/** Build a job record once so the plain and rate-limited paths stay in sync. */
+export function makeVoiceJob(
+  input: NewVoiceJob,
+  options: { id?: string; now?: Date; ttlMs?: number } = {},
+): VoiceJob {
+  const now = options.now ?? new Date();
+  return {
+    voiceSampleFile: input.voiceSampleFile,
+    transcription: input.transcription,
+    sampleTranscript: input.sampleTranscript,
+    language: input.language,
+    speed: input.speed,
+    status: input.status ?? 'queued',
+    progress: input.progress ? { ...input.progress } : undefined,
+    backend: input.backend,
+    partTexts: input.partTexts ? [...input.partTexts] : undefined,
+    metadata: input.metadata ? { ...input.metadata } : undefined,
+    webSessionId: input.webSessionId,
+    executionName: input.executionName,
+    leaseUntil: input.leaseUntil ? new Date(input.leaseUntil) : undefined,
+    dispatchedAt: input.dispatchedAt ? new Date(input.dispatchedAt) : undefined,
+    heartbeatAt: input.heartbeatAt ? new Date(input.heartbeatAt) : undefined,
+    lastEventSeq: input.lastEventSeq,
+    lastQueuedPublishAt: input.lastQueuedPublishAt
+      ? new Date(input.lastQueuedPublishAt)
+      : undefined,
+    id: options.id ?? generateJobId(),
+    createdAt: now,
+    updatedAt: now,
+    expiresAt: new Date(now.getTime() + (options.ttlMs ?? VOICE_JOB_TTL_MS)),
+  };
 }
 
 /** Defensive copy so callers cannot mutate the stored job in place. */

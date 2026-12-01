@@ -17,6 +17,10 @@ import {
   JOB_SLOTS_DOCUMENT,
   WEB_SESSIONS_COLLECTION,
   CreateWebSessionInput,
+  CreateWebSessionJobInput,
+  CreateWebSessionJobResult,
+  RefreshWebSessionInput,
+  WebSessionRecord,
   ListJobsOptions,
   NewVoiceJob,
   VoiceJob,
@@ -33,10 +37,12 @@ import {
   eventTransition,
   filterAndPaginateJobs,
   generateJobId,
+  makeVoiceJob,
   isRunningStatus,
   isWebJobActive,
   isTerminalStatus,
   isWorkerActiveStatus,
+  webSessionLimitOutcome,
 } from './job-store';
 
 export interface FirestoreJobStoreOptions {
@@ -67,34 +73,10 @@ export class FirestoreJobStore implements JobStore {
   }
 
   async create(input: NewVoiceJob): Promise<VoiceJob> {
-    const now = new Date();
-    const job: VoiceJob = {
-      voiceSampleFile: input.voiceSampleFile,
-      transcription: input.transcription,
-      sampleTranscript: input.sampleTranscript,
-      language: input.language,
-      speed: input.speed,
-      status: input.status ?? 'queued',
-      progress: input.progress ? { ...input.progress } : undefined,
-      backend: input.backend,
-      partTexts: input.partTexts ? [...input.partTexts] : undefined,
-      metadata: input.metadata ? { ...input.metadata } : undefined,
-      webSessionId: input.webSessionId,
-      executionName: input.executionName,
-      leaseUntil: input.leaseUntil ? new Date(input.leaseUntil) : undefined,
-      dispatchedAt: input.dispatchedAt
-        ? new Date(input.dispatchedAt)
-        : undefined,
-      heartbeatAt: input.heartbeatAt ? new Date(input.heartbeatAt) : undefined,
-      lastEventSeq: input.lastEventSeq,
-      lastQueuedPublishAt: input.lastQueuedPublishAt
-        ? new Date(input.lastQueuedPublishAt)
-        : undefined,
+    const job = makeVoiceJob(input, {
       id: this.idGenerator(),
-      createdAt: now,
-      updatedAt: now,
-      expiresAt: new Date(now.getTime() + this.ttlMs),
-    };
+      ttlMs: this.ttlMs,
+    });
 
     await this.collection.doc(job.id).set(this.serializeDocument(job));
     // Never log the request text: a job ID is enough for troubleshooting.
@@ -238,6 +220,77 @@ export class FirestoreJobStore implements JobStore {
       });
       return true;
     });
+  }
+
+  async getWebSession(sessionId: string): Promise<WebSessionRecord | null> {
+    const snapshot = await this.webSessionsCollection.doc(sessionId).get();
+    return snapshot.exists ? this.deserializeWebSession(snapshot) : null;
+  }
+
+  async refreshWebSession(input: RefreshWebSessionInput): Promise<boolean> {
+    const ref = this.webSessionsCollection.doc(input.sessionId);
+    return this.firestore.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(ref);
+      if (!snapshot.exists) return false;
+      const record = this.deserializeWebSession(snapshot);
+      if (!record || record.expiresAt.getTime() < input.notBefore.getTime()) {
+        return false;
+      }
+      transaction.update(ref, {
+        expiresAt: Timestamp.fromDate(new Date(input.expiresAt)),
+      });
+      return true;
+    });
+  }
+
+  async deleteWebSession(sessionId: string): Promise<boolean> {
+    const ref = this.webSessionsCollection.doc(sessionId);
+    const snapshot = await ref.get();
+    if (!snapshot.exists) return false;
+    await ref.delete();
+    return true;
+  }
+
+  async createWebSessionJob(
+    input: CreateWebSessionJobInput,
+  ): Promise<CreateWebSessionJobResult> {
+    return this.firestore.runTransaction(async (transaction) => {
+      // One single-field query, with the time window filtered locally, avoids a
+      // composite index. Reading and writing in the same transaction makes the
+      // cap hold even when many tabs clone in parallel.
+      const snapshot = await transaction.get(
+        this.collection.where('webSessionId', '==', input.webSessionId),
+      );
+      const jobs = snapshot.docs.map((doc) => this.deserializeDocument(doc));
+      const outcome = webSessionLimitOutcome(jobs, input);
+      if (outcome) return { outcome };
+
+      const job = makeVoiceJob(input, {
+        id: this.idGenerator(),
+        ttlMs: this.ttlMs,
+        now: input.now,
+      });
+      transaction.set(this.collection.doc(job.id), this.serializeDocument(job));
+      return { outcome: 'created' as const, job };
+    });
+  }
+
+  private deserializeWebSession(snapshot: DocumentSnapshot): WebSessionRecord | null {
+    const data = snapshot.data() as Record<string, unknown> | undefined;
+    if (!data) return null;
+    const sessionId = data['sessionId'];
+    const clientIp = data['clientIp'];
+    const createdAt = this.asDate(data['createdAt']);
+    const expiresAt = this.asDate(data['expiresAt']);
+    if (
+      typeof sessionId !== 'string' ||
+      typeof clientIp !== 'string' ||
+      !createdAt ||
+      !expiresAt
+    ) {
+      return null;
+    }
+    return { sessionId, clientIp, createdAt, expiresAt };
   }
 
   async reserveDispatch(input: {

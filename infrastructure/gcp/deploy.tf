@@ -25,12 +25,16 @@ module "gcp_api" {
   voice_clone_transcribe_seconds = var.voice_clone_transcribe_seconds
 
   # Web sessions (#58): Cloud Run reads the secret versions through these IDs.
-  # The Turnstile env var is mounted only when a version was created.
+  # The Turnstile env var is mounted only once `turnstile_enabled` says a
+  # version was added; the API always requires Turnstile when deployed.
   web_session_signing_key_secret_id = google_secret_manager_secret.web_session_signing_key.id
-  turnstile_secret_key_secret_id    = var.turnstile_secret_key == "" ? "" : google_secret_manager_secret.turnstile_secret_key.id
+  turnstile_secret_key_secret_id    = var.turnstile_enabled ? google_secret_manager_secret.turnstile_secret_key.id : ""
+  api_keys_secret_id                = google_secret_manager_secret.api_keys.id
+  trust_proxy_hops                  = var.api_trust_proxy_hops
 
   web_session_ttl_seconds                 = var.web_session_ttl_seconds
   web_session_refresh_grace_seconds       = var.web_session_refresh_grace_seconds
+  web_session_max_age_seconds             = var.web_session_max_age_seconds
   web_session_max_active_jobs             = var.web_session_max_active_jobs
   web_session_max_clones_per_hour         = var.web_session_max_clones_per_hour
   web_session_max_creates_per_ip_per_hour = var.web_session_max_creates_per_ip_per_hour
@@ -40,10 +44,17 @@ module "gcp_api" {
   # A deploy must not start the API before its secrets and accessor grants exist.
   depends_on = [
     google_secret_manager_secret_version.web_session_signing_key,
-    google_secret_manager_secret_version.turnstile_secret_key,
+    google_secret_manager_secret_version.api_keys,
     google_secret_manager_secret_iam_member.api_web_session_signing_key_accessor,
     google_secret_manager_secret_iam_member.api_turnstile_secret_key_accessor,
+    google_secret_manager_secret_iam_member.api_keys_accessor,
   ]
+}
+
+output "service_api_key" {
+  description = "Generated service API key (sk_…), the first ECHOFORGE_API_KEYS version. Read with `terraform output -raw service_api_key`"
+  value       = local.generated_service_api_key
+  sensitive   = true
 }
 
 output "api_url" {

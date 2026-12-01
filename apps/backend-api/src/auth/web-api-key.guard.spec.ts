@@ -22,6 +22,10 @@ describe('WebApiKeyGuard', () => {
   beforeEach(async () => {
     vi.stubEnv('WEB_SESSION_SIGNING_KEY', 'w'.repeat(64));
     vi.stubEnv('TURNSTILE_SECRET_KEY', '');
+    vi.stubEnv(
+      'ECHOFORGE_API_KEYS',
+      'sk_test-api-key-1234, ek_external-key-1234,vc_voice-key-1234',
+    );
     sessions = new WebSessionService(new DatabaseService(new InMemoryJobStore()));
     guard = new WebApiKeyGuard(sessions);
     const session = await sessions.createSession(undefined, '10.0.0.1');
@@ -62,6 +66,12 @@ describe('WebApiKeyGuard', () => {
     ).toThrow(UnauthorizedException);
     expect(() =>
       guard.canActivate(context({ 'x-api-key': 'short' })),
+    ).toThrow(UnauthorizedException);
+  });
+
+  it('rejects a made-up key that only has a known prefix', () => {
+    expect(() =>
+      guard.canActivate(context({ 'x-api-key': 'sk_aaaaaaaaaa' })),
     ).toThrow(UnauthorizedException);
   });
 

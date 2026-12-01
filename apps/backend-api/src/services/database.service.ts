@@ -2,10 +2,14 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { JOB_STORE } from '../jobs/job-store.factory';
 import {
   CreateWebSessionInput,
+  CreateWebSessionJobInput,
+  CreateWebSessionJobResult,
   JobStore,
   ListJobsOptions as JobStoreListOptions,
   NewVoiceJob,
+  RefreshWebSessionInput,
   VoiceJob,
+  WebSessionRecord,
 } from '../jobs/job-store';
 
 /** Kept as an alias so existing callers do not need to change imports. */
@@ -65,6 +69,28 @@ export class DatabaseService {
 
   async createWebSession(input: CreateWebSessionInput): Promise<boolean> {
     return this.jobStore.createWebSession(input);
+  }
+
+  async getWebSession(sessionId: string): Promise<WebSessionRecord | null> {
+    return this.jobStore.getWebSession(sessionId);
+  }
+
+  async refreshWebSession(input: RefreshWebSessionInput): Promise<boolean> {
+    return this.jobStore.refreshWebSession(input);
+  }
+
+  async deleteWebSession(sessionId: string): Promise<boolean> {
+    return this.jobStore.deleteWebSession(sessionId);
+  }
+
+  async createWebSessionJob(
+    input: CreateWebSessionJobInput,
+  ): Promise<CreateWebSessionJobResult> {
+    const result = await this.jobStore.createWebSessionJob(input);
+    this.recordOperation('createWebSessionJob', result.outcome === 'created', 0, {
+      outcome: result.outcome,
+    });
+    return result;
   }
 
   /** Atomically reserve a job for one worker. False means another owner won. */

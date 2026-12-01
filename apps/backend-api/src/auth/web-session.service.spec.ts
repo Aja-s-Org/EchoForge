@@ -4,6 +4,7 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { createHmac } from 'crypto';
 import { WebSessionService } from './web-session.service';
 import { RateLimitException } from './rate-limit.exception';
 import { DatabaseService } from '../services/database.service';
@@ -13,13 +14,16 @@ const SIGNING_KEY = 'w'.repeat(64);
 
 describe('WebSessionService', () => {
   let service: WebSessionService;
+  let store: InMemoryJobStore;
 
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
     vi.stubEnv('WEB_SESSION_SIGNING_KEY', SIGNING_KEY);
     vi.stubEnv('TURNSTILE_SECRET_KEY', '');
-    service = new WebSessionService(new DatabaseService(new InMemoryJobStore()));
+    vi.stubEnv('WEB_SESSION_REQUIRE_TURNSTILE', '');
+    store = new InMemoryJobStore();
+    service = new WebSessionService(new DatabaseService(store));
   });
 
   afterEach(() => {
@@ -151,6 +155,58 @@ describe('WebSessionService', () => {
     await expect(service.refreshSession(session.token)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
+  });
+
+  it('keeps refreshing up to the maximum session age, then stops', async () => {
+    vi.stubEnv('WEB_SESSION_TTL_SECONDS', '3600');
+    vi.stubEnv('WEB_SESSION_MAX_AGE_SECONDS', '7200');
+    const session = await service.createSession(undefined, '10.0.0.1');
+    const sid = service.verifyToken(session.token)?.sid;
+
+    vi.advanceTimersByTime(3000 * 1000);
+    const first = await service.refreshSession(session.token);
+    expect(service.verifyToken(first.token)?.sid).toBe(sid);
+
+    vi.advanceTimersByTime(3000 * 1000);
+    const second = await service.refreshSession(first.token);
+    // Capped at creation + 7200 s, not 6000 + 3600 s.
+    expect(second.expiresAt).toBe('2026-01-01T02:00:00.000Z');
+
+    vi.advanceTimersByTime(1300 * 1000);
+    await expect(service.refreshSession(second.token)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+  });
+
+  it('refuses refresh once the session record is gone', async () => {
+    const session = await service.createSession(undefined, '10.0.0.1');
+    const sid = service.verifyToken(session.token)?.sid ?? '';
+    await store.deleteWebSession(sid);
+
+    await expect(service.refreshSession(session.token)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+  });
+
+  it('refuses to create sessions without Turnstile when it is required', async () => {
+    vi.stubEnv('WEB_SESSION_REQUIRE_TURNSTILE', 'true');
+
+    await expect(service.createSession('token', '10.0.0.1')).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+  });
+
+  it('rejects a signed token that has no maximum age claim', () => {
+    const encode = (value: unknown) =>
+      Buffer.from(JSON.stringify(value)).toString('base64url');
+    const header = encode({ alg: 'HS256', typ: 'JWT' });
+    const now = Math.floor(Date.now() / 1000);
+    const payload = encode({ sid: 'b'.repeat(32), iat: now, exp: now + 60 });
+    const signature = createHmac('sha256', SIGNING_KEY)
+      .update(`${header}.${payload}`)
+      .digest('base64url');
+
+    expect(service.verifyToken(`${header}.${payload}.${signature}`)).toBeNull();
   });
 
   it('limits sessions created from one IP per hour with Retry-After', async () => {

@@ -15,6 +15,10 @@ describe('AuthMiddleware', () => {
   beforeEach(async () => {
     vi.stubEnv('WEB_SESSION_SIGNING_KEY', 'w'.repeat(64));
     vi.stubEnv('TURNSTILE_SECRET_KEY', '');
+    vi.stubEnv(
+      'ECHOFORGE_API_KEYS',
+      'sk_live-api-key-1234,ek_external-key-1234,vc_browser-key-1234',
+    );
     const sessions = new WebSessionService(
       new DatabaseService(new InMemoryJobStore()),
     );
@@ -74,6 +78,36 @@ describe('AuthMiddleware', () => {
     request.headers.authorization = 'Bearer vc_browser-key-1234';
     middleware.use(request, response as unknown as Response, next);
     expect(next).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a forged key that only has a known prefix', () => {
+    request.headers['x-api-key'] = 'sk_aaaaaaaaaa';
+    middleware.use(request, response as unknown as Response, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(response.status).toHaveBeenCalledWith(401);
+    expect(response.json).toHaveBeenCalledWith({
+      status: 'error',
+      message: 'Invalid API key',
+    });
+  });
+
+  it('tries Authorization when x-api-key is invalid', () => {
+    request.headers['x-api-key'] = 'sk_stale-and-invalid';
+    request.headers.authorization = 'Bearer ek_external-key-1234';
+    middleware.use(request, response as unknown as Response, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(request.user).toMatchObject({ roles: ['external'] });
+  });
+
+  it('fails closed when no API keys are configured', () => {
+    vi.stubEnv('ECHOFORGE_API_KEYS', '');
+    request.headers['x-api-key'] = 'sk_live-api-key-1234';
+    middleware.use(request, response as unknown as Response, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(response.status).toHaveBeenCalledWith(401);
   });
 
   it('rejects a request with no credential', () => {

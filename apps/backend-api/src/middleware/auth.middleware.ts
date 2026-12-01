@@ -1,5 +1,6 @@
 import { ExecutionContext, Injectable, NestMiddleware, Logger } from '@nestjs/common';
 import { Request, Response, NextFunction } from 'express';
+import { validateApiKey } from '../config/api-key.config';
 
 export interface AuthenticatedRequest extends Request {
   user?: {
@@ -13,12 +14,7 @@ export interface AuthenticatedRequest extends Request {
 }
 
 /** API keys are still accepted with the legacy Authorization header forms. */
-export function validateApiKey(apiKey: string): boolean {
-  return (
-    apiKey.length > 10 &&
-    (apiKey.startsWith('sk_') || apiKey.startsWith('ek_') || apiKey.startsWith('vc_'))
-  );
-}
+export { validateApiKey };
 
 export function extractApiKeyUserInfo(apiKey: string): NonNullable<AuthenticatedRequest['user']> {
   if (apiKey.startsWith('sk_')) {
@@ -52,45 +48,40 @@ export class AuthMiddleware implements NestMiddleware {
   private readonly logger = new Logger(AuthMiddleware.name);
   
   use(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-    // x-api-key is accepted as well as the legacy Authorization forms. Web
-    // session JWTs only have the dedicated guard on the four browser routes.
+    // Try every supported header: a stale or forged x-api-key must not hide a
+    // valid key sent in Authorization. Web-only JWTs are handled by the
+    // dedicated guard on the four browser routes.
     const xApiKey = headerString(req.headers['x-api-key']);
     const authHeader = req.headers.authorization;
-    let apiKey: string | undefined;
-
-    if (xApiKey) {
-      apiKey = xApiKey;
-    } else if (authHeader) {
+    let authorizationKey: string | undefined;
+    if (authHeader) {
       const [scheme, token] = authHeader.split(' ');
       if (scheme && token && /^(Bearer|ApiKey)$/i.test(scheme)) {
-        apiKey = token;
+        authorizationKey = token;
       }
     }
+    const apiKey = [xApiKey, authorizationKey].find(
+      (candidate): candidate is string => !!candidate && validateApiKey(candidate),
+    );
 
     if (!apiKey) {
-      this.logger.warn(`Unauthorized access attempt to ${req.method} ${req.path} from IP: ${req.ip}`);
+      // A signed web token reaches this middleware on admin and convenience
+      // routes. It is deliberately not a credential there.
+      this.logger.warn(`Invalid API key attempt for ${req.method} ${req.path}`);
       // Keep the original message for a malformed Authorization header so API
       // clients that parse it still see the same response as before (#58).
+      const hasCredential = !!xApiKey || !!authorizationKey;
       const malformedAuthorization =
-        !xApiKey &&
+        !hasCredential &&
         authHeader !== undefined &&
         !/^(Bearer|ApiKey)\s+\S+/.test(authHeader);
       res.status(401).json({
         status: 'error',
-        message: malformedAuthorization
-          ? 'Invalid authorization header format. Expected: "Bearer <api-key>" or "ApiKey <api-key>"'
-          : 'Authentication required. Please provide an API key.',
-      });
-      return;
-    }
-
-    if (!validateApiKey(apiKey)) {
-      // A signed web token reaches this middleware on admin and convenience
-      // routes. It is deliberately not a credential there.
-      this.logger.warn(`Invalid API key attempt for ${req.method} ${req.path}`);
-      res.status(401).json({
-        status: 'error',
-        message: 'Invalid API key',
+        message: hasCredential
+          ? 'Invalid API key'
+          : malformedAuthorization
+            ? 'Invalid authorization header format. Expected: "Bearer <api-key>" or "ApiKey <api-key>"'
+            : 'Authentication required. Please provide an API key.',
       });
       return;
     }

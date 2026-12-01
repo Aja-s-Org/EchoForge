@@ -34,10 +34,12 @@ resource "google_secret_manager_secret_version" "web_session_signing_key" {
   secret_data = random_password.web_session_signing_key.result
 }
 
-# Cloudflare Turnstile verification is optional: with an empty root variable no
-# version exists and no TURNSTILE_SECRET_KEY env var is mounted. That is the
-# local-development case; production sets the sensitive root variable (for
-# example through TF_VAR_turnstile_secret_key, so it is never written to disk).
+# Cloudflare Turnstile. Terraform owns the secret but never its value, so a
+# release from Cloud Build cannot drop or overwrite it. Add the value once with
+#   gcloud secrets versions add <app>-turnstile-secret-key --data-file=-
+# then set turnstile_enabled = true to mount it. The deployed API always sets
+# WEB_SESSION_REQUIRE_TURNSTILE, so until then POST /api/web/session returns 503
+# instead of issuing sessions without a bot check.
 resource "google_secret_manager_secret" "turnstile_secret_key" {
   project   = var.gcp_project_id
   secret_id = "${var.app_name}-turnstile-secret-key"
@@ -49,10 +51,42 @@ resource "google_secret_manager_secret" "turnstile_secret_key" {
   depends_on = [google_project_service.secretmanager]
 }
 
-resource "google_secret_manager_secret_version" "turnstile_secret_key" {
-  count       = var.turnstile_secret_key == "" ? 0 : 1
-  secret      = google_secret_manager_secret.turnstile_secret_key.id
-  secret_data = var.turnstile_secret_key
+# API keys accepted by the API (ECHOFORGE_API_KEYS, comma-separated). Only keys
+# listed here work: a key prefix alone is no longer a credential. Terraform
+# creates the first version with one generated service key; add a version with
+# the full list to rotate or add keys:
+#   gcloud secrets versions add <app>-api-keys --data-file=-
+# Cloud Run reads "latest", and Terraform never touches later versions.
+resource "random_password" "service_api_key" {
+  length  = 40
+  special = false
+}
+
+locals {
+  generated_service_api_key = "sk_${random_password.service_api_key.result}"
+}
+
+resource "google_secret_manager_secret" "api_keys" {
+  project   = var.gcp_project_id
+  secret_id = "${var.app_name}-api-keys"
+
+  replication {
+    auto {}
+  }
+
+  depends_on = [google_project_service.secretmanager]
+}
+
+resource "google_secret_manager_secret_version" "api_keys" {
+  secret      = google_secret_manager_secret.api_keys.id
+  secret_data = local.generated_service_api_key
+}
+
+resource "google_secret_manager_secret_iam_member" "api_keys_accessor" {
+  project   = var.gcp_project_id
+  secret_id = google_secret_manager_secret.api_keys.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.backend_sa.email}"
 }
 
 # Only the API runtime identity can read either secret. Other service accounts

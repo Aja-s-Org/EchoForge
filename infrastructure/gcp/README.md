@@ -55,20 +55,35 @@ for the request/response flow.
 | Environment variable | Default | Source |
 |---|---|---|
 | `WEB_SESSION_SIGNING_KEY` | generated 64-character key | Secret Manager `<app_name>-web-session-signing-key`, version written from `random_password.web_session_signing_key` (no value in Git) |
-| `TURNSTILE_SECRET_KEY` | unset (Turnstile skipped, local dev only) | Secret Manager `<app_name>-turnstile-secret-key`, version created only from the sensitive root variable `turnstile_secret_key` |
+| `TURNSTILE_SECRET_KEY` | not mounted | Secret Manager `<app_name>-turnstile-secret-key`, version added by hand; mounted when `turnstile_enabled = true` |
+| `WEB_SESSION_REQUIRE_TURNSTILE` | `true` | Always set on the deployed API: without the Turnstile secret, `POST /api/web/session` returns 503 |
+| `ECHOFORGE_API_KEYS` | one generated `sk_…` key | Secret Manager `<app_name>-api-keys` (comma-separated); first version from `random_password.service_api_key`, later versions added by hand |
+| `TRUST_PROXY_HOPS` | `1` | `api_trust_proxy_hops`: 1 for Cloud Run alone, 2 behind a Firebase Hosting rewrite |
 | `WEB_SESSION_TTL_SECONDS` | `43200` (12 h) | `web_session_ttl_seconds` |
+| `WEB_SESSION_MAX_AGE_SECONDS` | `604800` (7 days) | `web_session_max_age_seconds` |
 | `WEB_SESSION_REFRESH_GRACE_SECONDS` | `3600` (1 h) | `web_session_refresh_grace_seconds` |
 | `WEB_SESSION_MAX_ACTIVE_JOBS` | `2` | `web_session_max_active_jobs` |
 | `WEB_SESSION_MAX_CLONES_PER_HOUR` | `10` | `web_session_max_clones_per_hour` |
 | `WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR` | `20` | `web_session_max_creates_per_ip_per_hour` |
 
-The generated signing key is stored in Terraform state as well as Secret
-Manager; the state bucket in `ci.tf` is private and versioned, so restrict
-access to it. Turnstile is optional: with `turnstile_secret_key` empty, no
-secret version is created and the env var is not mounted. Set it with
-`TF_VAR_turnstile_secret_key=<secret>` rather than in `terraform.tfvars` so the
-value is not written to disk or committed. Without a signing key, `/api/web/*`
-returns 503 while the API-key routes keep working.
+The generated signing key and service API key are stored in Terraform state as
+well as Secret Manager; the state bucket in `ci.tf` is private and versioned, so
+restrict access to it. Read the service key with
+`terraform output -raw service_api_key`.
+
+**API keys.** Only keys listed in `ECHOFORGE_API_KEYS` are accepted; a key
+prefix alone is not a credential, and with the variable empty every API key is
+rejected. To add or rotate keys, add a new version holding the whole list:
+`printf 'sk_one,ek_two' | gcloud secrets versions add <app_name>-api-keys --data-file=-`.
+Cloud Run reads `latest` when a new revision starts, so redeploy (or release) to
+pick it up.
+
+**Turnstile.** Terraform owns the secret but never its value, so release builds
+cannot drop it. Add the value once with
+`printf '<secret>' | gcloud secrets versions add <app_name>-turnstile-secret-key --data-file=-`,
+then set `turnstile_enabled = true`. Until then the deployed API refuses to
+create web sessions (503) rather than skip the bot check. Without a signing key,
+`/api/web/*` also returns 503; the API-key routes keep working either way.
 
 ## Job flow
 
@@ -358,12 +373,12 @@ Already done for `echoforge-494507`; for a new project:
    stages the models before the job uses them; no separate step is needed.
    The Artifact Registry repository `echoforge-repo` is not in Terraform and
    must exist.
-5. **Turnstile (optional).** The Secret Manager API and both secrets are created
-   by Terraform; the signing key needs no setup. To enable Turnstile, supply the
-   sensitive root variable (for example `TF_VAR_turnstile_secret_key=<secret>`
-   before a manual apply) so a secret version is created and mounted. Release
-   builds use the empty default and leave Turnstile off unless the build
-   environment supplies that variable.
+5. **Secrets.** The Secret Manager API and the secrets are created by
+   Terraform; the signing key and the first service API key need no setup.
+   Existing API clients need a key from `terraform output -raw service_api_key`
+   (or one added to `<app_name>-api-keys`). Web sessions stay off (503) until a
+   Turnstile version is added and `turnstile_enabled = true`, as described in
+   the web sessions section.
 
 ## Sizing and idle cost
 

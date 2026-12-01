@@ -23,7 +23,12 @@ import { DatabaseService, DatabaseVoiceCloningJob } from './database.service';
 import { MetricsService } from './metrics.service';
 import { CleanupService } from './cleanup.service';
 import { JobQueueService } from '../jobs/job-queue.service';
-import { VoiceJobPart, VoiceJobStatus } from '../jobs/job-store';
+import {
+  NewVoiceJob,
+  VoiceJob,
+  VoiceJobPart,
+  VoiceJobStatus,
+} from '../jobs/job-store';
 
 // Re-export database interfaces for backwards compatibility
 export type VoiceCloningJob = DatabaseVoiceCloningJob;
@@ -93,24 +98,8 @@ export class VoiceService {
         throw new NotFoundException(`Voice sample file not found: ${request.voiceSampleFile}`);
       }
 
-      const activeJobs =
-        await this.databaseService.countActiveWebSessionJobs(webSessionId);
-      if (activeJobs >= getWebSessionMaxActiveJobs()) {
-        throw new RateLimitException(
-          'Too many active clones for this web session. Wait for one to finish.',
-          60,
-        );
-      }
-
-      const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
-      const recentClones =
-        await this.databaseService.countWebSessionClones(webSessionId, hourAgo);
-      if (recentClones >= getWebSessionMaxClonesPerHour()) {
-        throw new RateLimitException(
-          'Too many clones for this web session. Try again later.',
-          3600,
-        );
-      }
+      // The caps are enforced atomically with the insert below; counting here
+      // would let parallel requests all pass before the first job exists.
     }
 
     if (request.transcription.length > 5000) {
@@ -156,17 +145,20 @@ export class VoiceService {
     const partTexts =
       route.parts > 1 ? splitText(request.transcription, route.parts) : undefined;
 
-    const job = await this.databaseService.createJob({
+    const newJob = {
       voiceSampleFile: request.voiceSampleFile,
       transcription: request.transcription,
       sampleTranscript: request.sampleTranscript?.trim() || undefined,
       language: request.language || 'en',
       speed: request.speed || 1.0,
-      status: 'queued',
+      status: 'queued' as const,
       ...(webSessionId ? { webSessionId } : {}),
       ...(route.backend === 'gpu' ? { backend: 'gpu' as const } : {}),
       ...(partTexts && partTexts.length > 1 ? { partTexts } : {}),
-    });
+    };
+    const job = webSessionId
+      ? await this.createWebSessionJob(newJob, webSessionId)
+      : await this.databaseService.createJob(newJob);
 
     // Publishing failure never reaches the client; the sweep retries it.
     const published = await this.queue.publishJob(job.id);
@@ -181,6 +173,34 @@ export class VoiceService {
       status: 'queued',
       estimatedTime: route.estimatedSeconds,
     };
+  }
+
+  /** Enforce both per-tab caps in the same store transaction as the insert. */
+  private async createWebSessionJob(
+    input: NewVoiceJob,
+    webSessionId: string,
+  ): Promise<VoiceJob> {
+    const result = await this.databaseService.createWebSessionJob({
+      ...input,
+      webSessionId,
+      maxActiveJobs: getWebSessionMaxActiveJobs(),
+      maxClonesPerHour: getWebSessionMaxClonesPerHour(),
+      clonesSince: new Date(Date.now() - 60 * 60 * 1000),
+    });
+
+    if (result.outcome === 'active-limit') {
+      throw new RateLimitException(
+        'Too many active clones for this web session. Wait for one to finish.',
+        60,
+      );
+    }
+    if (result.outcome === 'hourly-limit') {
+      throw new RateLimitException(
+        'Too many clones for this web session. Try again later.',
+        3600,
+      );
+    }
+    return result.job;
   }
 
   async getJobStatus(

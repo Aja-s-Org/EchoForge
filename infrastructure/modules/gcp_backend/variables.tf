@@ -110,6 +110,23 @@ variable "turnstile_secret_key_secret_id" {
   description = "Secret Manager secret holding TURNSTILE_SECRET_KEY; empty omits the env var (local dev / no version created)"
 }
 
+variable "api_keys_secret_id" {
+  type        = string
+  description = "Secret Manager secret holding ECHOFORGE_API_KEYS, the comma-separated accepted API keys"
+}
+
+variable "trust_proxy_hops" {
+  type        = number
+  default     = 1
+  description = "Proxies in front of the API that append X-Forwarded-For (TRUST_PROXY_HOPS)"
+}
+
+variable "web_session_max_age_seconds" {
+  type        = number
+  default     = 604800
+  description = "Longest a web session can be refreshed before the tab must start a new one"
+}
+
 variable "web_session_ttl_seconds" {
   type        = number
   default     = 43200
