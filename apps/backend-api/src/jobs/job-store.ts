@@ -60,6 +60,8 @@ export interface VoiceJobPart {
 
 export const JOB_SLOTS_COLLECTION = 'voice-job-slots';
 export const JOB_SLOTS_DOCUMENT = 'active';
+/** One document per browser tab session, used for per-IP creation limits (#58). */
+export const WEB_SESSIONS_COLLECTION = 'web-sessions';
 /**
  * CPU Cloud Run tasks at once. A clone is one task, or one task per part when
  * it is split (#52), so this should be at least the largest part count.
@@ -123,6 +125,8 @@ export interface VoiceJob {
   partOutputs?: Record<string, string>;
   /** Written by the worker: the part whose task joins the parts. */
   assembledBy?: number;
+  /** Browser tab that owns this job, when submitted with a web session (#58). */
+  webSessionId?: string;
   outputFile?: string;
   error?: string;
   metadata?: Record<string, unknown>;
@@ -152,6 +156,7 @@ export type NewVoiceJob = Pick<VoiceJob, 'voiceSampleFile' | 'transcription'> &
       | 'backend'
       | 'partTexts'
       | 'metadata'
+      | 'webSessionId'
       | 'executionName'
       | 'leaseUntil'
       | 'dispatchedAt'
@@ -163,10 +168,25 @@ export type NewVoiceJob = Pick<VoiceJob, 'voiceSampleFile' | 'transcription'> &
 
 export interface ListJobsOptions {
   status?: VoiceJobStatus;
+  webSessionId?: string;
   limit?: number;
   offset?: number;
   fromDate?: Date;
   toDate?: Date;
+}
+
+/** Record kept for one browser tab so session creation can be rate limited. */
+export interface WebSessionRecord {
+  sessionId: string;
+  clientIp: string;
+  createdAt: Date;
+  expiresAt: Date;
+}
+
+export interface CreateWebSessionInput extends WebSessionRecord {
+  /** Only sessions created at or after this time count towards the limit. */
+  rateLimitSince: Date;
+  maxPerIp: number;
 }
 
 export type DispatchOutcome =
@@ -213,6 +233,15 @@ export interface JobStore {
   delete(jobId: string): Promise<boolean>;
   list(options?: ListJobsOptions): Promise<VoiceJob[]>;
   countRunning(): Promise<number>;
+
+  /** Queued or running jobs owned by one browser tab (#58). */
+  countActiveWebSessionJobs(webSessionId: string): Promise<number>;
+  /** Jobs a tab created at or after `since` (#58). */
+  countWebSessionClones(webSessionId: string, since: Date): Promise<number>;
+  /** Count recent sessions from one IP; kept behind the store for AWS ports. */
+  countWebSessionsByIp(clientIp: string, since: Date): Promise<number>;
+  /** Atomically reject or record a new session for an IP. */
+  createWebSession(input: CreateWebSessionInput): Promise<boolean>;
 
   /**
    * Atomically reserve a slot and move `queued` to `dispatched`. CPU and GPU
@@ -266,6 +295,11 @@ const ACTIVE_STATUSES = new Set<VoiceJobStatus>([
 
 export function isRunningStatus(status: VoiceJobStatus): boolean {
   return ACTIVE_STATUSES.has(status);
+}
+
+/** `queued` plus every active worker state; used by per-session caps (#58). */
+export function isWebJobActive(status: VoiceJobStatus): boolean {
+  return status === 'queued' || isRunningStatus(status);
 }
 
 /** Generate the unguessable 32-hex ID the job endpoints validate. */
@@ -470,6 +504,10 @@ export function filterAndPaginateJobs(
 
   if (options.status) {
     result = result.filter((job) => job.status === options.status);
+  }
+
+  if (options.webSessionId) {
+    result = result.filter((job) => job.webSessionId === options.webSessionId);
   }
 
   if (options.fromDate) {

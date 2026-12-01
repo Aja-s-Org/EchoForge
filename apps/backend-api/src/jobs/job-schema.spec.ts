@@ -133,6 +133,17 @@ describe('shared job schema', () => {
     expect(validate(schema, toJsonJob(job))).toEqual([]);
   });
 
+  it('accepts a web-session job (#58)', async () => {
+    const store = new InMemoryJobStore();
+    const job = await store.create({
+      voiceSampleFile: `uploads/${'a'.repeat(32)}/123-audio.wav`,
+      transcription: 'Hello, this is a test.',
+      webSessionId: 'a'.repeat(32),
+    });
+
+    expect(validate(schema, toJsonJob(job))).toEqual([]);
+  });
+
   it('rejects a job without an expiry', async () => {
     const store = new InMemoryJobStore();
     const job = await store.create({

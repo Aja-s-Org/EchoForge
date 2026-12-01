@@ -14,6 +14,10 @@ public API only handles requests and Firestore state, so it can scale to zero.
 | `google_storage_bucket.samples` | Uploaded voice samples and generated audio (deleted after 1 day) |
 | `google_storage_bucket.models` | Model files each job copies at startup |
 | `google_storage_bucket.tf_state` | Terraform state (versioned, locked by the GCS backend) |
+| `google_firestore_field.web_sessions_ttl` | Expires per-tab session records after the token's `expiresAt` ([Browser web sessions](#browser-web-sessions-58)) |
+| `google_secret_manager_secret` / `google_secret_manager_secret_version` | Web-session signing key and optional Turnstile secret, injected into Cloud Run as plain env vars ([Browser web sessions](#browser-web-sessions-58)) |
+| `random_password.web_session_signing_key` | Generates the 64-character signing key; the value is only in Secret Manager and Terraform state, never in Git |
+| `google_secret_manager_secret_iam_member` | `roles/secretmanager.secretAccessor` on each secret, granted only to the API service account |
 | `google_cloudbuild_trigger.release_deploy` | Builds and deploys every release tag as `echoforge-deploy-sa` ([Release and deploy](#release-and-deploy-50)) |
 | `gpu.tf` and `scripts/vertex-gpu-endpoint.sh` | Optional Vertex AI L4 endpoint for long clones, off by default; see [GPU clones](#gpu-clones-on-vertex-ai-52) |
 
@@ -37,6 +41,34 @@ The samples bucket CORS is controlled by `cors_origins` (default
 `x-goog-content-length-range`. The shared sample limit is
 `voice_sample_max_bytes` (default `52428800`); it is passed to both the API and
 the Cloud Run job as `VOICE_SAMPLE_MAX_BYTES`. Set both variables in `terraform.tfvars` for production.
+
+## Browser web sessions (#58)
+
+A browser tab gets a short-lived token from `POST /api/web/session` instead of
+holding the API key. The API reads the two secret values and seven limits as
+ordinary environment variables; Cloud Run resolves the secrets through the API
+service account's `roles/secretmanager.secretAccessor` grant, so the container
+uses no cloud SDK. See
+[`apps/backend-api/VOICE_CLONING_API.md`](../../apps/backend-api/VOICE_CLONING_API.md)
+for the request/response flow.
+
+| Environment variable | Default | Source |
+|---|---|---|
+| `WEB_SESSION_SIGNING_KEY` | generated 64-character key | Secret Manager `<app_name>-web-session-signing-key`, version written from `random_password.web_session_signing_key` (no value in Git) |
+| `TURNSTILE_SECRET_KEY` | unset (Turnstile skipped, local dev only) | Secret Manager `<app_name>-turnstile-secret-key`, version created only from the sensitive root variable `turnstile_secret_key` |
+| `WEB_SESSION_TTL_SECONDS` | `43200` (12 h) | `web_session_ttl_seconds` |
+| `WEB_SESSION_REFRESH_GRACE_SECONDS` | `3600` (1 h) | `web_session_refresh_grace_seconds` |
+| `WEB_SESSION_MAX_ACTIVE_JOBS` | `2` | `web_session_max_active_jobs` |
+| `WEB_SESSION_MAX_CLONES_PER_HOUR` | `10` | `web_session_max_clones_per_hour` |
+| `WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR` | `20` | `web_session_max_creates_per_ip_per_hour` |
+
+The generated signing key is stored in Terraform state as well as Secret
+Manager; the state bucket in `ci.tf` is private and versioned, so restrict
+access to it. Turnstile is optional: with `turnstile_secret_key` empty, no
+secret version is created and the env var is not mounted. Set it with
+`TF_VAR_turnstile_secret_key=<secret>` rather than in `terraform.tfvars` so the
+value is not written to disk or committed. Without a signing key, `/api/web/*`
+returns 503 while the API-key routes keep working.
 
 ## Job flow
 
@@ -297,7 +329,8 @@ step. The old prefix stays until it's deleted by hand.
 ### Deploy service account
 
 `echoforge-deploy-sa` (`ci.tf`) holds the roles Terraform needs to manage this
-configuration, including project IAM, service accounts and custom roles. That
+configuration, including project IAM, service accounts, custom roles and Secret
+Manager secrets/versions with their IAM (`roles/secretmanager.admin`). That
 makes it effectively a project admin: only the trigger and maintainers use it,
 and no key exists for it. GitHub Actions doesn't call GCP at all (Cloud Build
 reads the repository through its own GitHub connection), so no Workload
@@ -325,6 +358,12 @@ Already done for `echoforge-494507`; for a new project:
    stages the models before the job uses them; no separate step is needed.
    The Artifact Registry repository `echoforge-repo` is not in Terraform and
    must exist.
+5. **Turnstile (optional).** The Secret Manager API and both secrets are created
+   by Terraform; the signing key needs no setup. To enable Turnstile, supply the
+   sensitive root variable (for example `TF_VAR_turnstile_secret_key=<secret>`
+   before a manual apply) so a secret version is created and mounted. Release
+   builds use the empty default and leave Turnstile off unless the build
+   environment supplies that variable.
 
 ## Sizing and idle cost
 

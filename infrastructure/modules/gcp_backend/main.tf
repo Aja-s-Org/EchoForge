@@ -96,6 +96,52 @@ resource "google_cloud_run_v2_service" "api" {
         name  = "INTERNAL_SERVICE_ACCOUNTS"
         value = var.internal_service_accounts
       }
+
+      # Web sessions (#58). Cloud Run resolves both secrets through the API
+      # service account's secretAccessor grant; the container only sees plain
+      # environment variables. Turnstile is mounted only when a version exists.
+      env {
+        name = "WEB_SESSION_SIGNING_KEY"
+        value_source {
+          secret_key_ref {
+            secret  = var.web_session_signing_key_secret_id
+            version = "latest"
+          }
+        }
+      }
+      dynamic "env" {
+        for_each = var.turnstile_secret_key_secret_id == "" ? [] : [var.turnstile_secret_key_secret_id]
+        content {
+          name = "TURNSTILE_SECRET_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = env.value
+              version = "latest"
+            }
+          }
+        }
+      }
+      env {
+        name  = "WEB_SESSION_TTL_SECONDS"
+        value = tostring(var.web_session_ttl_seconds)
+      }
+      env {
+        name  = "WEB_SESSION_REFRESH_GRACE_SECONDS"
+        value = tostring(var.web_session_refresh_grace_seconds)
+      }
+      env {
+        name  = "WEB_SESSION_MAX_ACTIVE_JOBS"
+        value = tostring(var.web_session_max_active_jobs)
+      }
+      env {
+        name  = "WEB_SESSION_MAX_CLONES_PER_HOUR"
+        value = tostring(var.web_session_max_clones_per_hour)
+      }
+      env {
+        name  = "WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR"
+        value = tostring(var.web_session_max_creates_per_ip_per_hour)
+      }
+
       # Optional settings, such as GPU routing (#52). Last, so adding or
       # removing them doesn't reorder the variables above.
       dynamic "env" {

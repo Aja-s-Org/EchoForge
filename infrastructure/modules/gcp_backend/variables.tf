@@ -96,3 +96,46 @@ variable "extra_env" {
   default     = {}
   description = "Additional environment variables for the API, such as GPU routing settings (#52)"
 }
+
+# Web sessions (#58): Secret Manager IDs are injected as plain env vars by
+# Cloud Run; the limits are ordinary env values consumed by the API.
+variable "web_session_signing_key_secret_id" {
+  type        = string
+  description = "Secret Manager secret holding WEB_SESSION_SIGNING_KEY"
+}
+
+variable "turnstile_secret_key_secret_id" {
+  type        = string
+  default     = ""
+  description = "Secret Manager secret holding TURNSTILE_SECRET_KEY; empty omits the env var (local dev / no version created)"
+}
+
+variable "web_session_ttl_seconds" {
+  type        = number
+  default     = 43200
+  description = "Lifetime of a browser web-session token in seconds"
+}
+
+variable "web_session_refresh_grace_seconds" {
+  type        = number
+  default     = 3600
+  description = "Seconds after expiry during which a web-session token can still be refreshed"
+}
+
+variable "web_session_max_active_jobs" {
+  type        = number
+  default     = 2
+  description = "Maximum queued or running jobs per browser web session"
+}
+
+variable "web_session_max_clones_per_hour" {
+  type        = number
+  default     = 10
+  description = "Maximum clone requests per browser web session per hour"
+}
+
+variable "web_session_max_creates_per_ip_per_hour" {
+  type        = number
+  default     = 20
+  description = "Maximum web sessions created per client IP per hour"
+}

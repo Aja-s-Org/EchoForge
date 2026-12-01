@@ -30,3 +30,14 @@ resource "google_firestore_field" "voice_jobs_ttl" {
   # An empty block enables TTL on the configured field.
   ttl_config {}
 }
+
+# Per-IP session records (#58) only need to live until the token expires; TTL
+# keeps the collection from growing forever and the counters cheap to query.
+resource "google_firestore_field" "web_sessions_ttl" {
+  project    = var.gcp_project_id
+  database   = google_firestore_database.voice_jobs.name
+  collection = "web-sessions"
+  field      = "expiresAt"
+
+  ttl_config {}
+}

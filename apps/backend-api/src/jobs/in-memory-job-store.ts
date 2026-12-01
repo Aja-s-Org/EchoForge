@@ -9,6 +9,8 @@ import {
   EventApplication,
   SweepCandidates,
   SweepCutoffs,
+  CreateWebSessionInput,
+  WebSessionRecord,
   VOICE_JOB_TTL_MS,
   DEFAULT_VOICE_GPU_MAX_CONCURRENT,
   claimTransition,
@@ -20,6 +22,7 @@ import {
   filterAndPaginateJobs,
   generateJobId,
   isRunningStatus,
+  isWebJobActive,
   isTerminalStatus,
   isWorkerActiveStatus,
 } from './job-store';
@@ -28,6 +31,7 @@ import {
 export class InMemoryJobStore implements JobStore {
   private readonly jobs = new Map<string, VoiceJob>();
   private readonly slots = new Map<string, JobSlot>();
+  private readonly webSessions = new Map<string, WebSessionRecord>();
 
   constructor(
     private readonly options: {
@@ -49,6 +53,7 @@ export class InMemoryJobStore implements JobStore {
       backend: input.backend,
       partTexts: input.partTexts ? [...input.partTexts] : undefined,
       metadata: input.metadata ? { ...input.metadata } : undefined,
+      webSessionId: input.webSessionId,
       executionName: input.executionName,
       leaseUntil: input.leaseUntil ? new Date(input.leaseUntil) : undefined,
       dispatchedAt: input.dispatchedAt
@@ -129,6 +134,58 @@ export class InMemoryJobStore implements JobStore {
       }
     }
     return count;
+  }
+
+  async countActiveWebSessionJobs(webSessionId: string): Promise<number> {
+    let count = 0;
+    for (const job of this.jobs.values()) {
+      if (job.webSessionId === webSessionId && isWebJobActive(job.status)) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  async countWebSessionClones(webSessionId: string, since: Date): Promise<number> {
+    let count = 0;
+    for (const job of this.jobs.values()) {
+      if (
+        job.webSessionId === webSessionId &&
+        job.createdAt.getTime() >= since.getTime()
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  async countWebSessionsByIp(clientIp: string, since: Date): Promise<number> {
+    let count = 0;
+    for (const record of this.webSessions.values()) {
+      if (
+        record.clientIp === clientIp &&
+        record.createdAt.getTime() >= since.getTime()
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  async createWebSession(input: CreateWebSessionInput): Promise<boolean> {
+    if (
+      (await this.countWebSessionsByIp(input.clientIp, input.rateLimitSince)) >=
+      input.maxPerIp
+    ) {
+      return false;
+    }
+    this.webSessions.set(input.sessionId, {
+      sessionId: input.sessionId,
+      clientIp: input.clientIp,
+      createdAt: new Date(input.createdAt),
+      expiresAt: new Date(input.expiresAt),
+    });
+    return true;
   }
 
   async reserveDispatch(input: {

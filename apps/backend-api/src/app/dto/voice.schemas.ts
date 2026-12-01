@@ -4,6 +4,9 @@ import {
   isAllowedAudioContentType,
 } from '../../config/voice-constants';
 
+/** Plain API-key uploads and per-session web uploads (#58). */
+export const UPLOAD_KEY_PATTERN = /^uploads\/(?:[a-f0-9]{32}\/)?\d+-[^/\0]+$/;
+
 export const RequestUploadSchema = z.object({
   fileName: z
     .string({ required_error: 'fileName is required' })
@@ -35,7 +38,7 @@ export const ProcessVoiceSchema = z.object({
     .string({ required_error: 'fileName is required' })
     .min(1, 'fileName must not be empty')
     .regex(
-      /^uploads\/\d+-[^/\0]+$/,
+      UPLOAD_KEY_PATTERN,
       'fileName must be a valid upload key (e.g. uploads/1234567890-audio.wav)',
     ),
 });

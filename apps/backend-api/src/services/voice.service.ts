@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Injectable,
   Logger,
+  NotFoundException,
   PayloadTooLargeException,
   ServiceUnavailableException,
   UnprocessableEntityException,
@@ -12,6 +13,11 @@ import {
 } from '../config/voice-constants';
 import { routeClone } from '../config/clone-estimate';
 import { splitText } from '../config/text-split';
+import {
+  getWebSessionMaxActiveJobs,
+  getWebSessionMaxClonesPerHour,
+} from '../config/web-session.config';
+import { RateLimitException } from '../auth/rate-limit.exception';
 import { StorageService } from './storage.service';
 import { DatabaseService, DatabaseVoiceCloningJob } from './database.service';
 import { MetricsService } from './metrics.service';
@@ -75,7 +81,38 @@ export class VoiceService {
     private readonly queue: JobQueueService
   ) {}
 
-  async cloneVoice(request: CloneVoiceRequest, clientIp?: string): Promise<CloneVoiceResponse> {
+  async cloneVoice(
+    request: CloneVoiceRequest,
+    clientIp?: string,
+    webSessionId?: string,
+  ): Promise<CloneVoiceResponse> {
+    if (webSessionId) {
+      const expectedPrefix = `uploads/${webSessionId}/`;
+      if (!request.voiceSampleFile.startsWith(expectedPrefix)) {
+        // Never reveal whether another tab's object exists.
+        throw new NotFoundException(`Voice sample file not found: ${request.voiceSampleFile}`);
+      }
+
+      const activeJobs =
+        await this.databaseService.countActiveWebSessionJobs(webSessionId);
+      if (activeJobs >= getWebSessionMaxActiveJobs()) {
+        throw new RateLimitException(
+          'Too many active clones for this web session. Wait for one to finish.',
+          60,
+        );
+      }
+
+      const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
+      const recentClones =
+        await this.databaseService.countWebSessionClones(webSessionId, hourAgo);
+      if (recentClones >= getWebSessionMaxClonesPerHour()) {
+        throw new RateLimitException(
+          'Too many clones for this web session. Try again later.',
+          3600,
+        );
+      }
+    }
+
     if (request.transcription.length > 5000) {
       throw new BadRequestException('transcription must be 5000 characters or fewer');
     }
@@ -126,6 +163,7 @@ export class VoiceService {
       language: request.language || 'en',
       speed: request.speed || 1.0,
       status: 'queued',
+      ...(webSessionId ? { webSessionId } : {}),
       ...(route.backend === 'gpu' ? { backend: 'gpu' as const } : {}),
       ...(partTexts && partTexts.length > 1 ? { partTexts } : {}),
     });
@@ -145,10 +183,13 @@ export class VoiceService {
     };
   }
 
-  async getJobStatus(jobId: string): Promise<JobStatusResponse> {
+  async getJobStatus(
+    jobId: string,
+    webSessionId?: string,
+  ): Promise<JobStatusResponse> {
     const job = await this.databaseService.getJob(jobId);
-    if (!job) {
-      throw new Error(`Job not found: ${jobId}`);
+    if (!job || (webSessionId && job.webSessionId !== webSessionId)) {
+      throw new NotFoundException(`Job not found: ${jobId}`);
     }
 
     let download: ResultDownload | undefined;
@@ -179,10 +220,13 @@ export class VoiceService {
     };
   }
 
-  async getResultDownload(jobId: string): Promise<ResultDownload> {
+  async getResultDownload(
+    jobId: string,
+    webSessionId?: string,
+  ): Promise<ResultDownload> {
     const job = await this.databaseService.getJob(jobId);
-    if (!job) {
-      throw new Error(`Job not found: ${jobId}`);
+    if (!job || (webSessionId && job.webSessionId !== webSessionId)) {
+      throw new NotFoundException(`Job not found: ${jobId}`);
     }
 
     if (job.status !== 'completed' || !job.outputFile) {
