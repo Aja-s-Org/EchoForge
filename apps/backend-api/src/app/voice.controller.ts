@@ -15,16 +15,10 @@ import {
   Req,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { WebApiKeyGuard } from '../auth/web-api-key.guard';
 import { ErrorHandlerService } from '../services/error-handler.service';
 import { StorageService } from '../services/storage.service';
-// Note: In a real implementation, we would install @types/express
-// For now, we'll declare the minimal types we need
-interface Request {
-  ip?: string;
-  connection: {
-    remoteAddress?: string;
-  };
-}
+import { AuthenticatedRequest } from '../middleware/auth.middleware';
 
 interface MulterFile {
   fieldname: string;
@@ -68,8 +62,12 @@ export class VoiceController {
 
   @Post('clone')
   @HttpCode(202)
+  @UseGuards(WebApiKeyGuard)
   @UsePipes(new ZodValidationPipe(CloneVoiceSchema))
-  async cloneVoice(@Body() body: CloneVoiceDto, @Req() req: Request): Promise<CloneVoiceResponse> {
+  async cloneVoice(
+    @Body() body: CloneVoiceDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<CloneVoiceResponse> {
     try {
       const request: CloneVoiceRequest = {
         voiceSampleFile: body.voiceSampleFile,
@@ -82,7 +80,10 @@ export class VoiceController {
       // Get client IP for rate limiting
       const clientIp = req.ip || req.connection.remoteAddress;
 
-      return await this.voiceService.cloneVoice(request, clientIp);
+      const sessionId = req.user?.webSessionId;
+      return sessionId
+        ? await this.voiceService.cloneVoice(request, clientIp, sessionId)
+        : await this.voiceService.cloneVoice(request, clientIp);
     } catch (error) {
       if (error instanceof HttpException) {
         throw error;
@@ -104,11 +105,21 @@ export class VoiceController {
 
   @Get('jobs/:jobId')
   @HttpCode(200)
+  @UseGuards(WebApiKeyGuard)
   @UsePipes(new ZodValidationPipe(JobStatusSchema))
-  async getJobStatus(@Param() params: JobStatusDto): Promise<JobStatusResponse> {
+  async getJobStatus(
+    @Param() params: JobStatusDto,
+    @Req() req?: AuthenticatedRequest,
+  ): Promise<JobStatusResponse> {
     try {
-      return await this.voiceService.getJobStatus(params.jobId);
+      const sessionId = req?.user?.webSessionId;
+      return sessionId
+        ? await this.voiceService.getJobStatus(params.jobId, sessionId)
+        : await this.voiceService.getJobStatus(params.jobId);
     } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
       // Use error handler service for consistent error handling
       throw this.errorHandler.createHttpException(error, {
         endpoint: 'getJobStatus',
@@ -119,10 +130,17 @@ export class VoiceController {
 
   @Get('results/:jobId')
   @HttpCode(200)
+  @UseGuards(WebApiKeyGuard)
   @UsePipes(new ZodValidationPipe(DownloadResultSchema))
-  async downloadResult(@Param() params: DownloadResultDto): Promise<ResultDownload> {
+  async downloadResult(
+    @Param() params: DownloadResultDto,
+    @Req() req?: AuthenticatedRequest,
+  ): Promise<ResultDownload> {
     try {
-      return await this.voiceService.getResultDownload(params.jobId);
+      const sessionId = req?.user?.webSessionId;
+      return sessionId
+        ? await this.voiceService.getResultDownload(params.jobId, sessionId)
+        : await this.voiceService.getResultDownload(params.jobId);
     } catch (error) {
       // Explicit HTTP errors (e.g. a transient signing 503) already have the
       // right status; the generic handler would misclassify them.
@@ -145,7 +163,7 @@ export class VoiceController {
   async cloneWithUpload(
     @UploadedFile() file: MulterFile,
     @Body(new ZodValidationPipe(UploadAndCloneSchema)) body: UploadAndCloneDto,
-    @Req() req: Request,
+    @Req() req: AuthenticatedRequest,
   ): Promise<CloneVoiceResponse> {
     try {
       // Validate the uploaded file

@@ -87,6 +87,24 @@ describe('StorageService', () => {
       );
     });
 
+    it('namespaces web-session uploads under the tab sid (#58)', async () => {
+      const now = Date.now();
+      vi.spyOn(Date, 'now').mockReturnValue(now);
+      const sid = 'a'.repeat(32);
+
+      const result = await service.getUploadUrl('audio.wav', 'audio/wav', sid);
+
+      expect(result.fileName).toBe(`uploads/${sid}/${now}-audio.wav`);
+      expect(getPresignedUpload).toHaveBeenCalledWith(
+        'aws',
+        'echoforge-samples',
+        `uploads/${sid}/${now}-audio.wav`,
+        now + 300_000,
+        'audio/wav',
+        50 * 1024 * 1024
+      );
+    });
+
     it('should use AWS provider by default', async () => {
       await service.getUploadUrl('sample.wav', 'audio/wav');
 

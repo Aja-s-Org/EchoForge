@@ -55,6 +55,7 @@ locals {
     "roles/pubsub.admin",                    # topics, subscriptions and their IAM
     "roles/resourcemanager.projectIamAdmin", # project-level IAM members
     "roles/run.admin",                       # API service and voice-clone job
+    "roles/secretmanager.admin",             # web-session secrets, versions and their IAM (#58)
     "roles/serviceusage.serviceUsageAdmin",  # google_project_service
     "roles/storage.admin",                   # buckets, bucket IAM, state, models
   ])

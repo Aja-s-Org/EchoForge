@@ -1,4 +1,5 @@
 import { Module, MiddlewareConsumer, RequestMethod } from '@nestjs/common';
+import { APP_FILTER } from '@nestjs/core';
 import { AppController } from './app.controller';
 import { VoiceController } from './voice.controller';
 import { VoiceAdminController } from './voice-admin.controller';
@@ -12,6 +13,10 @@ import { ErrorHandlerService } from '../services/error-handler.service';
 import { VoiceInferenceService } from '../services/voice-inference.service';
 import { AuthMiddleware } from '../middleware/auth.middleware';
 import { InternalAuthGuard } from '../auth/internal-auth.guard';
+import { WebSessionService } from '../auth/web-session.service';
+import { WebApiKeyGuard } from '../auth/web-api-key.guard';
+import { RateLimitHeadersFilter } from '../auth/rate-limit.filter';
+import { WebSessionController } from './web-session.controller';
 import {
   GoogleOidcTokenVerifier,
   OIDC_TOKEN_VERIFIER,
@@ -33,7 +38,13 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
 
 @Module({
   imports: [],
-  controllers: [AppController, VoiceController, VoiceAdminController, InternalController],
+  controllers: [
+    AppController,
+    VoiceController,
+    VoiceAdminController,
+    InternalController,
+    WebSessionController,
+  ],
   providers: [
     {
       provide: JOB_STORE,
@@ -80,6 +91,12 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
       useClass: GoogleOidcTokenVerifier,
     },
     InternalAuthGuard,
+    WebSessionService,
+    WebApiKeyGuard,
+    {
+      provide: APP_FILTER,
+      useClass: RateLimitHeadersFilter,
+    },
   ],
 })
 export class AppModule {
@@ -89,9 +106,8 @@ export class AppModule {
     consumer
       .apply(AuthMiddleware)
       .forRoutes(
-        { path: 'voice/clone', method: RequestMethod.POST },
-        { path: 'voice/jobs/:jobId', method: RequestMethod.GET },
-        { path: 'voice/results/:jobId', method: RequestMethod.GET },
+        // These routes must keep rejecting web tokens. The four browser routes
+        // use WebApiKeyGuard instead because they accept both credentials.
         { path: 'voice/clone-with-upload', method: RequestMethod.POST },
         { path: 'voice/admin/*', method: RequestMethod.ALL }
       );

@@ -15,6 +15,8 @@ import {
   JobStore,
   JOB_SLOTS_COLLECTION,
   JOB_SLOTS_DOCUMENT,
+  WEB_SESSIONS_COLLECTION,
+  CreateWebSessionInput,
   ListJobsOptions,
   NewVoiceJob,
   VoiceJob,
@@ -32,6 +34,7 @@ import {
   filterAndPaginateJobs,
   generateJobId,
   isRunningStatus,
+  isWebJobActive,
   isTerminalStatus,
   isWorkerActiveStatus,
 } from './job-store';
@@ -76,6 +79,7 @@ export class FirestoreJobStore implements JobStore {
       backend: input.backend,
       partTexts: input.partTexts ? [...input.partTexts] : undefined,
       metadata: input.metadata ? { ...input.metadata } : undefined,
+      webSessionId: input.webSessionId,
       executionName: input.executionName,
       leaseUntil: input.leaseUntil ? new Date(input.leaseUntil) : undefined,
       dispatchedAt: input.dispatchedAt
@@ -178,6 +182,62 @@ export class FirestoreJobStore implements JobStore {
   async countRunning(): Promise<number> {
     const jobs = await this.list();
     return jobs.filter((job) => isRunningStatus(job.status)).length;
+  }
+
+  async countActiveWebSessionJobs(webSessionId: string): Promise<number> {
+    const snapshot = await this.collection
+      .where('webSessionId', '==', webSessionId)
+      .get();
+    return snapshot.docs.filter((doc) =>
+      isWebJobActive(this.deserializeDocument(doc).status),
+    ).length;
+  }
+
+  async countWebSessionClones(
+    webSessionId: string,
+    since: Date,
+  ): Promise<number> {
+    const snapshot = await this.collection
+      .where('webSessionId', '==', webSessionId)
+      .get();
+    return snapshot.docs.filter((doc) => {
+      const job = this.deserializeDocument(doc);
+      return job.createdAt.getTime() >= since.getTime();
+    }).length;
+  }
+
+  async countWebSessionsByIp(clientIp: string, since: Date): Promise<number> {
+    const snapshot = await this.webSessionsCollection
+      .where('clientIp', '==', clientIp)
+      .get();
+    return snapshot.docs.filter((doc) => {
+      const createdAt = this.asDate(doc.data()?.['createdAt']);
+      return createdAt !== undefined && createdAt.getTime() >= since.getTime();
+    }).length;
+  }
+
+  async createWebSession(input: CreateWebSessionInput): Promise<boolean> {
+    const ref = this.webSessionsCollection.doc(input.sessionId);
+    return this.firestore.runTransaction(async (transaction) => {
+      // Only filter on clientIp in Firestore: counting the window locally keeps
+      // this query free of a composite-index requirement.
+      const snapshot = await transaction.get(
+        this.webSessionsCollection.where('clientIp', '==', input.clientIp),
+      );
+      const recent = snapshot.docs.filter((doc) => {
+        const createdAt = this.asDate(doc.data()?.['createdAt']);
+        return createdAt !== undefined && createdAt.getTime() >= input.rateLimitSince.getTime();
+      });
+      if (recent.length >= input.maxPerIp) return false;
+
+      transaction.set(ref, {
+        sessionId: input.sessionId,
+        clientIp: input.clientIp,
+        createdAt: Timestamp.fromDate(new Date(input.createdAt)),
+        expiresAt: Timestamp.fromDate(new Date(input.expiresAt)),
+      });
+      return true;
+    });
   }
 
   async reserveDispatch(input: {
@@ -524,6 +584,23 @@ export class FirestoreJobStore implements JobStore {
 
   private get collection() {
     return this.firestore.collection(this.collectionName);
+  }
+
+  private get webSessionsCollection() {
+    return this.firestore.collection(WEB_SESSIONS_COLLECTION);
+  }
+
+  private asDate(value: unknown): Date | undefined {
+    if (value instanceof Date) return value;
+    if (value instanceof Timestamp) return value.toDate();
+    if (
+      typeof value === 'object' &&
+      value !== null &&
+      typeof (value as { toDate?: unknown }).toDate === 'function'
+    ) {
+      return (value as { toDate: () => Date }).toDate();
+    }
+    return undefined;
   }
 
   private serializeDocument(job: VoiceJob): DocumentData {

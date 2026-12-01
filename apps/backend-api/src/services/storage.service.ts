@@ -36,8 +36,18 @@ export class StorageService {
     return process.env['ECHOFORGE_SAMPLES_BUCKET'] ?? 'echoforge-samples';
   }
 
-  async getUploadUrl(fileName: string, contentType: string) {
-    const storedFileName = `uploads/${Date.now()}-${this.sanitizeFileName(fileName)}`;
+  async getUploadUrl(
+    fileName: string,
+    contentType: string,
+    webSessionId?: string,
+  ) {
+    // Web tokens get their own object prefix so clone can prove the sample was
+    // uploaded by the same tab. API-key uploads keep the original key shape.
+    const prefix =
+      webSessionId && /^[a-f0-9]{32}$/.test(webSessionId)
+        ? `uploads/${webSessionId}/`
+        : 'uploads/';
+    const storedFileName = `${prefix}${Date.now()}-${this.sanitizeFileName(fileName)}`;
     const signed = await getPresignedUpload(
       this.provider,
       this.bucket,

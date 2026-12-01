@@ -3,9 +3,13 @@ import {
   Controller,
   HttpCode,
   Post,
+  Req,
   UnprocessableEntityException,
+  UseGuards,
   UsePipes,
 } from '@nestjs/common';
+import { WebApiKeyGuard } from '../auth/web-api-key.guard';
+import { AuthenticatedRequest } from '../middleware/auth.middleware';
 import { ZodValidationPipe } from '../pipes/zod-validation.pipe';
 import { StorageService } from '../services/storage.service';
 import {
@@ -20,9 +24,16 @@ export class AppController {
   constructor(private readonly storageService: StorageService) {}
 
   @Post('request-upload')
+  @UseGuards(WebApiKeyGuard)
   @UsePipes(new ZodValidationPipe(RequestUploadSchema))
-  async requestUpload(@Body() body: RequestUploadDto) {
-    return this.storageService.getUploadUrl(body.fileName, body.contentType);
+  async requestUpload(
+    @Body() body: RequestUploadDto,
+    @Req() req?: AuthenticatedRequest,
+  ) {
+    const sessionId = req?.user?.webSessionId;
+    return sessionId
+      ? this.storageService.getUploadUrl(body.fileName, body.contentType, sessionId)
+      : this.storageService.getUploadUrl(body.fileName, body.contentType);
   }
 
   @Post('process')

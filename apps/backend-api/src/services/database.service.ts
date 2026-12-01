@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { JOB_STORE } from '../jobs/job-store.factory';
 import {
+  CreateWebSessionInput,
   JobStore,
   ListJobsOptions as JobStoreListOptions,
   NewVoiceJob,
@@ -49,6 +50,21 @@ export class DatabaseService {
     const job = await this.jobStore.get(jobId);
     this.recordOperation('getJob', !!job, 0, { jobId });
     return job;
+  }
+
+  async countActiveWebSessionJobs(webSessionId: string): Promise<number> {
+    return this.jobStore.countActiveWebSessionJobs(webSessionId);
+  }
+
+  async countWebSessionClones(
+    webSessionId: string,
+    since: Date,
+  ): Promise<number> {
+    return this.jobStore.countWebSessionClones(webSessionId, since);
+  }
+
+  async createWebSession(input: CreateWebSessionInput): Promise<boolean> {
+    return this.jobStore.createWebSession(input);
   }
 
   /** Atomically reserve a job for one worker. False means another owner won. */

@@ -4,6 +4,7 @@ import {
   CLONE_WITH_UPLOAD_MAX_BYTES,
   isAllowedAudioContentType,
 } from '../../config/voice-constants';
+import { UPLOAD_KEY_PATTERN } from './voice.schemas';
 
 export const CloneVoiceSchema = z.object({
   voiceSampleFile: z
@@ -11,7 +12,7 @@ export const CloneVoiceSchema = z.object({
     .min(1, 'voiceSampleFile must not be empty')
     .max(500, 'voiceSampleFile must be 500 characters or fewer')
     .regex(
-      /^uploads\/\d+-[^/\0]+$/,
+      UPLOAD_KEY_PATTERN,
       'voiceSampleFile must be a valid upload key (e.g. uploads/1234567890-audio.wav)',
     ),
 

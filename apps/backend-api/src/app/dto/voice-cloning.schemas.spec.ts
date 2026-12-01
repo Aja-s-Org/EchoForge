@@ -22,6 +22,22 @@ describe('CloneVoiceSchema', () => {
     const result = CloneVoiceSchema.safeParse({ ...clone, sampleTranscript: 'a'.repeat(1001) });
     expect(result.success).toBe(false);
   });
+
+  it('accepts the per-session upload key prefix and rejects arbitrary nesting', () => {
+    const sid = 'a'.repeat(32);
+    expect(
+      CloneVoiceSchema.safeParse({
+        ...clone,
+        voiceSampleFile: `uploads/${sid}/1234567890-audio.wav`,
+      }).success,
+    ).toBe(true);
+    expect(
+      CloneVoiceSchema.safeParse({
+        ...clone,
+        voiceSampleFile: 'uploads/other/1234567890-audio.wav',
+      }).success,
+    ).toBe(false);
+  });
 });
 
 describe('UploadAndCloneSchema', () => {

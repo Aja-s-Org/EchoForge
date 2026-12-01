@@ -14,10 +14,102 @@ job is queued.
 Authorization: Bearer <api-key>
 ```
 
-`ApiKey <api-key>` is also accepted. `POST /voice/request-upload` and the legacy
-`/voice/process` check are not currently behind this middleware. Set `apiKey`
-in the Postman collection before running the clone requests; the direct storage
-upload and signed download requests deliberately send no `Authorization` header.
+`ApiKey <api-key>` is also accepted. The legacy `/voice/process` check is not
+behind this guard. Set `apiKey` in the Postman collection before running the
+clone requests; the direct storage upload and signed download requests
+deliberately send no `Authorization` header.
+
+Browser clients use a short-lived web-session token instead of the API key
+([Web sessions](#web-sessions-browser-clients)). `POST /voice/request-upload`
+accepts either credential; admin, internal, metrics and `clone-with-upload`
+routes keep requiring an API key and reject web tokens. The legacy
+`/voice/process` check remains unauthenticated and does not accept a web token
+as a credential. Existing API-key clients need no changes.
+
+## Web sessions (browser clients)
+
+The page never receives the `sk_…` API key. A tab creates its own session,
+keeps the returned token in memory, and uses it as the tab's identity; its job
+list lives in `sessionStorage`.
+
+### 1. `POST /api/web/session`
+
+```json
+{ "turnstileToken": "..." }
+```
+
+The token is verified with Cloudflare Turnstile's `siteverify` before anything
+is issued; a failed check returns **403**. `TURNSTILE_SECRET_KEY` unset skips
+verification and logs a startup warning — local development only. If
+`WEB_SESSION_SIGNING_KEY` is not configured, every `/api/web/*` route returns
+**503** and the other routes keep working.
+
+Response:
+
+```json
+{
+  "token": "eyJhbGciOiJIUzI1NiJ9...",
+  "expiresAt": "2026-11-29T23:15:00.000Z"
+}
+```
+
+`token` is an HS256 JWT containing `sid` (a random 128-bit session ID), `iat`
+and `exp`. It lasts `WEB_SESSION_TTL_SECONDS`, by default 43200 seconds (12 h).
+
+### 2. `POST /api/web/session/refresh`
+
+```json
+{ "token": "<web token>" }
+```
+
+Returns a new `{ "token", "expiresAt" }` with the **same `sid`**, so the tab
+keeps access to its own jobs. A token that expired less than
+`WEB_SESSION_REFRESH_GRACE_SECONDS` ago (default 3600 seconds, 1 h) can still
+be refreshed; after that, create a new session. The token is sent in the body
+of this one route, not as an `Authorization` header.
+
+### 3. Use the token on the four voice routes
+
+Send the web token on exactly these routes:
+
+- `POST /voice/request-upload`
+- `POST /voice/clone`
+- `GET /voice/jobs/{jobId}`
+- `GET /voice/results/{jobId}`
+
+```http
+Authorization: Bearer <web token>
+```
+
+Ownership is enforced by `sid`:
+
+- `request-upload` stores uploads under `uploads/<sid>/...`, e.g.
+  `uploads/8f3d1c2b4e5a6f708192a3b4c5d6e7f8/1730000000000-audio.wav`, and
+  records the `sid` with the upload.
+- `clone` accepts only a `voiceSampleFile` uploaded by the same `sid`; another
+  session's object returns **404**. The job document gets `webSessionId`.
+- `jobs/{jobId}` and `results/{jobId}` with a web token return **404** (not
+  403) when the job's `webSessionId` does not match, so a tab cannot discover
+  another tab's jobs. Use the `fileName` returned by `request-upload` in
+  `clone`, and use the `jobId` returned by `clone` for both read routes.
+
+All other authenticated routes (admin, internal, metrics, `clone-with-upload`)
+reject web tokens; use an API key there. The legacy `/voice/process` check is
+unauthenticated and ignores credentials. The rest of this document's presigned
+flow, polling and download steps work unchanged with a web token.
+
+### 4. Limits
+
+Requests that exceed a limit return **429** with a `Retry-After` header:
+
+| Limit | Default | Applies to |
+|---|---:|---|
+| `WEB_SESSION_MAX_ACTIVE_JOBS` | 2 | Queued or running jobs per session |
+| `WEB_SESSION_MAX_CLONES_PER_HOUR` | 10 | Clone requests per session in one hour |
+| `WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR` | 20 | Session creations per client IP in one hour |
+
+`VOICE_JOB_MAX_CONCURRENT` still caps the total number of clone tasks across
+all sessions; the per-session limits are additional.
 
 ## Primary presigned flow
 
@@ -59,6 +151,10 @@ Response (201 Created):
 ```
 
 - `expiresAt` is five minutes after the request.
+- With a web token, `fileName` is namespaced as
+  `uploads/<sid>/<timestamp>-<fileName>`; with an API key it stays
+  `uploads/<timestamp>-<fileName>`. Send the returned `fileName` unchanged in
+  the next step.
 - `uploadHeaders` are the **exact** headers the client must send. Do not add,
   remove, or change them before the upload.
 - On GCS the upload is a `PUT` with the signed `x-goog-content-length-range`
@@ -96,7 +192,9 @@ Do not call `/voice/clone` unless the upload succeeded.
 
 ### 3. `POST /voice/clone`
 
-Queue the clone job using the `fileName` returned in step 1.
+Queue the clone job using the `fileName` returned in step 1. With a web token,
+the object must belong to the same session; another session's sample is
+reported as **404**.
 
 ```json
 {
@@ -167,6 +265,10 @@ internal `outputFile`:
 is temporarily unavailable, the status response omits `downloadUrl` and
 `expiresAt`; retry the status read or call `/voice/results/{jobId}`.
 
+With a web token, a job whose `webSessionId` does not match the token's `sid`
+returns **404**, as does a missing job; API-key callers keep the existing
+behaviour.
+
 Status values: `queued`, `dispatched`, `running`, `transcribing`, `generating`,
 `uploading`, `completed`, `failed`.
 
@@ -215,11 +317,14 @@ for older clients; new clients should call `/voice/clone`.
 | Status | Meaning |
 |---|---|
 | 400 | Invalid request body, MIME type, or job not completed |
-| 404 | Job not found |
+| 401 | Missing, invalid, or expired web token (outside the refresh grace period), or a web token used on an API-key-only route |
+| 403 | Turnstile verification failed |
+| 404 | Job not found, or a web session accessing another session's sample/job |
 | 413 | Sample exceeds the configured size limit |
 | 422 | Sample object missing or has an unsupported stored content type |
-| 429 | Rate limit exceeded (10 requests/minute/IP) |
+| 429 | Rate limit exceeded (10 requests/minute/IP, or a web-session limit; includes `Retry-After`) |
 | 500 | Server or inference failure |
+| 503 | `/api/web/*` unavailable because no web-session signing key is configured |
 
 ## Configuration
 
@@ -228,11 +333,27 @@ CLOUD_PROVIDER=aws            # or gcp
 ECHOFORGE_SAMPLES_BUCKET=echoforge-samples
 AWS_REGION=us-east-1          # AWS only
 VOICE_SAMPLE_MAX_BYTES=52428800  # default: 50 MiB
+
+# Web sessions (plain env vars; no cloud-specific SDK in the API)
+WEB_SESSION_SIGNING_KEY=<secret>  # required for /api/web/* (at least 32 random bytes)
+TURNSTILE_SECRET_KEY=<secret>     # optional; unset skips Turnstile (local dev only)
+WEB_SESSION_TTL_SECONDS=43200              # default: 12 h
+WEB_SESSION_REFRESH_GRACE_SECONDS=3600     # default: 1 h
+WEB_SESSION_MAX_ACTIVE_JOBS=2              # default: 2 queued/running jobs per session
+WEB_SESSION_MAX_CLONES_PER_HOUR=10         # default: 10 clones/session/hour
+WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR=20 # default: 20 sessions/IP/hour
 ```
 
 `VOICE_SAMPLE_MAX_BYTES` is the single limit used for the signed upload range,
 the `/voice/clone` object check, and the Cloud Run worker. Terraform exposes it
 as `voice_sample_max_bytes`.
+
+Both web-session secrets are read as ordinary environment variables. On GCP,
+Cloud Run injects them from Secret Manager (the signing key is generated by
+Terraform; the Turnstile value is the sensitive `turnstile_secret_key` root
+variable), and ECS/Lambda can inject them from Secrets Manager. See
+[`infrastructure/gcp/README.md`](../../infrastructure/gcp/README.md) for the
+Terraform variables and defaults.
 
 ## Postman
 

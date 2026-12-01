@@ -7,7 +7,44 @@ export interface AuthenticatedRequest extends Request {
     email?: string;
     roles?: string[];
     permissions?: string[];
+    /** Browser tab identity when the caller used a web-session JWT (#58). */
+    webSessionId?: string;
   };
+}
+
+/** API keys are still accepted with the legacy Authorization header forms. */
+export function validateApiKey(apiKey: string): boolean {
+  return (
+    apiKey.length > 10 &&
+    (apiKey.startsWith('sk_') || apiKey.startsWith('ek_') || apiKey.startsWith('vc_'))
+  );
+}
+
+export function extractApiKeyUserInfo(apiKey: string): NonNullable<AuthenticatedRequest['user']> {
+  if (apiKey.startsWith('sk_')) {
+    return {
+      id: `service_${apiKey.substring(3, 13)}`,
+      roles: ['service'],
+      permissions: ['voice.clone', 'voice.read', 'voice.list'],
+    };
+  }
+  if (apiKey.startsWith('ek_')) {
+    return {
+      id: `external_${apiKey.substring(3, 13)}`,
+      roles: ['external'],
+      permissions: ['voice.clone', 'voice.read'],
+    };
+  }
+  return {
+    id: `voice_${apiKey.substring(3, 13)}`,
+    roles: ['voice_user'],
+    permissions: ['voice.clone'],
+  };
+}
+
+export function headerString(value: string | string[] | undefined): string | undefined {
+  if (Array.isArray(value)) return value[0];
+  return value;
 }
 
 @Injectable()
@@ -15,34 +52,41 @@ export class AuthMiddleware implements NestMiddleware {
   private readonly logger = new Logger(AuthMiddleware.name);
   
   use(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-    // Check for API key in Authorization header
+    // x-api-key is accepted as well as the legacy Authorization forms. Web
+    // session JWTs only have the dedicated guard on the four browser routes.
+    const xApiKey = headerString(req.headers['x-api-key']);
     const authHeader = req.headers.authorization;
-    
-    if (!authHeader) {
+    let apiKey: string | undefined;
+
+    if (xApiKey) {
+      apiKey = xApiKey;
+    } else if (authHeader) {
+      const [scheme, token] = authHeader.split(' ');
+      if (scheme && token && /^(Bearer|ApiKey)$/i.test(scheme)) {
+        apiKey = token;
+      }
+    }
+
+    if (!apiKey) {
       this.logger.warn(`Unauthorized access attempt to ${req.method} ${req.path} from IP: ${req.ip}`);
+      // Keep the original message for a malformed Authorization header so API
+      // clients that parse it still see the same response as before (#58).
+      const malformedAuthorization =
+        !xApiKey &&
+        authHeader !== undefined &&
+        !/^(Bearer|ApiKey)\s+\S+/.test(authHeader);
       res.status(401).json({
         status: 'error',
-        message: 'Authentication required. Please provide an API key.',
+        message: malformedAuthorization
+          ? 'Invalid authorization header format. Expected: "Bearer <api-key>" or "ApiKey <api-key>"'
+          : 'Authentication required. Please provide an API key.',
       });
       return;
     }
-    
-    // Expecting "Bearer <api-key>" or "ApiKey <api-key>" format
-    const [scheme, token] = authHeader.split(' ');
-    
-    if (!scheme || !token) {
-      this.logger.warn(`Invalid auth header format for ${req.method} ${req.path}`);
-      res.status(401).json({
-        status: 'error',
-        message: 'Invalid authorization header format. Expected: "Bearer <api-key>" or "ApiKey <api-key>"',
-      });
-      return;
-    }
-    
-    // Validate the API key
-    const isValid = this.validateApiKey(token);
-    
-    if (!isValid) {
+
+    if (!validateApiKey(apiKey)) {
+      // A signed web token reaches this middleware on admin and convenience
+      // routes. It is deliberately not a credential there.
       this.logger.warn(`Invalid API key attempt for ${req.method} ${req.path}`);
       res.status(401).json({
         status: 'error',
@@ -50,58 +94,12 @@ export class AuthMiddleware implements NestMiddleware {
       });
       return;
     }
-    
-    // Extract user information from token (in a real app, decode JWT or query database)
-    const userInfo = this.extractUserInfo(token);
-    
-    // Attach user information to request
+
+    const userInfo = extractApiKeyUserInfo(apiKey);
     req.user = userInfo;
-    
+
     this.logger.debug(`Authenticated request from user ${userInfo.id} to ${req.method} ${req.path}`);
     next();
-  }
-  
-  private validateApiKey(apiKey: string): boolean {
-    // In a real implementation, this would:
-    // 1. Check against database of valid API keys
-    // 2. Validate JWT tokens
-    // 3. Check token expiration
-    
-    // For now, accept any non-empty API key that starts with "sk_" or "ek_"
-    // This simulates the pattern used by many API services
-    
-    return (
-      apiKey.length > 10 && 
-      (apiKey.startsWith('sk_') || apiKey.startsWith('ek_') || apiKey.startsWith('vc_'))
-    );
-  }
-  
-  private extractUserInfo(apiKey: string): { id: string; email?: string; roles?: string[]; permissions?: string[] } {
-    // In a real implementation, this would:
-    // 1. Decode JWT token
-    // 2. Query user database
-    // 3. Extract permissions/roles
-    
-    // For now, create a mock user based on API key prefix
-    if (apiKey.startsWith('sk_')) {
-      return {
-        id: `service_${apiKey.substring(3, 13)}`,
-        roles: ['service'],
-        permissions: ['voice.clone', 'voice.read', 'voice.list'],
-      };
-    } else if (apiKey.startsWith('ek_')) {
-      return {
-        id: `external_${apiKey.substring(3, 13)}`,
-        roles: ['external'],
-        permissions: ['voice.clone', 'voice.read'],
-      };
-    } else {
-      return {
-        id: `voice_${apiKey.substring(3, 13)}`,
-        roles: ['voice_user'],
-        permissions: ['voice.clone'],
-      };
-    }
   }
 }
 
