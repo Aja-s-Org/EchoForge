@@ -1,3 +1,17 @@
+## 0.1.0-alpha.4 (2026-12-01)
+
+### 🚀 Features
+
+- **web:** add per-tab sessions scoped to voice routes ([#58](https://github.com/Aja-s-Org/EchoForge/pull/58))
+
+### 🩹 Fixes
+
+- **web:** close the gaps found in review of web sessions ([#58](https://github.com/Aja-s-Org/EchoForge/pull/58))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.3 (2026-11-30)
 
 ### 🚀 Features
