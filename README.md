@@ -4,6 +4,7 @@ Clone a voice from a short recording: upload a few seconds of speech and a scrip
 
 [![License](https://img.shields.io/badge/license-ISC-blue.svg)](./LICENSE)
 [![Docs](https://img.shields.io/badge/docs-aja--s--org.github.io%2FEchoForge-2BD4B4.svg)](https://aja-s-org.github.io/EchoForge/)
+[![Coverage](https://img.shields.io/endpoint?url=https://aja-s-org.github.io/EchoForge/coverage/badge.json)](https://aja-s-org.github.io/EchoForge/contributing/testing)
 
 **Documentation: <https://aja-s-org.github.io/EchoForge/>**
 
@@ -14,8 +15,8 @@ Clone a voice from a short recording: upload a few seconds of speech and a scrip
 | [Components](https://aja-s-org.github.io/EchoForge/components/backend-api) | The API, job store, inference service, web app and packages |
 | [Deploy](https://aja-s-org.github.io/EchoForge/deploy/gcp) | Google Cloud: setup, releases, storage, cost, teardown |
 | [Performance](https://aja-s-org.github.io/EchoForge/performance/) | Measured clone times and the limits derived from them |
-| [Contributing](https://aja-s-org.github.io/EchoForge/contributing/releases) | Releases, CI/CD switches, editing the docs |
+| [Contributing](https://aja-s-org.github.io/EchoForge/contributing/releases) | Testing and live coverage, releases, CI/CD switches, editing the docs |
 
-The docs are built from [`docs/`](./docs). Test coverage notes are in [TEST_COVERAGE.md](./TEST_COVERAGE.md) and [TESTING_QUICK_START.md](./TESTING_QUICK_START.md).
+The docs are built from [`docs/`](./docs).
 
 The F5-TTS model weights EchoForge uses are licensed CC-BY-NC-4.0 (non-commercial).

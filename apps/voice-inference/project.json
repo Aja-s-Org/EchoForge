@@ -42,6 +42,13 @@
         "command": "bash apps/voice-inference/scripts/test.sh"
       }
     },
+    "coverage-python": {
+      "executor": "nx:run-commands",
+      "outputs": ["{workspaceRoot}/coverage/apps/voice-inference"],
+      "options": {
+        "command": "bash apps/voice-inference/scripts/test.sh --cov=voice_inference --cov-branch --cov-report=term --cov-report=json:../../coverage/apps/voice-inference/coverage.json --cov-report=html:../../coverage/apps/voice-inference"
+      }
+    },
     "docker-build": {
       "executor": "nx:run-commands",
       "dependsOn": ["build-f5-tts"],

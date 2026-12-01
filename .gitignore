@@ -58,3 +58,4 @@ vitest.config.*.timestamp*
 
 # VitePress
 docs/.vitepress/cache
+docs/public/coverage
