@@ -13,7 +13,7 @@ import { VoiceService } from '../services/voice.service';
 import { MetricsService } from '../services/metrics.service';
 import { CleanupService } from '../services/cleanup.service';
 import { DatabaseService } from '../services/database.service';
-import { RequireRoles, RequirePermissions } from '../middleware/auth.middleware';
+import { RequireRoles, RequirePermissions, RolesGuard } from '../auth/roles.guard';
 
 export interface MetricsResponse {
   status: 'success';
@@ -38,6 +38,7 @@ export interface JobsListResponse {
 }
 
 @Controller('voice/admin')
+@UseGuards(RolesGuard)
 export class VoiceAdminController {
   constructor(
     private readonly voiceService: VoiceService,
@@ -226,7 +227,7 @@ export class VoiceAdminController {
 
   @Post('cleanup/run')
   @HttpCode(200)
-  @RequireRoles('admin')
+  @RequireRoles('service', 'admin')
   @RequirePermissions('voice.cleanup')
   async runCleanup(): Promise<CleanupResponse> {
     try {
@@ -251,7 +252,7 @@ export class VoiceAdminController {
 
   @Post('cleanup/job/:jobId')
   @HttpCode(200)
-  @RequireRoles('admin')
+  @RequireRoles('service', 'admin')
   @RequirePermissions('voice.cleanup')
   async cleanupJob(
     @Param('jobId') jobId: string,
@@ -317,7 +318,7 @@ export class VoiceAdminController {
 
   @Get('config/cleanup')
   @HttpCode(200)
-  @RequireRoles('admin')
+  @RequireRoles('service', 'admin')
   @RequirePermissions('voice.configure')
   async getCleanupConfig(): Promise<MetricsResponse> {
     try {
