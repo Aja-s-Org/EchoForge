@@ -1,0 +1,134 @@
+# Endpoints
+
+Every public route, grouped by what it's for. Paths are relative to `/api`. For the order to call them in, see [Clone a voice](./clone-a-voice).
+
+| Route | Credential |
+|---|---|
+| [`POST /web/session`](#post-web-session) | Turnstile token |
+| [`POST /web/session/refresh`](#post-web-session-refresh) | Web token in the body |
+| [`POST /voice/request-upload`](#post-voice-request-upload) | API key or web token |
+| [`POST /voice/clone`](#post-voice-clone) | API key or web token |
+| [`GET /voice/jobs/{jobId}`](#get-voice-jobs-jobid) | API key or web token |
+| [`GET /voice/results/{jobId}`](#get-voice-results-jobid) | API key or web token |
+| [`POST /voice/clone-with-upload`](#post-voice-clone-with-upload) | API key |
+| [`POST /voice/process`](#post-voice-process) | None (legacy) |
+
+Admin and internal routes are on [their own page](./admin).
+
+## Web sessions
+
+### POST /web/session
+
+Creates a browser session. [Details](./web-sessions#_1-create-a-session).
+
+| Body field | Type | Notes |
+|---|---|---|
+| `turnstileToken` | string | From the Cloudflare Turnstile widget |
+
+| Status | When |
+|---|---|
+| `201` | `{ "token", "expiresAt" }` |
+| `403` | Turnstile rejected the token |
+| `429` | More than `WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR` sessions from this IP |
+| `503` | No signing key, or Turnstile required but not configured |
+
+### POST /web/session/refresh
+
+Issues a new token for the same session. [Details](./web-sessions#_2-refresh-the-token).
+
+| Body field | Type | Notes |
+|---|---|---|
+| `token` | string | The current web token, even if it expired within the grace period |
+
+| Status | When |
+|---|---|
+| `201` | `{ "token", "expiresAt" }` |
+| `401` | Expired past the grace period, past `maxExp`, or the session is gone |
+| `503` | No signing key configured |
+
+## Voice
+
+### POST /voice/request-upload
+
+Returns a presigned URL to upload a sample to. [Details](./clone-a-voice#_1-ask-for-an-upload-url).
+
+| Body field | Type | Notes |
+|---|---|---|
+| `fileName` | string | The original file name. No `..` or null bytes |
+| `contentType` | string | `audio/wav`, `audio/x-wav`, `audio/flac`, `audio/x-flac`, `audio/mpeg` or `audio/ogg` |
+
+| Status | When |
+|---|---|
+| `201` | `{ uploadUrl, fileName, uploadHeaders, method, expiresAt }`, plus `uploadFields` when `method` is `POST` |
+| `400` | Bad file name or content type |
+| `401` | No valid credential |
+
+### POST /voice/clone
+
+Queues a clone from an uploaded sample. [Details](./clone-a-voice#_3-queue-the-clone).
+
+| Body field | Type | Required | Notes |
+|---|---|---|---|
+| `voiceSampleFile` | string | yes | `fileName` from `request-upload` |
+| `transcription` | string | yes | 1 to 5000 characters, less if the deployment has a time limit |
+| `language` | string | no | `en` (default) or `zh` |
+| `speed` | number | no | `0.5` to `2.0`, default `1.0` |
+| `sampleTranscript` | string | no | Ignored for samples longer than about 12 seconds |
+
+| Status | When |
+|---|---|
+| `202` | `{ jobId, status: "queued", estimatedTime }` |
+| `400` | Invalid body, or text too long to clone in time |
+| `401` | No valid credential |
+| `404` | Web token, and the sample belongs to another session |
+| `413` | Sample over `VOICE_SAMPLE_MAX_BYTES` |
+| `422` | Sample missing, empty, or the wrong stored type |
+| `429` | IP or web-session limit reached |
+
+### GET /voice/jobs/:jobId {#get-voice-jobs-jobid}
+
+Reads a job's status. [Details](./clone-a-voice#_4-poll-the-job).
+
+| Status | When |
+|---|---|
+| `200` | The job: `jobId`, `status`, `progress`, `createdAt`, and when finished `completedAt` with `downloadUrl` and `expiresAt`, or `error` |
+| `401` | No valid credential |
+| `404` | No such job, or (web token) another session's job |
+
+`progress` reports the current stage and, while generating, the chunks done. A split clone also reports each part.
+
+### GET /voice/results/:jobId {#get-voice-results-jobid}
+
+Returns a fresh signed download link. [Details](./clone-a-voice#_5-download-the-result).
+
+| Status | When |
+|---|---|
+| `200` | `{ downloadUrl, expiresAt }`, valid for 15 minutes |
+| `400` | The job hasn't completed |
+| `401` | No valid credential |
+| `404` | No such job, or (web token) another session's job |
+| `503` | Signing temporarily unavailable |
+
+### POST /voice/clone-with-upload
+
+Uploads a small sample and queues the clone in one `multipart/form-data` request. API key only.
+
+| Form field | Required | Notes |
+|---|---|---|
+| `voiceSample` | yes | The audio file, **10 MB at most**, same types as `request-upload` |
+| `transcription` | yes | Up to 5000 characters |
+| `language` | no | Default `en` |
+| `speed` | no | `0.5` to `2.0`, default `1.0` |
+| `sampleTranscript` | no | Same 12-second rule |
+
+Returns the same `202` as `/voice/clone`. The API buffers the file in memory, which is why the limit is lower; use the presigned flow for anything larger.
+
+### POST /voice/process
+
+Legacy. Checks that an uploaded object exists and returns `{ "status": "ok" }`. It queues nothing and needs no credential.
+
+```json
+{ "transcript": "...", "fileName": "uploads/..." }
+```
+
+New clients should call `/voice/clone`.

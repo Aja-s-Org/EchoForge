@@ -85,6 +85,7 @@
     "tslib": "^2.3.0",
     "typescript": "~6.0.3",
     "vite": "^7.0.0",
+    "vitepress": "^1.6.4",
     "vitest": "^3.0.0"
   },
   "engines": {

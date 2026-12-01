@@ -1,0 +1,74 @@
+# Configuration
+
+The API reads plain environment variables. It uses no cloud-specific secret SDK: on Google Cloud, Cloud Run injects the secrets from Secret Manager, and on AWS, ECS or Lambda can inject them from Secrets Manager. Terraform sets all of these for a deployment; see [Deploy](/deploy/gcp).
+
+## Storage and samples
+
+| Variable | Default | Notes |
+|---|---|---|
+| `CLOUD_PROVIDER` | `aws` | `aws` or `gcp` |
+| `ECHOFORGE_SAMPLES_BUCKET` | `echoforge-samples` | Bucket for samples and results |
+| `AWS_REGION` | `us-east-1` | AWS only |
+| `VOICE_SAMPLE_MAX_BYTES` | `52428800` (50 MiB) | One limit for the signed upload range, the `/voice/clone` check and the worker. Terraform: `voice_sample_max_bytes` |
+| `PORT` | `3000` | |
+
+## Authentication
+
+| Variable | Default | Notes |
+|---|---|---|
+| `ECHOFORGE_API_KEYS` | empty | Comma-separated accepted keys. Empty means every key is rejected |
+| `INTERNAL_SERVICE_ACCOUNTS` | push and scheduler accounts | Identities allowed on `/internal/*` |
+| `PUSH_SERVICE_ACCOUNT_EMAIL`, `SCHEDULER_SERVICE_ACCOUNT_EMAIL` | none | Used when `INTERNAL_SERVICE_ACCOUNTS` is unset |
+| `TRUST_PROXY_HOPS` | `1` | Proxies to skip in `X-Forwarded-For`. `1` for Cloud Run, `2` behind Firebase Hosting |
+| `VOICE_CLONING_RATE_LIMIT_REQUESTS_PER_MINUTE` | `10` | Per-IP limit on the voice routes |
+
+## Web sessions
+
+| Variable | Default | Notes |
+|---|---|---|
+| `WEB_SESSION_SIGNING_KEY` | none | At least 32 random bytes. Without it `/api/web/*` returns `503` |
+| `TURNSTILE_SECRET_KEY` | none | Unset skips Turnstile. Local development only |
+| `WEB_SESSION_REQUIRE_TURNSTILE` | `false` (Terraform: `true`) | With no Turnstile secret, return `503` instead of skipping the check |
+| `WEB_SESSION_TTL_SECONDS` | `43200` (12 h) | Token lifetime |
+| `WEB_SESSION_MAX_AGE_SECONDS` | `604800` (7 days) | Refresh can't extend a session past this |
+| `WEB_SESSION_REFRESH_GRACE_SECONDS` | `3600` (1 h) | How long after expiry a token can still be refreshed |
+| `WEB_SESSION_MAX_ACTIVE_JOBS` | `2` | Queued or running jobs per session |
+| `WEB_SESSION_MAX_CLONES_PER_HOUR` | `10` | Clones per session per hour |
+| `WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR` | `20` | Sessions per IP per hour |
+
+## Jobs
+
+| Variable | Default | Notes |
+|---|---|---|
+| `JOB_STORE` | `memory` | `memory` or `firestore`. See [Job store](/components/job-store) |
+| `FIRESTORE_COLLECTION` | `voice-jobs` | |
+| `VOICE_JOB_LAUNCHER` | `gcp` when `CLOUD_PROVIDER=gcp`, else `local` | `local` runs inference in-process through `VOICE_INFERENCE_URL` |
+| `CLONE_JOBS_TOPIC` | none | Pub/Sub topic that jobs are queued on |
+| `GCP_PROJECT_ID`, `GCP_REGION`, `VOICE_CLONE_JOB_NAME` | none | Where the Cloud Run clone job lives |
+| `VOICE_JOB_MAX_CONCURRENT` | `4` | Clone tasks running at once, across everyone |
+| `VOICE_JOB_LEASE_MS` | `600000` (10 min) | How long a dispatched job may go without a heartbeat |
+| `VOICE_JOB_DEADLINE_SECONDS` | none | Time limit for one clone. Sets the text-length limit; unset means no limit |
+| `VOICE_INFERENCE_URL`, `VOICE_INFERENCE_TIMEOUT_MS`, `VOICE_INFERENCE_AUTH` | none | The inference service, for the local launcher |
+
+## Time estimates and splitting
+
+The defaults are the measured CPU rates from [Performance](/performance/).
+
+| Variable | Default | Notes |
+|---|---|---|
+| `VOICE_CLONE_STARTUP_SECONDS` | `210` | Fixed cost to start a clone |
+| `VOICE_CLONE_SECONDS_PER_CHAR` | `1.9` | Generation time per character |
+| `VOICE_CLONE_TRANSCRIBE_SECONDS` | `40` | Added when there's no `sampleTranscript` |
+| `VOICE_SPLIT_THRESHOLD_SECONDS` | `1800` | Clones expected to take longer are split |
+| `VOICE_SPLIT_TARGET_SECONDS` | `1200` | Aim for parts of about this long |
+| `VOICE_SPLIT_MAX_PARTS` | `4` | `1` turns splitting off |
+| `VOICE_SPLIT_ASSEMBLE_SECONDS` | `30` | Time to join the parts |
+| `VOICE_GPU_THRESHOLD_SECONDS` | none | Clones expected to take longer go to the GPU. Unset means no GPU routing |
+| `VOICE_GPU_STARTUP_SECONDS` | `600` | |
+| `VOICE_GPU_SECONDS_PER_CHAR` | `0.05` | |
+| `VOICE_GPU_TRANSCRIBE_SECONDS` | `10` | |
+| `VOICE_GPU_MAX_CONCURRENT` | `1` | GPU clones running at once |
+
+## Legacy
+
+The API still reads a set of `VOICE_CLONING_*` and `VOICE_CLEANUP_*` variables from before the Cloud Run job design. They tune the in-process processor and the cleanup service that the [admin routes](./admin) report on. The defaults live in [`config/voice.config.ts`](https://github.com/Aja-s-Org/EchoForge/blob/main/apps/backend-api/src/config/voice.config.ts).
