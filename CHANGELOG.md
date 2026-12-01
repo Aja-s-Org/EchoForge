@@ -1,3 +1,13 @@
+## 0.1.0-alpha.7 (2026-12-01)
+
+### 🚀 Features
+
+- **web:** add the browser app for cloning a voice ([#59](https://github.com/Aja-s-Org/EchoForge/pull/59), [#65](https://github.com/Aja-s-Org/EchoForge/pull/65), [#58](https://github.com/Aja-s-Org/EchoForge/issues/58))
+
+### ❤️ Thank You
+
+- Aja Sharma
+
 ## 0.1.0-alpha.6 (2026-12-01)
 
 ### 🩹 Fixes
