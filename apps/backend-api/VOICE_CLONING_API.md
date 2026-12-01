@@ -44,9 +44,11 @@ list lives in `sessionStorage`.
 
 The token is verified with Cloudflare Turnstile's `siteverify` before anything
 is issued; a failed check returns **403**. `TURNSTILE_SECRET_KEY` unset skips
-verification and logs a startup warning — local development only. Deployed APIs
-set `WEB_SESSION_REQUIRE_TURNSTILE=true`, and then a missing Turnstile secret
-makes this route return **503** instead of skipping the check. If
+verification and logs a startup warning. With
+`WEB_SESSION_REQUIRE_TURNSTILE=true` (the Terraform default for deployed APIs),
+a missing Turnstile secret makes this route return **503** instead of skipping
+the check. The GCP alpha currently sets it to false and relies on the
+per-IP and per-session limits alone. If
 `WEB_SESSION_SIGNING_KEY` is not configured, every `/api/web/*` route returns
 **503** and the other routes keep working.
 
@@ -360,7 +362,7 @@ TRUST_PROXY_HOPS=1                # default: 1 (Cloud Run); 2 behind Firebase Ho
 # Web sessions (plain env vars; no cloud-specific SDK in the API)
 WEB_SESSION_SIGNING_KEY=<secret>  # required for /api/web/* (at least 32 random bytes)
 TURNSTILE_SECRET_KEY=<secret>     # unset skips Turnstile (local dev only)
-WEB_SESSION_REQUIRE_TURNSTILE=true         # deployed APIs: no Turnstile secret means 503, never a skipped check
+WEB_SESSION_REQUIRE_TURNSTILE=true         # no Turnstile secret means 503, never a skipped check (Terraform default)
 WEB_SESSION_TTL_SECONDS=43200              # default: 12 h
 WEB_SESSION_MAX_AGE_SECONDS=604800         # default: 7 days; refresh cannot extend past this
 WEB_SESSION_REFRESH_GRACE_SECONDS=3600     # default: 1 h

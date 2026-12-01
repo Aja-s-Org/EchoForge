@@ -123,7 +123,7 @@ resource "google_cloud_run_v2_service" "api" {
       }
       env {
         name  = "WEB_SESSION_REQUIRE_TURNSTILE"
-        value = "true"
+        value = tostring(var.web_session_require_turnstile)
       }
       env {
         name = "ECHOFORGE_API_KEYS"

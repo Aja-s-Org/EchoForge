@@ -56,7 +56,7 @@ for the request/response flow.
 |---|---|---|
 | `WEB_SESSION_SIGNING_KEY` | generated 64-character key | Secret Manager `<app_name>-web-session-signing-key`, version written from `random_password.web_session_signing_key` (no value in Git) |
 | `TURNSTILE_SECRET_KEY` | not mounted | Secret Manager `<app_name>-turnstile-secret-key`, version added by hand; mounted when `turnstile_enabled = true` |
-| `WEB_SESSION_REQUIRE_TURNSTILE` | `true` | Always set on the deployed API: without the Turnstile secret, `POST /api/web/session` returns 503 |
+| `WEB_SESSION_REQUIRE_TURNSTILE` | `true` (`false` in this project's `terraform.tfvars` for the alpha) | `web_session_require_turnstile`: when true and no Turnstile secret is mounted, `POST /api/web/session` returns 503; when false, sessions are issued without a bot check |
 | `ECHOFORGE_API_KEYS` | one generated `sk_…` key | Secret Manager `<app_name>-api-keys` (comma-separated); first version from `random_password.service_api_key`, later versions added by hand |
 | `TRUST_PROXY_HOPS` | `1` | `api_trust_proxy_hops`: 1 for Cloud Run alone, 2 behind a Firebase Hosting rewrite |
 | `WEB_SESSION_TTL_SECONDS` | `43200` (12 h) | `web_session_ttl_seconds` |
@@ -81,9 +81,18 @@ pick it up.
 **Turnstile.** Terraform owns the secret but never its value, so release builds
 cannot drop it. Add the value once with
 `printf '<secret>' | gcloud secrets versions add <app_name>-turnstile-secret-key --data-file=-`,
-then set `turnstile_enabled = true`. Until then the deployed API refuses to
-create web sessions (503) rather than skip the bot check. Without a signing key,
-`/api/web/*` also returns 503; the API-key routes keep working either way.
+then set `turnstile_enabled = true`. Until then, with
+`web_session_require_turnstile = true` (the default), the deployed API refuses
+to create web sessions (503) rather than skip the bot check.
+
+This project runs the alpha (until #62) with `web_session_require_turnstile = false` and
+tighter limits in `terraform.tfvars` (1 active job per tab, 5 new sessions per
+IP per hour). Sessions are then issued without a bot check; the per-IP and
+per-session limits and `voice_job_max_concurrent` still bound the queue and the
+spend. To turn Turnstile on, add the secret version, set
+`turnstile_enabled = true`, and remove the `web_session_require_turnstile`
+line. Without a signing key, `/api/web/*` returns 503; the API-key routes keep
+working either way.
 
 ## Job flow
 
@@ -376,7 +385,8 @@ Already done for `echoforge-494507`; for a new project:
 5. **Secrets.** The Secret Manager API and the secrets are created by
    Terraform; the signing key and the first service API key need no setup.
    Existing API clients need a key from `terraform output -raw service_api_key`
-   (or one added to `<app_name>-api-keys`). Web sessions stay off (503) until a
+   (or one added to `<app_name>-api-keys`). With the default
+   `web_session_require_turnstile = true`, web sessions stay off (503) until a
    Turnstile version is added and `turnstile_enabled = true`, as described in
    the web sessions section.
 

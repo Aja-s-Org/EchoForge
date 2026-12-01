@@ -26,9 +26,11 @@ module "gcp_api" {
 
   # Web sessions (#58): Cloud Run reads the secret versions through these IDs.
   # The Turnstile env var is mounted only once `turnstile_enabled` says a
-  # version was added; the API always requires Turnstile when deployed.
+  # version was added. With web_session_require_turnstile on (the default) the
+  # API refuses to create sessions until then; off, it skips the bot check.
   web_session_signing_key_secret_id = google_secret_manager_secret.web_session_signing_key.id
   turnstile_secret_key_secret_id    = var.turnstile_enabled ? google_secret_manager_secret.turnstile_secret_key.id : ""
+  web_session_require_turnstile     = var.web_session_require_turnstile
   api_keys_secret_id                = google_secret_manager_secret.api_keys.id
   trust_proxy_hops                  = var.api_trust_proxy_hops
 

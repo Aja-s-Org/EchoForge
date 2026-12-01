@@ -110,6 +110,12 @@ variable "turnstile_secret_key_secret_id" {
   description = "Secret Manager secret holding TURNSTILE_SECRET_KEY; empty omits the env var (local dev / no version created)"
 }
 
+variable "web_session_require_turnstile" {
+  type        = bool
+  default     = true
+  description = "WEB_SESSION_REQUIRE_TURNSTILE: refuse to create web sessions when no Turnstile secret is mounted"
+}
+
 variable "api_keys_secret_id" {
   type        = string
   description = "Secret Manager secret holding ECHOFORGE_API_KEYS, the comma-separated accepted API keys"
