@@ -16,12 +16,23 @@ export interface AuthenticatedRequest extends Request {
 /** API keys are still accepted with the legacy Authorization header forms. */
 export { validateApiKey };
 
+/**
+ * Permissions the `/voice/admin/*` routes check. Only `sk_` service keys hold
+ * them: those keys are operator credentials listed in Secret Manager. `ek_`,
+ * `vc_` and web-session callers never get them.
+ */
+export const ADMIN_PERMISSIONS = [
+  'voice.monitor',
+  'voice.cleanup',
+  'voice.configure',
+] as const;
+
 export function extractApiKeyUserInfo(apiKey: string): NonNullable<AuthenticatedRequest['user']> {
   if (apiKey.startsWith('sk_')) {
     return {
       id: `service_${apiKey.substring(3, 13)}`,
       roles: ['service'],
-      permissions: ['voice.clone', 'voice.read', 'voice.list'],
+      permissions: ['voice.clone', 'voice.read', 'voice.list', ...ADMIN_PERMISSIONS],
     };
   }
   if (apiKey.startsWith('ek_')) {
@@ -92,64 +103,6 @@ export class AuthMiddleware implements NestMiddleware {
     this.logger.debug(`Authenticated request from user ${userInfo.id} to ${req.method} ${req.path}`);
     next();
   }
-}
-
-// Decorator for requiring specific roles
-export function RequireRoles(...roles: string[]) {
-  return function (target: any, propertyKey: string, descriptor: PropertyDescriptor) {
-    const originalMethod = descriptor.value;
-    
-    descriptor.value = async function (...args: any[]) {
-      const req = args[0] as AuthenticatedRequest;
-      
-      if (!req.user) {
-        throw new Error('User not authenticated');
-      }
-      
-      const userRoles = req.user.roles || [];
-      const hasRequiredRole = roles.some(role => userRoles.includes(role));
-      
-      if (!hasRequiredRole) {
-        const logger = new Logger(target.constructor.name);
-        logger.warn(`User ${req.user.id} attempted to access ${propertyKey} without required roles: ${roles.join(', ')}`);
-        
-        throw new Error(`Insufficient permissions. Required roles: ${roles.join(', ')}`);
-      }
-      
-      return originalMethod.apply(this, args);
-    };
-    
-    return descriptor;
-  };
-}
-
-// Decorator for requiring specific permissions
-export function RequirePermissions(...permissions: string[]) {
-  return function (target: any, propertyKey: string, descriptor: PropertyDescriptor) {
-    const originalMethod = descriptor.value;
-    
-    descriptor.value = async function (...args: any[]) {
-      const req = args[0] as AuthenticatedRequest;
-      
-      if (!req.user) {
-        throw new Error('User not authenticated');
-      }
-      
-      const userPermissions = req.user.permissions || [];
-      const hasRequiredPermission = permissions.every(permission => userPermissions.includes(permission));
-      
-      if (!hasRequiredPermission) {
-        const logger = new Logger(target.constructor.name);
-        logger.warn(`User ${req.user.id} attempted to access ${propertyKey} without required permissions: ${permissions.join(', ')}`);
-        
-        throw new Error(`Insufficient permissions. Required: ${permissions.join(', ')}`);
-      }
-      
-      return originalMethod.apply(this, args);
-    };
-    
-    return descriptor;
-  };
 }
 
 // Simple guard for use in controllers

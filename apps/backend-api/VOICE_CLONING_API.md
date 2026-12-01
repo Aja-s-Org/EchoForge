@@ -30,6 +30,10 @@ routes keep requiring an API key and reject web tokens. The legacy
 `/voice/process` check remains unauthenticated and does not accept a web token
 as a credential. Existing API-key clients need no changes.
 
+The `/voice/admin/*` routes need a `sk_` service key: only those keys carry the
+`voice.monitor`, `voice.cleanup` and `voice.configure` permissions. An `ek_` or
+`vc_` key gets `403`, and a missing or invalid key (or a web token) gets `401`.
+
 ## Web sessions (browser clients)
 
 The page never receives the `sk_…` API key. A tab creates its own session,
