@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>How a tab keeps its files</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</head>
+<body>
+<div style="width: 1440px; height: 700px; box-sizing: border-box; padding: 48px; background: #0B1114; color: #E6EEF0; font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.5; display: flex; flex-direction: column; gap: 32px">
+
+  <div style="display: flex; flex-direction: column; gap: 6px">
+    <h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 28px">How a tab keeps track of its own files</h1>
+    <p style="margin: 0; color: #93A7AF; max-width: 900px">The tab’s sessionStorage holds the IDs of the jobs it started. The list only ever shows those IDs, so another tab or another person’s jobs can’t appear.</p>
+  </div>
+
+  <div style="display: flex; gap: 16px; align-items: stretch">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 20px; border: 1px solid #2BD4B4; border-radius: 18px; background: #0F2421">
+      <span style="color: #5FE3C8; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase">1 · Tab opens</span>
+      <span style="font-weight: 600; font-size: 16px">Read sessionStorage</span>
+      <code style="display: block; padding: 12px; border-radius: 10px; background: #0B1114; color: #A6F3E3; font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 1.6; white-space: pre">echoforge.jobs = [
+  { jobId, title,
+    voice, createdAt }
+]</code>
+      <span style="color: #93A7AF">Missing key: empty list.</span>
+    </div>
+    <div style="width: 32px; display: flex; align-items: center; justify-content: center; color: #4FA8E8; font-size: 24px" aria-hidden="true">→</div>
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 20px; border: 1px solid #1C272D; border-radius: 18px; background: #0F171B">
+      <span style="color: #5FE3C8; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase">2 · Start cloning</span>
+      <span style="font-weight: 600; font-size: 16px">Upload, then create the job</span>
+      <code style="display: block; padding: 12px; border-radius: 10px; background: #0B1114; color: #A6F3E3; font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 1.6; white-space: pre">POST /voice/request-upload
+PUT  sample → storage
+POST /voice/clone → jobId</code>
+      <span style="color: #93A7AF">Append the new jobId to sessionStorage straight away.</span>
+    </div>
+    <div style="width: 32px; display: flex; align-items: center; justify-content: center; color: #4FA8E8; font-size: 24px" aria-hidden="true">→</div>
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 20px; border: 1px solid #1C272D; border-radius: 18px; background: #0F171B">
+      <span style="color: #5FE3C8; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase">3 · Poll</span>
+      <span style="font-weight: 600; font-size: 16px">Ask for each job’s status</span>
+      <code style="display: block; padding: 12px; border-radius: 10px; background: #0B1114; color: #A6F3E3; font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 1.6; white-space: pre">GET /voice/jobs/:jobId
+  status, progress,
+  parts, downloadUrl</code>
+      <span style="color: #93A7AF">Every few seconds while running; stop at completed or failed.</span>
+    </div>
+    <div style="width: 32px; display: flex; align-items: center; justify-content: center; color: #4FA8E8; font-size: 24px" aria-hidden="true">→</div>
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 20px; border: 1px solid #1C272D; border-radius: 18px; background: #0F171B">
+      <span style="color: #5FE3C8; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase">4 · Show</span>
+      <span style="font-weight: 600; font-size: 16px">Render this tab’s list</span>
+      <code style="display: block; padding: 12px; border-radius: 10px; background: #0B1114; color: #A6F3E3; font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 1.6; white-space: pre">GET /voice/results/:jobId
+  → fresh download link</code>
+      <span style="color: #93A7AF">Download links expire, so fetch a fresh one on each click.</span>
+    </div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px">
+    <div style="padding: 16px; border-radius: 14px; background: #0F171B; display: flex; flex-direction: column; gap: 4px">
+      <span style="font-weight: 600; color: #5FE3C8">Reload</span>
+      <span style="color: #93A7AF">The list stays: sessionStorage survives a refresh.</span>
+    </div>
+    <div style="padding: 16px; border-radius: 14px; background: #0F171B; display: flex; flex-direction: column; gap: 4px">
+      <span style="font-weight: 600; color: #E9B44C">Close the tab</span>
+      <span style="color: #93A7AF">The list is gone. Jobs still finish on the server, but this browser can’t find them again.</span>
+    </div>
+    <div style="padding: 16px; border-radius: 14px; background: #0F171B; display: flex; flex-direction: column; gap: 4px">
+      <span style="font-weight: 600; color: #E9B44C">New tab</span>
+      <span style="color: #93A7AF">Starts empty. “Duplicate tab” copies the list at that moment, then the two drift apart.</span>
+    </div>
+    <div style="padding: 16px; border-radius: 14px; background: #2E1719; display: flex; flex-direction: column; gap: 4px">
+      <span style="font-weight: 600; color: #F2898A">Open: the API key</span>
+      <span style="color: #D9B3B4">The API takes a secret key. The browser can’t hold it, so the page needs a small proxy or a per-tab token.</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>
