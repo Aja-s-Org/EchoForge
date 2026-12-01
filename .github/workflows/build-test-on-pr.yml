@@ -17,6 +17,8 @@ permissions:
   actions: read
 jobs:
   build-and-test:
+    # Repository variable CI_ENABLED=false turns off CI (see README).
+    if: ${{ vars.CI_ENABLED != 'false' }}
     uses: ./.github/workflows/build-test-common.yml
     with:
       ref: ${{ github.event.pull_request.head.ref }}
@@ -60,7 +62,7 @@ jobs:
         run: |
           gh pr comment "$PR_URL" --body "This is a major Dependabot update. It will not be merged automatically; please review and merge it manually."
   lint-commits:
-    if: ${{ github.actor != 'dependabot[bot]' }}
+    if: ${{ vars.CI_ENABLED != 'false' && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -29,7 +29,8 @@ permissions:
   actions: read
 jobs:
   build-and-test:
-    if: ${{ github.ref == 'refs/heads/main' && !startsWith( github.event.head_commit.message, 'chore(release)' ) }}
+    # Repository variable CI_ENABLED=false turns off CI and releases (see README).
+    if: ${{ vars.CI_ENABLED != 'false' && github.ref == 'refs/heads/main' && !startsWith( github.event.head_commit.message, 'chore(release)' ) }}
     uses: ./.github/workflows/build-test-common.yml
     with:
       ref: ${{ github.ref }}

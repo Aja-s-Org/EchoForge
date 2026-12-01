@@ -78,3 +78,24 @@ without `--skip-publish` it would also try to publish the packages.
 
 Dependabot patch and minor updates are squash-merged by the bot once CI is
 green; major updates stay open for manual review.
+
+### Turning CI/CD off
+
+Two repository variables (Settings > Secrets and variables > Actions >
+Variables) switch the workflows off without editing them. Unset or any value
+other than `false` means on.
+
+| Variable | `false` does |
+|---|---|
+| `CI_ENABLED` | Skips every job: lint, tests, coverage, commit and title checks, Dependabot auto-merge, and releases. |
+| `RELEASE_ENABLED` | Keeps CI, but merges to `main` no longer cut a release tag, so nothing is deployed. |
+
+Skipped jobs count as passing, so pull requests can still be merged.
+
+```bash
+gh variable set CI_ENABLED --body false     # off
+gh variable delete CI_ENABLED               # back on
+```
+
+Both are `false` while the GCP deployment is torn down
+(see [infrastructure/gcp/README.md](infrastructure/gcp/README.md#teardown)).
