@@ -1,0 +1,43 @@
+/// <reference types="vitest/config" />
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+
+// The app only ever calls relative /api paths. In development Vite forwards
+// them to the API (local by default); in production the host does the same:
+// a Firebase Hosting rewrite on GCP, a CloudFront behaviour on AWS.
+const apiTarget = process.env['ECHOFORGE_API_ORIGIN'] ?? 'http://localhost:3000';
+
+export default defineConfig(() => ({
+  root: __dirname,
+  cacheDir: '../../node_modules/.vite/apps/web',
+  plugins: [react()],
+  server: {
+    // Port 4200 is the origin the sample bucket's CORS rule allows by default.
+    port: 4200,
+    strictPort: true,
+    host: 'localhost',
+    proxy: {
+      '/api': { target: apiTarget, changeOrigin: true, secure: true },
+    },
+  },
+  preview: { port: 4300, host: 'localhost' },
+  build: {
+    outDir: '../../dist/apps/web',
+    emptyOutDir: true,
+    reportCompressedSize: true,
+  },
+  test: {
+    name: 'web',
+    watch: false,
+    globals: true,
+    environment: 'jsdom',
+    setupFiles: ['./src/test-setup.ts'],
+    include: ['src/**/*.{test,spec}.{ts,tsx}'],
+    reporters: ['default'],
+    coverage: {
+      reportsDirectory: '../../coverage/apps/web',
+      provider: 'v8' as const,
+      reporter: ['text', 'json', 'html', 'json-summary'],
+    },
+  },
+}));

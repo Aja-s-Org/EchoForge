@@ -1,0 +1,169 @@
+import { ApiError, apiErrorFrom } from './errors';
+import type {
+  CloneAccepted,
+  CloneRequest,
+  JobStatusResponse,
+  ResultDownload,
+  UploadTicket,
+  WebSession,
+} from './types';
+import {
+  clearSession,
+  loadSession,
+  needsRefresh,
+  saveSession,
+} from '../state/tabSession';
+
+type Fetch = typeof fetch;
+
+export interface ApiClientOptions {
+  /** Base path of the API; the host forwards it to the backend. */
+  basePath?: string;
+  fetch?: Fetch;
+  /** Cloudflare Turnstile token, once #62 turns the check on. */
+  turnstileToken?: () => Promise<string | undefined>;
+}
+
+/**
+ * Talks to the EchoForge API with this tab's web-session token (#58). The
+ * token is created on first use, kept in sessionStorage, refreshed shortly
+ * before it expires, and refreshed once more if a request comes back 401.
+ */
+export class ApiClient {
+  private readonly basePath: string;
+  private readonly fetchImpl: Fetch;
+  private readonly turnstileToken?: () => Promise<string | undefined>;
+  private session: WebSession | undefined;
+  private pending: Promise<WebSession> | undefined;
+
+  constructor(options: ApiClientOptions = {}) {
+    this.basePath = options.basePath ?? '/api';
+    this.fetchImpl = options.fetch ?? ((...args) => window.fetch(...args));
+    this.turnstileToken = options.turnstileToken;
+    this.session = loadSession();
+  }
+
+  requestUpload(fileName: string, contentType: string): Promise<UploadTicket> {
+    return this.authed<UploadTicket>('/voice/request-upload', {
+      method: 'POST',
+      body: JSON.stringify({ fileName, contentType }),
+    });
+  }
+
+  clone(request: CloneRequest): Promise<CloneAccepted> {
+    return this.authed<CloneAccepted>('/voice/clone', {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  }
+
+  jobStatus(jobId: string): Promise<JobStatusResponse> {
+    return this.authed<JobStatusResponse>(`/voice/jobs/${encodeURIComponent(jobId)}`);
+  }
+
+  result(jobId: string): Promise<ResultDownload> {
+    return this.authed<ResultDownload>(`/voice/results/${encodeURIComponent(jobId)}`);
+  }
+
+  /**
+   * Sends the sample straight to storage with the exact headers or form
+   * fields the API signed. The API is not involved in the transfer.
+   */
+  async upload(ticket: UploadTicket, file: Blob): Promise<void> {
+    let response: Response;
+    if (ticket.method === 'POST') {
+      const form = new FormData();
+      for (const [key, value] of Object.entries(ticket.uploadFields ?? {})) {
+        form.append(key, value);
+      }
+      form.append('file', file);
+      response = await this.fetchImpl(ticket.uploadUrl, { method: 'POST', body: form });
+    } else {
+      response = await this.fetchImpl(ticket.uploadUrl, {
+        method: 'PUT',
+        headers: ticket.uploadHeaders ?? {},
+        body: file,
+      });
+    }
+    if (!response.ok) {
+      throw new ApiError(response.status, `The upload to storage failed (${response.status}).`);
+    }
+  }
+
+  /** The current token, creating or refreshing the tab session as needed. */
+  async token(): Promise<string> {
+    if (this.session && !needsRefresh(this.session)) return this.session.token;
+    return (await this.renew()).token;
+  }
+
+  private renew(): Promise<WebSession> {
+    // One renewal at a time: parallel polls share the same request.
+    this.pending ??= this.obtainSession().finally(() => {
+      this.pending = undefined;
+    });
+    return this.pending;
+  }
+
+  private async obtainSession(): Promise<WebSession> {
+    const current = this.session;
+    if (current) {
+      try {
+        return this.remember(
+          await this.json<WebSession>('/web/session/refresh', {
+            method: 'POST',
+            body: JSON.stringify({ token: current.token }),
+          }),
+        );
+      } catch (error) {
+        // A refused refresh (past the grace period or the maximum age) means
+        // a new session. Jobs from the old one are no longer readable.
+        if (!(error instanceof ApiError) || error.status !== 401) throw error;
+        this.session = undefined;
+        clearSession();
+      }
+    }
+    const turnstileToken = await this.turnstileToken?.();
+    return this.remember(
+      await this.json<WebSession>('/web/session', {
+        method: 'POST',
+        body: JSON.stringify(turnstileToken ? { turnstileToken } : {}),
+      }),
+    );
+  }
+
+  private remember(session: WebSession): WebSession {
+    this.session = session;
+    saveSession(session);
+    return session;
+  }
+
+  private async authed<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const send = async (token: string) =>
+      this.json<T>(path, {
+        ...init,
+        headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` },
+      });
+
+    const token = await this.token();
+    try {
+      return await send(token);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 401) throw error;
+      // The token was rejected early (clock skew, server restart with a new
+      // key): renew once and retry.
+      if (this.session?.token === token) {
+        this.session = { ...this.session, expiresAt: new Date(0).toISOString() };
+      }
+      return send((await this.renew()).token);
+    }
+  }
+
+  private async json<T>(path: string, init: RequestInit): Promise<T> {
+    const headers = new Headers(init.headers);
+    headers.set('Accept', 'application/json');
+    if (init.body !== undefined) headers.set('Content-Type', 'application/json');
+    const response = await this.fetchImpl(`${this.basePath}${path}`, { ...init, headers });
+    if (!response.ok) throw await apiErrorFrom(response);
+    return (await response.json()) as T;
+  }
+}

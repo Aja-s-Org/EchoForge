@@ -1,6 +1,6 @@
 # EchoForge web app design
 
-Wireframes and brand assets for the browser frontend. Nothing here is built yet.
+Wireframes and brand assets for the browser frontend. The app itself is in [apps/web](../../apps/web/README.md).
 
 Open any page in `wireframes/` straight in a browser; they are static HTML with no build step. The editable original is a claude.ai design canvas, [EchoForge wireframes](https://claude.ai/artifact/X5ugjug7v321DNTXoyYAfY), which only people it is shared with can open. When the canvas changes, export it again and replace these files.
 

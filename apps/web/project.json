@@ -1,0 +1,23 @@
+{
+  "name": "web",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "./apps/web/src",
+  "projectType": "application",
+  "tags": ["type:app"],
+  "targets": {
+    "coverage": {
+      "executor": "@nx/vite:test",
+      "outputs": ["{workspaceRoot}/coverage/apps/web"],
+      "options": {
+        "passWithNoTests": true,
+        "reportsDirectory": "../../coverage/apps/web",
+        "coverage": {
+          "enabled": true,
+          "provider": "v8",
+          "reportsDirectory": "../../coverage/apps/web",
+          "reporter": ["text", "json", "html", "json-summary"]
+        }
+      }
+    }
+  }
+}
