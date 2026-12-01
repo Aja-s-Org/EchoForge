@@ -46,4 +46,4 @@ Type: Space Grotesk for headings, Inter for text, JetBrains Mono for job IDs and
 - **Each tab lists only its own jobs.** The tab keeps the job IDs it started in sessionStorage and only ever shows those. A reload keeps the list; closing the tab clears it, though the jobs still finish on the server; a new tab starts empty. The home screen says this under the list.
 - **Progress comes from `GET /voice/jobs/:id`**, polled every few seconds while a job runs. Split clones (#52) report each part's chunk count, which the per-part bars show.
 - **Download links expire**, so the download button fetches a fresh one from `GET /voice/results/:id` on each click.
-- **The browser never holds the API key.** It gets a short-lived per-tab token from the API instead; see the web sessions issue.
+- **The browser never holds the API key.** It gets a short-lived per-tab token from the API instead (#58). Building the app itself is #59.
