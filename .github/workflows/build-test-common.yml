@@ -108,7 +108,9 @@ jobs:
     outputs:
       latestGitRef: ${{ steps.git-ref.outputs.latestGitRef }}
     timeout-minutes: 5
-    if: inputs.is_default_branch
+    # Repository variable RELEASE_ENABLED=false keeps CI but stops tagging
+    # releases, so nothing is deployed (see README).
+    if: inputs.is_default_branch && vars.RELEASE_ENABLED != 'false'
     steps:
       - uses: actions/checkout@v7
         with:

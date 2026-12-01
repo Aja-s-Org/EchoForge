@@ -12,11 +12,11 @@ resource "google_firestore_database" "voice_jobs" {
   location_id = var.gcp_region
   type        = "FIRESTORE_NATIVE"
 
-  depends_on = [google_project_service.firestore]
+  # Delete the database (and every job and session record) on destroy. With
+  # the provider default, ABANDON, a teardown would leave it behind.
+  deletion_policy = "DELETE"
 
-  lifecycle {
-    prevent_destroy = true
-  }
+  depends_on = [google_project_service.firestore]
 }
 
 # Match the samples bucket's one-day lifecycle. The API sets the expiresAt

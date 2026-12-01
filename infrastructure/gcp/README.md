@@ -444,3 +444,29 @@ Already done for `echoforge-494507`; for a new project:
   `billable_instance_time`, not instance count. The remaining cost is object
   storage (the ~3 GB models bucket plus samples kept for one day) and any
   Firestore/Pub/Sub operations.
+
+## Teardown
+
+Everything in this configuration can be destroyed except the Terraform state
+bucket and the random suffix in its name, which stay so a later `terraform
+apply` recreates the deployment with the same backend. From a checkout of
+`main`, signed in with an account that owns the project:
+
+```bash
+terraform init
+terraform state list \
+  | grep -vE '^(google_storage_bucket\.tf_state|random_id\.bucket_suffix|data\.)' \
+  | sed 's/^/-target=/' | xargs terraform destroy -var image_tag=teardown
+```
+
+`deletion_policy = "DELETE"` on the Firestore database makes the destroy delete
+it and every job and session record. These are not in Terraform and are
+removed by hand: the Artifact Registry repository `echoforge-repo` (the images),
+any Vertex AI endpoints and models from GPU tests (#52), the
+`<project>_cloudbuild` source bucket, and the Hosting content
+(`firebase hosting:disable`). Firebase stays added to the project and the
+default Hosting site can't be deleted; both are free.
+
+Turn CI/CD off first (see the root README), so a merge can't release into a
+half-deleted project. To bring it back, recreate `echoforge-repo`, turn
+releases on, and release; the first deploy stages the models again.
