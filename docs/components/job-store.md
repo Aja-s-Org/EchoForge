@@ -6,8 +6,9 @@ The API keeps voice jobs behind the `JobStore` interface in `apps/backend-api/sr
 |---|---|---|
 | `memory` (default) | `InMemoryJobStore` | Local runs and tests |
 | `firestore` | `FirestoreJobStore` | Google Cloud |
+| `dynamodb` | `DynamoDBJobStore` | AWS |
 
-On Google Cloud, jobs live in the native Firestore `voice-jobs` collection, one document per job ID. The document is defined by [`docs/job-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-schema.json), which both the TypeScript tests and the Python worker validate against.
+On Google Cloud, jobs live in the native Firestore `voice-jobs` collection. On AWS, they live in the DynamoDB `echoforge-voice-jobs` table, and browser-tab sessions live in `echoforge-web-sessions`; both table names can be overridden with `DYNAMODB_TABLE` and `DYNAMODB_WEB_SESSIONS_TABLE`. In every implementation there is one record per job ID. The record is defined by [`docs/job-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-schema.json), which both the TypeScript tests and the Python worker validate against.
 
 ## Lifecycle
 
@@ -19,13 +20,17 @@ queued → dispatched → running → transcribing / generating / uploading → 
 - **dispatched:** `/internal/clone-jobs` started a Cloud Run job execution and took a concurrency slot with a lease.
 - **running:** the worker claimed the job.
 
-`claim(jobId, ownerId)` is atomic and only moves a claimable job to `running`. Two callers racing for the same job produce exactly one winner, so a rolling deploy can't process a job twice. Finished jobs can't be claimed.
+`claim(jobId, ownerId)` is atomic and only moves a claimable job to `running`. Two callers racing for the same job produce exactly one winner, so a rolling deploy can't process a job twice. Finished jobs can't be claimed. DynamoDB implements this with a conditional update on the job's internal version. Both the API and worker retry a lost version conflict, then reread: a losing claim sees that another execution owns the job, and a losing split-task write sees the other task's field update.
 
-After the claim, progress arrives as ordered events on the `job-events` topic, which `/internal/job-events` applies. The worker writes only its claim, a heartbeat every 30 seconds, and a fallback result if it can't publish its final event. The Cloud Scheduler sweep (`/internal/sweep`) fails jobs whose lease ran out or whose heartbeat went stale, and frees their slots.
+After the claim, progress arrives as ordered events on the `job-events` topic, which `/internal/job-events` applies. Events are applied with the same version guard, so a late or duplicate event cannot move a job backwards or resurrect a completed one. The worker writes only its claim, a heartbeat every 30 seconds, and a fallback result if it can't publish its final event. If that fallback marks a job terminal, it releases the per-tab active count in the same DynamoDB transaction. The Cloud Scheduler sweep (`/internal/sweep`) fails jobs whose lease ran out or whose heartbeat went stale, and frees their slots. On DynamoDB, the sweep uses status/range indexes on heartbeat, lease and queued-publish time.
+
+## Web-session limits
+
+A browser tab can keep a bounded number of queued or active jobs, and an IP can create a bounded number of sessions per hour. On DynamoDB these are not count-then-write checks. Each session/IP has a versioned counter item, and the counter update is committed in the same transaction as the new job or session. A losing request rereads the counter and sees the winner. Terminal, deleted and expired jobs release their active count, so a finished clone does not leave a tab stuck at its cap.
 
 ## Expiry
 
-Every job has `expiresAt = createdAt + 24 hours`, matching the samples bucket lifecycle. A Firestore TTL policy on `voice-jobs.expiresAt` deletes old documents. Firestore TTL usually runs within a day of the expiry time, so a document can outlive 24 hours by up to about another day.
+Every job has `expiresAt = createdAt + 24 hours`, matching the samples bucket lifecycle. Firestore deletes old documents with a TTL policy on `voice-jobs.expiresAt`; DynamoDB does the same with a TTL on the table's numeric `expiresAt` attribute. TTL deletion is asynchronous and can lag, so both stores also treat an item whose expiry has passed as gone when they read it.
 
 ## Tests
 
@@ -43,3 +48,12 @@ FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npx nx test backend-api
 ```
 
 Without `FIRESTORE_EMULATOR_HOST` that suite is skipped. It covers create, get, update and delete, concurrent claims, running-job counts and the one-day expiry against real Firestore transactions.
+
+The DynamoDB tests need DynamoDB Local:
+
+```bash
+DYNAMODB_ENDPOINT=http://127.0.0.1:8000 npx nx test backend-api
+cd apps/voice-inference && PYTHONPATH=src DYNAMODB_ENDPOINT=http://127.0.0.1:8000 python3 -m pytest
+```
+
+Without `DYNAMODB_ENDPOINT` those suites are skipped. CI starts DynamoDB Local as a service and sets that variable for both suites. They cover the same contract against DynamoDB, including the two-workers-racing claim, dispatch-slot counters, event ordering, per-IP and per-tab limits, concurrent split-part claims and outputs, expired reads and multi-page listings.

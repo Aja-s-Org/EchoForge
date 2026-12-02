@@ -1,0 +1,1975 @@
+import { Injectable, Logger } from '@nestjs/common';
+import {
+  ConditionalCheckFailedException,
+  DynamoDBClient,
+  TransactionCanceledException,
+  TransactionConflictException,
+} from '@aws-sdk/client-dynamodb';
+import {
+  DeleteCommand,
+  DynamoDBDocumentClient,
+  GetCommand,
+  PutCommand,
+  QueryCommand,
+  ScanCommand,
+  TransactWriteCommand,
+  TransactWriteCommandInput,
+  UpdateCommand,
+} from '@aws-sdk/lib-dynamodb';
+import { JobEvent } from './job-event';
+import {
+  CreateWebSessionInput,
+  CreateWebSessionJobInput,
+  CreateWebSessionJobResult,
+  DEFAULT_VOICE_GPU_MAX_CONCURRENT,
+  DispatchReservation,
+  EventApplication,
+  JobSlot,
+  JobStore,
+  ListJobsOptions,
+  NewVoiceJob,
+  RefreshWebSessionInput,
+  SweepCandidates,
+  SweepCutoffs,
+  VOICE_JOB_STATUSES,
+  VOICE_JOB_TTL_MS,
+  VoiceJob,
+  WebSessionRecord,
+  claimTransition,
+  eventTransition,
+  filterAndPaginateJobs,
+  fitsUnderCap,
+  generateJobId,
+  isRunningStatus,
+  isTerminalStatus,
+  isWebJobActive,
+  isWorkerActiveStatus,
+  jobTaskCount,
+  makeVoiceJob,
+} from './job-store';
+
+/** Internal attributes are stripped before a job is returned to callers. */
+const INTERNAL_JOB_FIELDS = [
+  '_version',
+  '_leaseUntilEpoch',
+  '_heartbeatAtEpoch',
+  '_queuedAtEpoch',
+] as const;
+
+const DATE_FIELDS = new Set([
+  'createdAt',
+  'updatedAt',
+  'expiresAt',
+  'startedAt',
+  'completedAt',
+  'leaseUntil',
+  'dispatchedAt',
+  'heartbeatAt',
+  'lastQueuedPublishAt',
+]);
+
+const SLOT_PREFIX = '__slot:';
+const COUNTER_PREFIX = '__counter:';
+const LIMIT_PREFIX = '__limit:';
+const INTERNAL_ID_PREFIX = '__';
+const CPU_COUNTER_ID = `${COUNTER_PREFIX}cpu`;
+const GPU_COUNTER_ID = `${COUNTER_PREFIX}gpu`;
+const MAX_RETRIES = 8;
+/**
+ * Limit counters outlive the hour they rate-limit, but not the jobs they
+ * count. DynamoDB TTL then removes idle per-tab and per-IP bookkeeping.
+ */
+const LIMIT_TTL_MS = 25 * 60 * 60 * 1000;
+
+type AttributeMap = Record<string, unknown>;
+
+interface JobRecord {
+  job: VoiceJob;
+  version: number;
+}
+
+interface SlotRecord {
+  jobId: string;
+  leaseUntil: Date;
+  backend: 'cpu' | 'gpu';
+  tasks: number;
+  executionName?: string;
+  version: number;
+}
+
+interface WebSessionRecordWithVersion extends WebSessionRecord {
+  version: number;
+}
+
+interface JobLimitRecord {
+  version: number;
+  active: number;
+  /** Job ID to creation epoch; one hour of IDs is small and bounded. */
+  recent: Record<string, number>;
+}
+
+interface IpLimitRecord {
+  version: number;
+  /** Session ID to creation/expiry epochs. */
+  recent: Record<string, { createdAt: number; expiresAt: number }>;
+}
+
+export interface DynamoDBJobStoreOptions {
+  tableName?: string;
+  webSessionsTableName?: string;
+  endpoint?: string;
+  region?: string;
+  ttlMs?: number;
+  idGenerator?: () => string;
+  client?: DynamoDBDocumentClient;
+}
+
+/**
+ * DynamoDB implementation of the shared job store.
+ *
+ * Every mutable item has an internal `_version`. Writes read the item, decide
+ * the patch from that snapshot, then require the version to be unchanged. A
+ * loser retries with a fresh snapshot, which makes claims, event ordering,
+ * part claims and session limits atomic even under parallel API workers.
+ * Dispatch slots use numeric counter items updated with an arithmetic `ADD`
+ * and a condition, in the same transaction as the job status write.
+ */
+@Injectable()
+export class DynamoDBJobStore implements JobStore {
+  private readonly logger = new Logger(DynamoDBJobStore.name);
+  private readonly tableName: string;
+  private readonly webSessionsTableName: string;
+  private readonly ttlMs: number;
+  private readonly idGenerator: () => string;
+  private readonly client: DynamoDBDocumentClient;
+
+  constructor(options: DynamoDBJobStoreOptions = {}) {
+    this.tableName = options.tableName ?? 'echoforge-voice-jobs';
+    this.webSessionsTableName =
+      options.webSessionsTableName ?? 'echoforge-web-sessions';
+    this.ttlMs = options.ttlMs ?? VOICE_JOB_TTL_MS;
+    this.idGenerator = options.idGenerator ?? generateJobId;
+    if (options.client) {
+      this.client = options.client;
+    } else {
+      const base = new DynamoDBClient({
+        region: options.region ?? process.env['AWS_REGION'] ?? 'us-west-2',
+        endpoint: options.endpoint ?? process.env['DYNAMODB_ENDPOINT'],
+      });
+      this.client = DynamoDBDocumentClient.from(base, {
+        marshallOptions: { removeUndefinedValues: true },
+      });
+    }
+  }
+
+  async create(input: NewVoiceJob): Promise<VoiceJob> {
+    const job = makeVoiceJob(input, {
+      id: this.idGenerator(),
+      ttlMs: this.ttlMs,
+    });
+
+    if (!job.webSessionId) {
+      await this.putJob(job);
+    } else {
+      // Jobs can also be created directly. Keep the per-tab counter in step so
+      // later createWebSessionJob calls still see this active job.
+      for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+        const limit = await this.getJobLimit(job.webSessionId);
+        const hourAgo = this.toEpochSeconds(
+          new Date(job.createdAt.getTime() - 60 * 60 * 1000)
+        );
+        const recent = Object.fromEntries(
+          Object.entries(limit.recent).filter(
+            ([, createdAt]) => createdAt >= hourAgo
+          )
+        );
+        recent[job.id] = this.toEpochSeconds(job.createdAt);
+        try {
+          await this.client.send(
+            new TransactWriteCommand({
+              TransactItems: [
+                {
+                  Put: {
+                    TableName: this.tableName,
+                    Item: this.serializeJob(job, 1),
+                    ConditionExpression: 'attribute_not_exists(id)',
+                  },
+                },
+                this.jobLimitUpdate(
+                  job.webSessionId,
+                  limit,
+                  limit.active + (isWebJobActive(job.status) ? 1 : 0),
+                  recent
+                ),
+              ],
+            })
+          );
+          break;
+        } catch (error) {
+          if (attempt === MAX_RETRIES - 1 || !this.isConflict(error)) {
+            throw error;
+          }
+          await this.waitBeforeRetry(attempt);
+        }
+      }
+    }
+
+    this.logger.log(
+      `Created voice cloning job ${job.id} with status ${job.status}`
+    );
+    return job;
+  }
+
+  private async putJob(job: VoiceJob): Promise<void> {
+    await this.client.send(
+      new PutCommand({
+        TableName: this.tableName,
+        Item: this.serializeJob(job, 1),
+        ConditionExpression: 'attribute_not_exists(id)',
+      })
+    );
+  }
+
+  async get(jobId: string): Promise<VoiceJob | null> {
+    const record = await this.getJobRecord(jobId);
+    return record?.job ?? null;
+  }
+
+  async claim(jobId: string, ownerId: string): Promise<boolean> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const record = await this.getJobRecord(jobId);
+      if (!record) return false;
+      const patch = claimTransition(record.job, ownerId);
+      if (!patch) return false;
+
+      const slot = await this.getSlot(jobId);
+      const update = this.jobUpdate(record, patch);
+      const condition = this.jobCondition(
+        record,
+        `attribute_exists(id) AND #status IN (:queued, :dispatched) AND (attribute_not_exists(executionName) OR executionName = :owner)`
+      );
+      const names = {
+        ...update.names,
+        '#status': 'status',
+      };
+      const values = {
+        ...update.values,
+        ':queued': 'queued',
+        ':dispatched': 'dispatched',
+        ':owner': ownerId,
+      };
+
+      try {
+        await this.client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Update: {
+                  TableName: this.tableName,
+                  Key: { id: jobId },
+                  UpdateExpression: update.expression,
+                  ConditionExpression: condition,
+                  ExpressionAttributeNames: names as Record<string, string>,
+                  ExpressionAttributeValues: values,
+                },
+              },
+              ...(slot ? [this.slotOwnerUpdate(slot, ownerId)] : []),
+            ],
+          })
+        );
+        return true;
+      } catch (error) {
+        if (this.isConflict(error)) continue;
+        throw error;
+      }
+    }
+    return false;
+  }
+
+  async update(
+    jobId: string,
+    patch: Partial<VoiceJob>
+  ): Promise<VoiceJob | null> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const record = await this.getJobRecord(jobId);
+      if (!record) return null;
+      const { id: _id, createdAt: _createdAt, ...changes } = patch;
+      const withTimestamp = {
+        ...changes,
+        updatedAt: patch.updatedAt ?? new Date(),
+      };
+      const update = this.jobUpdate(record, withTimestamp);
+      const becomesTerminal =
+        withTimestamp.status !== undefined &&
+        isTerminalStatus(withTimestamp.status);
+      const releaseLimit =
+        becomesTerminal &&
+        isWebJobActive(record.job.status) &&
+        record.job.webSessionId
+          ? await this.releaseJobLimit(record.job.webSessionId, jobId)
+          : null;
+
+      try {
+        if (releaseLimit) {
+          await this.client.send(
+            new TransactWriteCommand({
+              TransactItems: [
+                {
+                  Update: {
+                    TableName: this.tableName,
+                    Key: { id: jobId },
+                    UpdateExpression: update.expression,
+                    ConditionExpression: this.jobCondition(record),
+                    ExpressionAttributeNames: update.names,
+                    ExpressionAttributeValues: {
+                      ...update.values,
+                      ':expected': record.version,
+                    },
+                  },
+                },
+                releaseLimit,
+              ],
+            })
+          );
+        } else {
+          await this.client.send(
+            new UpdateCommand({
+              TableName: this.tableName,
+              Key: { id: jobId },
+              UpdateExpression: update.expression,
+              ConditionExpression: this.jobCondition(record),
+              ExpressionAttributeNames: update.names,
+              ExpressionAttributeValues: {
+                ...update.values,
+                ':expected': record.version,
+              },
+            })
+          );
+        }
+        return this.applyPatch(record.job, withTimestamp);
+      } catch (error) {
+        if (this.isConflict(error)) continue;
+        throw error;
+      }
+    }
+    return null;
+  }
+
+  async delete(jobId: string): Promise<boolean> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const record = await this.getJobRecord(jobId);
+      if (!record) return false;
+      const releaseLimit = record.job.webSessionId
+        ? await this.releaseJobLimit(
+            record.job.webSessionId,
+            jobId,
+            true,
+            isWebJobActive(record.job.status)
+          )
+        : null;
+      try {
+        if (releaseLimit) {
+          await this.client.send(
+            new TransactWriteCommand({
+              TransactItems: [
+                {
+                  Delete: {
+                    TableName: this.tableName,
+                    Key: { id: jobId },
+                    ConditionExpression: this.jobCondition(record),
+                    ExpressionAttributeNames: {
+                      '#version': '_version',
+                    } as Record<string, string>,
+                    ExpressionAttributeValues: {
+                      ':expected': record.version,
+                    },
+                  },
+                },
+                releaseLimit,
+              ],
+            })
+          );
+        } else {
+          await this.client.send(
+            new DeleteCommand({
+              TableName: this.tableName,
+              Key: { id: jobId },
+              ConditionExpression: this.jobCondition(record),
+              ExpressionAttributeNames: {
+                '#version': '_version',
+              } as Record<string, string>,
+              ExpressionAttributeValues: { ':expected': record.version },
+            })
+          );
+        }
+        return true;
+      } catch (error) {
+        if (this.isConflict(error)) continue;
+        throw error;
+      }
+    }
+    return false;
+  }
+
+  async list(options: ListJobsOptions = {}): Promise<VoiceJob[]> {
+    const items = options.status
+      ? await this.queryAll({
+          TableName: this.tableName,
+          IndexName: 'status-index',
+          KeyConditionExpression: '#status = :status',
+          ExpressionAttributeNames: { '#status': 'status' } as Record<
+            string,
+            string
+          >,
+          ExpressionAttributeValues: { ':status': options.status },
+        })
+      : await this.scanAll({
+          TableName: this.tableName,
+          FilterExpression: 'NOT begins_with(#id, :internal)',
+          ExpressionAttributeNames: { '#id': 'id' } as Record<string, string>,
+          ExpressionAttributeValues: { ':internal': INTERNAL_ID_PREFIX },
+        });
+    const jobs = this.liveJobs(items);
+    return filterAndPaginateJobs(jobs, options);
+  }
+
+  async countRunning(): Promise<number> {
+    let count = 0;
+    for (const status of VOICE_JOB_STATUSES) {
+      if (!isRunningStatus(status)) continue;
+      count += this.liveJobs(
+        await this.queryAll({
+          TableName: this.tableName,
+          IndexName: 'status-index',
+          KeyConditionExpression: '#status = :status',
+          ExpressionAttributeNames: { '#status': 'status' } as Record<
+            string,
+            string
+          >,
+          ExpressionAttributeValues: { ':status': status },
+        })
+      ).length;
+    }
+    return count;
+  }
+
+  async countActiveWebSessionJobs(webSessionId: string): Promise<number> {
+    return this.liveJobs(await this.queryWebSessionJobs(webSessionId)).filter(
+      (job) => isWebJobActive(job.status)
+    ).length;
+  }
+
+  async countWebSessionClones(
+    webSessionId: string,
+    since: Date
+  ): Promise<number> {
+    return this.liveJobs(await this.queryWebSessionJobs(webSessionId)).filter(
+      (job) => job.createdAt.getTime() >= since.getTime()
+    ).length;
+  }
+
+  async countWebSessionsByIp(clientIp: string, since: Date): Promise<number> {
+    // This is a reporting count; atomic creation uses the versioned IP limit
+    // item, so the GSI's eventual consistency cannot let parallel writes pass.
+    const items = await this.queryAll({
+      TableName: this.webSessionsTableName,
+      IndexName: 'clientIp-index',
+      KeyConditionExpression: '#ip = :ip',
+      ExpressionAttributeNames: { '#ip': 'clientIp' },
+      ExpressionAttributeValues: { ':ip': clientIp },
+    });
+    const now = this.toEpochSeconds(new Date());
+    return items.filter((item) => {
+      const createdAt = this.numberValue(item['createdAt']);
+      const expiresAt = this.numberValue(item['expiresAt']);
+      return (
+        createdAt !== undefined &&
+        expiresAt !== undefined &&
+        expiresAt > now &&
+        createdAt >= this.toEpochSeconds(since)
+      );
+    }).length;
+  }
+
+  async createWebSession(input: CreateWebSessionInput): Promise<boolean> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const limit = await this.getIpLimit(input.clientIp);
+      const since = this.toEpochSeconds(input.rateLimitSince);
+      const now = this.toEpochSeconds(new Date());
+      const recent = Object.fromEntries(
+        Object.entries(limit.recent).filter(
+          ([, entry]) => entry.createdAt >= since && entry.expiresAt > now
+        )
+      );
+      if (Object.keys(recent).length >= input.maxPerIp) return false;
+
+      recent[input.sessionId] = {
+        createdAt: this.toEpochSeconds(new Date(input.createdAt)),
+        expiresAt: this.toEpochSeconds(new Date(input.expiresAt)),
+      };
+      try {
+        await this.client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Put: {
+                  TableName: this.webSessionsTableName,
+                  Item: {
+                    sessionId: input.sessionId,
+                    clientIp: input.clientIp,
+                    createdAt: this.toEpochSeconds(new Date(input.createdAt)),
+                    expiresAt: this.toEpochSeconds(new Date(input.expiresAt)),
+                    _version: 1,
+                  },
+                  ConditionExpression: 'attribute_not_exists(sessionId)',
+                },
+              },
+              this.ipLimitUpdate(input.clientIp, limit, recent),
+            ],
+          })
+        );
+        return true;
+      } catch (error) {
+        if (this.isConflict(error)) {
+          await this.waitBeforeRetry(attempt);
+          continue;
+        }
+        throw error;
+      }
+    }
+    return false;
+  }
+
+  async getWebSession(sessionId: string): Promise<WebSessionRecord | null> {
+    const record = await this.getWebSessionRecord(sessionId);
+    return record
+      ? {
+          sessionId: record.sessionId,
+          clientIp: record.clientIp,
+          createdAt: record.createdAt,
+          expiresAt: record.expiresAt,
+        }
+      : null;
+  }
+
+  async refreshWebSession(input: RefreshWebSessionInput): Promise<boolean> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const record = await this.getWebSessionRecord(input.sessionId);
+      if (!record) return false;
+      if (record.expiresAt.getTime() < input.notBefore.getTime()) return false;
+
+      const ipLimit = await this.getIpLimit(record.clientIp);
+      const recent = { ...ipLimit.recent };
+      if (recent[input.sessionId]) {
+        recent[input.sessionId] = {
+          ...recent[input.sessionId],
+          expiresAt: this.toEpochSeconds(new Date(input.expiresAt)),
+        };
+      }
+      const sessionUpdate = {
+        Update: {
+          TableName: this.webSessionsTableName,
+          Key: { sessionId: input.sessionId },
+          UpdateExpression: 'SET expiresAt = :expires, #version = :next',
+          ConditionExpression:
+            '#version = :expected AND expiresAt >= :notBefore',
+          ExpressionAttributeNames: { '#version': '_version' },
+          ExpressionAttributeValues: {
+            ':expires': this.toEpochSeconds(new Date(input.expiresAt)),
+            ':next': record.version + 1,
+            ':expected': record.version,
+            ':notBefore': this.toEpochSeconds(input.notBefore),
+          },
+        },
+      };
+
+      try {
+        if (ipLimit.version === 0) {
+          await this.client.send(new UpdateCommand(sessionUpdate.Update));
+        } else {
+          await this.client.send(
+            new TransactWriteCommand({
+              TransactItems: [
+                sessionUpdate,
+                this.ipLimitUpdate(record.clientIp, ipLimit, recent),
+              ],
+            })
+          );
+        }
+        return true;
+      } catch (error) {
+        if (this.isConflict(error)) continue;
+        throw error;
+      }
+    }
+    return false;
+  }
+
+  async deleteWebSession(sessionId: string): Promise<boolean> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const record = await this.getWebSessionRecord(sessionId);
+      if (!record) return false;
+      const removeLimit = await this.removeIpLimit(record.clientIp, sessionId);
+      try {
+        if (removeLimit) {
+          await this.client.send(
+            new TransactWriteCommand({
+              TransactItems: [
+                {
+                  Delete: {
+                    TableName: this.webSessionsTableName,
+                    Key: { sessionId },
+                    ConditionExpression: '#version = :expected',
+                    ExpressionAttributeNames: { '#version': '_version' },
+                    ExpressionAttributeValues: {
+                      ':expected': record.version,
+                    },
+                  },
+                },
+                removeLimit,
+              ],
+            })
+          );
+        } else {
+          await this.client.send(
+            new DeleteCommand({
+              TableName: this.webSessionsTableName,
+              Key: { sessionId },
+              ConditionExpression: '#version = :expected',
+              ExpressionAttributeNames: { '#version': '_version' },
+              ExpressionAttributeValues: { ':expected': record.version },
+            })
+          );
+        }
+        return true;
+      } catch (error) {
+        if (this.isConflict(error)) continue;
+        throw error;
+      }
+    }
+    return false;
+  }
+
+  async createWebSessionJob(
+    input: CreateWebSessionJobInput
+  ): Promise<CreateWebSessionJobResult> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const limit = await this.getJobLimit(input.webSessionId);
+      const since = this.toEpochSeconds(input.clonesSince);
+      const recent = Object.fromEntries(
+        Object.entries(limit.recent).filter(
+          ([, createdAt]) => createdAt >= since
+        )
+      );
+
+      // The counter item is updated in the same transaction as the job Put
+      // and guarded by its version. No parallel request can pass either cap.
+      if (limit.active >= input.maxActiveJobs) {
+        return { outcome: 'active-limit' };
+      }
+      if (Object.keys(recent).length >= input.maxClonesPerHour) {
+        return { outcome: 'hourly-limit' };
+      }
+
+      const job = makeVoiceJob(input, {
+        id: this.idGenerator(),
+        ttlMs: this.ttlMs,
+        now: input.now,
+      });
+      recent[job.id] = this.toEpochSeconds(job.createdAt);
+      try {
+        await this.client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Put: {
+                  TableName: this.tableName,
+                  Item: this.serializeJob(job, 1),
+                  ConditionExpression: 'attribute_not_exists(id)',
+                },
+              },
+              this.jobLimitUpdate(
+                input.webSessionId,
+                limit,
+                limit.active + 1,
+                recent
+              ),
+            ],
+          })
+        );
+        return { outcome: 'created', job };
+      } catch (error) {
+        if (this.isConflict(error)) {
+          await this.waitBeforeRetry(attempt);
+          continue;
+        }
+        throw error;
+      }
+    }
+    return { outcome: 'active-limit' };
+  }
+
+  async reserveDispatch(input: {
+    jobId: string;
+    maxConcurrent: number;
+    maxConcurrentGpu?: number;
+    leaseUntil: Date;
+    now?: Date;
+  }): Promise<DispatchReservation> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const record = await this.getJobRecord(input.jobId);
+      if (!record) return { outcome: 'not-found' };
+      if (record.job.status !== 'queued') {
+        return { outcome: 'already-active', job: record.job };
+      }
+
+      const backend = record.job.backend ?? 'cpu';
+      const cap =
+        backend === 'gpu'
+          ? (input.maxConcurrentGpu ?? DEFAULT_VOICE_GPU_MAX_CONCURRENT)
+          : input.maxConcurrent;
+      const tasks = jobTaskCount(record.job);
+      const used = await this.counterValue(backend);
+      if (!fitsUnderCap(used, tasks, cap)) {
+        return { outcome: 'at-cap', job: record.job };
+      }
+
+      const now = input.now ?? new Date();
+      const patch: Partial<VoiceJob> = {
+        status: 'dispatched',
+        dispatchedAt: now,
+        leaseUntil: input.leaseUntil,
+        updatedAt: now,
+      };
+      const update = this.jobUpdate(record, patch);
+      try {
+        await this.client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Update: {
+                  TableName: this.tableName,
+                  Key: { id: input.jobId },
+                  UpdateExpression: update.expression,
+                  ConditionExpression: this.jobCondition(
+                    record,
+                    '#status = :queued'
+                  ),
+                  ExpressionAttributeNames: {
+                    ...update.names,
+                    '#status': 'status',
+                  } as Record<string, string>,
+                  ExpressionAttributeValues: {
+                    ...update.values,
+                    ':queued': 'queued',
+                  },
+                },
+              },
+              this.counterReserve(backend, tasks, cap),
+              {
+                Put: {
+                  TableName: this.tableName,
+                  Item: {
+                    id: this.slotId(input.jobId),
+                    jobId: input.jobId,
+                    leaseUntil: input.leaseUntil.toISOString(),
+                    backend,
+                    tasks,
+                    version: 1,
+                  },
+                  ConditionExpression: 'attribute_not_exists(id)',
+                },
+              },
+            ],
+          })
+        );
+        return {
+          outcome: 'reserved',
+          job: this.applyPatch(record.job, patch),
+        };
+      } catch (error) {
+        if (this.isConflict(error)) continue;
+        throw error;
+      }
+    }
+    const fresh = await this.get(input.jobId);
+    return {
+      outcome: fresh && fresh.status !== 'queued' ? 'already-active' : 'at-cap',
+      job: fresh ?? undefined,
+    };
+  }
+
+  async releaseDispatch(jobId: string): Promise<void> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const slot = await this.getSlot(jobId);
+      const record = await this.getJobRecord(jobId);
+      if (!slot && record?.job.status !== 'dispatched') return;
+
+      const transactItems: NonNullable<
+        TransactWriteCommandInput['TransactItems']
+      > = [];
+      if (slot) {
+        transactItems.push(this.slotDelete(slot));
+        transactItems.push(this.counterRelease(slot));
+      }
+
+      if (record?.job.status === 'dispatched') {
+        const update = this.jobUpdate(record, {
+          status: 'queued',
+          dispatchedAt: undefined,
+          leaseUntil: undefined,
+          updatedAt: new Date(),
+        });
+        transactItems.push({
+          Update: {
+            TableName: this.tableName,
+            Key: { id: jobId },
+            UpdateExpression: update.expression,
+            ConditionExpression: this.jobCondition(
+              record,
+              '#status = :dispatched'
+            ),
+            ExpressionAttributeNames: {
+              ...update.names,
+              '#status': 'status',
+            } as Record<string, string>,
+            ExpressionAttributeValues: {
+              ...update.values,
+              ':dispatched': 'dispatched',
+            },
+          },
+        });
+      }
+
+      if (transactItems.length === 0) return;
+      try {
+        await this.client.send(
+          new TransactWriteCommand({
+            TransactItems: transactItems,
+          })
+        );
+        return;
+      } catch (error) {
+        if (!this.isConflict(error)) throw error;
+      }
+    }
+  }
+
+  async applyEvent(event: JobEvent): Promise<EventApplication> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const record = await this.getJobRecord(event.jobId);
+      if (!record) return { outcome: 'not-found' };
+      const transition = eventTransition(record.job, event);
+      if (!transition) {
+        let reason: EventApplication['reason'];
+        if (isTerminalStatus(record.job.status)) reason = 'terminal';
+        else if (record.job.executionName !== event.executionName)
+          reason = 'execution-mismatch';
+        else reason = 'stale';
+        return { outcome: 'ignored', reason, job: record.job };
+      }
+
+      const slot = transition.releaseSlot
+        ? await this.getSlot(event.jobId)
+        : undefined;
+      const update = this.jobUpdate(record, transition.patch);
+      const transactItems: NonNullable<
+        TransactWriteCommandInput['TransactItems']
+      > = [
+        {
+          Update: {
+            TableName: this.tableName,
+            Key: { id: event.jobId },
+            UpdateExpression: update.expression,
+            ConditionExpression: this.jobCondition(record),
+            ExpressionAttributeNames: update.names,
+            ExpressionAttributeValues: update.values,
+          },
+        },
+      ];
+      if (slot) {
+        transactItems.push(this.slotDelete(slot, event.executionName));
+        transactItems.push(this.counterRelease(slot));
+      }
+      if (transition.releaseSlot && record.job.webSessionId) {
+        const releaseLimit = await this.releaseJobLimit(
+          record.job.webSessionId,
+          event.jobId
+        );
+        if (releaseLimit) transactItems.push(releaseLimit);
+      }
+      try {
+        await this.client.send(
+          new TransactWriteCommand({ TransactItems: transactItems })
+        );
+        return {
+          outcome: 'applied',
+          job: this.applyPatch(record.job, transition.patch),
+        };
+      } catch (error) {
+        if (this.isConflict(error)) continue;
+        throw error;
+      }
+    }
+    // Do not report contention as a stale event: that would silently drop a
+    // valid worker update. The caller can retry, as Firestore transactions do.
+    throw new Error(
+      `DynamoDB contention applying event ${event.seq} to job ${event.jobId}`
+    );
+  }
+
+  async findSweepCandidates(cutoffs: SweepCutoffs): Promise<SweepCandidates> {
+    const staleRunning: VoiceJob[] = [];
+    for (const status of VOICE_JOB_STATUSES) {
+      if (!isWorkerActiveStatus(status)) continue;
+      const items = await this.queryAll({
+        TableName: this.tableName,
+        IndexName: 'status-heartbeat-index',
+        KeyConditionExpression: '#status = :status AND #heartbeat <= :before',
+        ExpressionAttributeNames: {
+          '#status': 'status',
+          '#heartbeat': '_heartbeatAtEpoch',
+        } as Record<string, string>,
+        ExpressionAttributeValues: {
+          ':status': status,
+          ':before': this.toEpochSeconds(cutoffs.heartbeatBefore),
+        },
+      });
+      staleRunning.push(
+        ...this.liveJobs(items).filter((job) => {
+          const heartbeat = job.heartbeatAt ?? job.startedAt ?? job.updatedAt;
+          return heartbeat.getTime() < cutoffs.heartbeatBefore.getTime();
+        })
+      );
+    }
+
+    const expiredDispatched = this.liveJobs(
+      await this.queryAll({
+        TableName: this.tableName,
+        IndexName: 'status-lease-index',
+        KeyConditionExpression: '#status = :status AND #lease <= :before',
+        ExpressionAttributeNames: {
+          '#status': 'status',
+          '#lease': '_leaseUntilEpoch',
+        } as Record<string, string>,
+        ExpressionAttributeValues: {
+          ':status': 'dispatched',
+          ':before': this.toEpochSeconds(cutoffs.leaseBefore),
+        },
+      })
+    );
+
+    const staleQueued = this.liveJobs(
+      await this.queryAll({
+        TableName: this.tableName,
+        IndexName: 'status-queued-index',
+        KeyConditionExpression: '#status = :status AND #queued <= :before',
+        ExpressionAttributeNames: {
+          '#status': 'status',
+          '#queued': '_queuedAtEpoch',
+        } as Record<string, string>,
+        ExpressionAttributeValues: {
+          ':status': 'queued',
+          ':before': this.toEpochSeconds(cutoffs.queuedBefore),
+        },
+      })
+    );
+
+    return { staleRunning, expiredDispatched, staleQueued };
+  }
+
+  async failStaleRunning(input: {
+    jobId: string;
+    heartbeatBefore: Date;
+    error: string;
+    now?: Date;
+  }): Promise<boolean> {
+    const now = input.now ?? new Date();
+    const patch: Partial<VoiceJob> = {
+      status: 'failed',
+      error: input.error,
+      completedAt: now,
+      updatedAt: now,
+    };
+    return this.modifyWithSlot(input.jobId, patch, (record) => {
+      const heartbeat =
+        record.heartbeatAt ?? record.startedAt ?? record.updatedAt;
+      return isWorkerActiveStatus(record.status) &&
+        heartbeat.getTime() < input.heartbeatBefore.getTime()
+        ? {
+            condition:
+              '#status IN (:running, :provisioning, :transcribing, :generating, :uploading) AND #heartbeat < :before',
+            names: {
+              '#status': 'status',
+              '#heartbeat': '_heartbeatAtEpoch',
+            },
+            values: {
+              ':running': 'running',
+              ':provisioning': 'provisioning',
+              ':transcribing': 'transcribing',
+              ':generating': 'generating',
+              ':uploading': 'uploading',
+              ':before': this.toEpochSeconds(input.heartbeatBefore),
+            },
+          }
+        : null;
+    });
+  }
+
+  async requeueExpiredDispatch(input: {
+    jobId: string;
+    leaseBefore: Date;
+    now?: Date;
+  }): Promise<boolean> {
+    const now = input.now ?? new Date();
+    const patch: Partial<VoiceJob> = {
+      status: 'queued',
+      dispatchedAt: undefined,
+      leaseUntil: undefined,
+      updatedAt: now,
+    };
+    return this.modifyWithSlot(input.jobId, patch, (record) =>
+      record.status === 'dispatched' &&
+      record.leaseUntil !== undefined &&
+      record.leaseUntil.getTime() <= input.leaseBefore.getTime()
+        ? {
+            condition: '#status = :dispatched AND #lease <= :before',
+            names: { '#status': 'status', '#lease': '_leaseUntilEpoch' },
+            values: {
+              ':dispatched': 'dispatched',
+              ':before': this.toEpochSeconds(input.leaseBefore),
+            },
+          }
+        : null
+    );
+  }
+
+  async markQueuedPublished(input: {
+    jobId: string;
+    publishedAt: Date;
+    now?: Date;
+  }): Promise<boolean> {
+    const patch: Partial<VoiceJob> = {
+      lastQueuedPublishAt: input.publishedAt,
+      updatedAt: input.now ?? new Date(),
+    };
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const record = await this.getJobRecord(input.jobId);
+      if (!record || record.job.status !== 'queued') return false;
+      const update = this.jobUpdate(record, patch);
+      try {
+        await this.client.send(
+          new UpdateCommand({
+            TableName: this.tableName,
+            Key: { id: input.jobId },
+            UpdateExpression: update.expression,
+            ConditionExpression: this.jobCondition(record, '#status = :queued'),
+            ExpressionAttributeNames: {
+              ...update.names,
+              '#status': 'status',
+            } as Record<string, string>,
+            ExpressionAttributeValues: {
+              ...update.values,
+              ':queued': 'queued',
+            },
+          })
+        );
+        return true;
+      } catch (error) {
+        if (this.isConflict(error)) continue;
+        throw error;
+      }
+    }
+    return false;
+  }
+
+  async releaseTerminalSlots(): Promise<number> {
+    const items = await this.scanAll({
+      TableName: this.tableName,
+      FilterExpression: 'begins_with(#id, :prefix)',
+      ExpressionAttributeNames: { '#id': 'id' } as Record<string, string>,
+      ExpressionAttributeValues: { ':prefix': SLOT_PREFIX },
+    });
+    let freed = 0;
+    for (const item of items) {
+      const slot = this.deserializeSlot(item);
+      if (!slot) continue;
+      const job = await this.get(slot.jobId);
+      if (job && !isTerminalStatus(job.status)) continue;
+      for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+        const current = await this.getSlot(slot.jobId);
+        if (!current) break;
+        try {
+          await this.client.send(
+            new TransactWriteCommand({
+              TransactItems: [
+                this.slotDelete(current),
+                this.counterRelease(current),
+              ],
+            })
+          );
+          freed += 1;
+          break;
+        } catch (error) {
+          if (!this.isConflict(error)) throw error;
+        }
+      }
+    }
+    return freed;
+  }
+
+  /** Claim one part of a split clone; only one task can win each part. */
+  async claimPart(
+    jobId: string,
+    ownerId: string,
+    part: number
+  ): Promise<boolean> {
+    const now = new Date();
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const record = await this.getJobRecord(jobId);
+      if (!record) return false;
+      const job = record.job;
+      const claims = { ...(job.partClaims ?? {}) };
+      const key = String(part);
+      const texts = job.partTexts ?? [];
+      if (
+        isTerminalStatus(job.status) ||
+        part < 0 ||
+        part >= texts.length ||
+        claims[key] !== undefined ||
+        (job.executionName !== undefined && job.executionName !== ownerId) ||
+        (job.executionName === undefined &&
+          job.status !== 'queued' &&
+          job.status !== 'dispatched')
+      ) {
+        return false;
+      }
+
+      claims[key] = now.toISOString();
+      const patch: Partial<VoiceJob> = {
+        partClaims: claims,
+        heartbeatAt: now,
+        updatedAt: now,
+      };
+      if (job.status === 'queued' || job.status === 'dispatched') {
+        patch.status = 'running';
+        patch.executionName = ownerId;
+        if (!job.startedAt) patch.startedAt = now;
+      }
+
+      const update = this.jobUpdate(record, patch);
+      const condition =
+        'attribute_exists(id) AND #version = :expected AND attribute_not_exists(#claims.#part)';
+      const names = {
+        ...update.names,
+        '#claims': 'partClaims',
+        '#part': key,
+      };
+      const slot = await this.getSlot(jobId);
+      try {
+        await this.client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Update: {
+                  TableName: this.tableName,
+                  Key: { id: jobId },
+                  UpdateExpression: update.expression,
+                  ConditionExpression: condition,
+                  ExpressionAttributeNames: names as Record<string, string>,
+                  ExpressionAttributeValues: {
+                    ...update.values,
+                    ':expected': record.version,
+                  },
+                },
+              },
+              ...(slot ? [this.slotOwnerUpdate(slot, ownerId)] : []),
+            ],
+          })
+        );
+        return true;
+      } catch (error) {
+        if (this.isConflict(error)) continue;
+        throw error;
+      }
+    }
+    return false;
+  }
+
+  /** Record a finished part; true only for the task elected to join them. */
+  async recordPartOutput(
+    jobId: string,
+    part: number,
+    outputFile: string
+  ): Promise<boolean> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const record = await this.getJobRecord(jobId);
+      if (!record || isTerminalStatus(record.job.status)) return false;
+      const job = record.job;
+      const outputs = { ...(job.partOutputs ?? {}) };
+      const key = String(part);
+      if (outputs[key] !== undefined) return false;
+      outputs[key] = outputFile;
+
+      const count = job.partTexts?.length ?? Object.keys(outputs).length;
+      const elected =
+        Object.keys(outputs).length >= count && job.assembledBy === undefined;
+      const patch: Partial<VoiceJob> = {
+        partOutputs: outputs,
+        ...(elected ? { assembledBy: part } : {}),
+      };
+      const update = this.jobUpdate(record, patch);
+      const condition = elected
+        ? 'attribute_exists(id) AND #version = :expected AND attribute_not_exists(#outputs.#part) AND attribute_not_exists(#assembled)'
+        : 'attribute_exists(id) AND #version = :expected AND attribute_not_exists(#outputs.#part)';
+      try {
+        await this.client.send(
+          new UpdateCommand({
+            TableName: this.tableName,
+            Key: { id: jobId },
+            UpdateExpression: update.expression,
+            ConditionExpression: condition,
+            ExpressionAttributeNames: {
+              ...update.names,
+              '#outputs': 'partOutputs',
+              '#part': key,
+              ...(elected ? { '#assembled': 'assembledBy' } : {}),
+            },
+            ExpressionAttributeValues: {
+              ...update.values,
+              ':expected': record.version,
+            },
+          })
+        );
+        return elected;
+      } catch (error) {
+        if (this.isConflict(error)) continue;
+        throw error;
+      }
+    }
+    return false;
+  }
+
+  private async modifyWithSlot(
+    jobId: string,
+    patch: Partial<VoiceJob>,
+    decide: (job: VoiceJob) => {
+      condition: string;
+      names: Record<string, string>;
+      values: Record<string, unknown>;
+    } | null
+  ): Promise<boolean> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const record = await this.getJobRecord(jobId);
+      if (!record) return false;
+      const extra = decide(record.job);
+      if (!extra) return false;
+      const update = this.jobUpdate(record, patch);
+      const slot = await this.getSlot(jobId);
+      const transactItems: NonNullable<
+        TransactWriteCommandInput['TransactItems']
+      > = [
+        {
+          Update: {
+            TableName: this.tableName,
+            Key: { id: jobId },
+            UpdateExpression: update.expression,
+            ConditionExpression: this.jobCondition(record, extra.condition),
+            ExpressionAttributeNames: {
+              ...update.names,
+              ...extra.names,
+            } as Record<string, string>,
+            ExpressionAttributeValues: {
+              ...update.values,
+              ...extra.values,
+            },
+          },
+        },
+      ];
+      if (slot) {
+        transactItems.push(this.slotDelete(slot));
+        transactItems.push(this.counterRelease(slot));
+      }
+      if (
+        patch.status === 'failed' &&
+        isWebJobActive(record.job.status) &&
+        record.job.webSessionId
+      ) {
+        const releaseLimit = await this.releaseJobLimit(
+          record.job.webSessionId,
+          jobId
+        );
+        if (releaseLimit) transactItems.push(releaseLimit);
+      }
+      try {
+        await this.client.send(
+          new TransactWriteCommand({
+            TransactItems: transactItems,
+          })
+        );
+        return true;
+      } catch (error) {
+        if (this.isConflict(error)) continue;
+        throw error;
+      }
+    }
+    return false;
+  }
+
+  private slotId(jobId: string): string {
+    return `${SLOT_PREFIX}${jobId}`;
+  }
+
+  private async getSlot(jobId: string): Promise<SlotRecord | null> {
+    const res = await this.client.send(
+      new GetCommand({
+        TableName: this.tableName,
+        Key: { id: this.slotId(jobId) },
+        ConsistentRead: true,
+      })
+    );
+    return res.Item ? this.deserializeSlot(res.Item as AttributeMap) : null;
+  }
+
+  private deserializeSlot(item: AttributeMap): SlotRecord | null {
+    const jobId = this.stringValue(item['jobId']);
+    const rawLease = item['leaseUntil'];
+    if (!jobId || rawLease === undefined) return null;
+    const leaseUntil =
+      typeof rawLease === 'number'
+        ? new Date(rawLease * 1000)
+        : new Date(String(rawLease));
+    return {
+      jobId,
+      leaseUntil,
+      backend: item['backend'] === 'gpu' ? 'gpu' : 'cpu',
+      tasks: this.numberValue(item['tasks']) ?? 1,
+      ...(typeof item['executionName'] === 'string'
+        ? { executionName: item['executionName'] }
+        : {}),
+      version: this.numberValue(item['version']) ?? 1,
+    };
+  }
+
+  private slotDelete(
+    slot: SlotRecord,
+    owner?: string
+  ): NonNullable<TransactWriteCommandInput['TransactItems']>[number] {
+    const names: AttributeMap = { '#version': 'version' };
+    const values: AttributeMap = { ':expected': slot.version };
+    let condition = 'attribute_exists(id) AND #version = :expected';
+    if (owner) {
+      names['#owner'] = 'executionName';
+      values[':owner'] = owner;
+      condition += ' AND (attribute_not_exists(#owner) OR #owner = :owner)';
+    }
+    return {
+      Delete: {
+        TableName: this.tableName,
+        Key: { id: this.slotId(slot.jobId) },
+        ConditionExpression: condition,
+        ExpressionAttributeNames: names as Record<string, string>,
+        ExpressionAttributeValues: values,
+      },
+    };
+  }
+
+  private slotOwnerUpdate(
+    slot: SlotRecord,
+    owner: string
+  ): NonNullable<TransactWriteCommandInput['TransactItems']>[number] {
+    return {
+      Update: {
+        TableName: this.tableName,
+        Key: { id: this.slotId(slot.jobId) },
+        UpdateExpression:
+          'SET #owner = :owner, #version = :next, leaseUntil = :lease',
+        ConditionExpression:
+          '#version = :expected AND (attribute_not_exists(#owner) OR #owner = :current)',
+        ExpressionAttributeNames: {
+          '#owner': 'executionName',
+          '#version': 'version',
+        } as Record<string, string>,
+        ExpressionAttributeValues: {
+          ':owner': owner,
+          ':current': owner,
+          ':next': slot.version + 1,
+          ':expected': slot.version,
+          ':lease': slot.leaseUntil.toISOString(),
+        },
+      },
+    };
+  }
+
+  private async counterValue(backend: 'cpu' | 'gpu'): Promise<number> {
+    const res = await this.client.send(
+      new GetCommand({
+        TableName: this.tableName,
+        Key: { id: backend === 'gpu' ? GPU_COUNTER_ID : CPU_COUNTER_ID },
+        ConsistentRead: true,
+      })
+    );
+    return this.numberValue(res.Item?.['tasks']) ?? 0;
+  }
+
+  private counterReserve(
+    backend: 'cpu' | 'gpu',
+    tasks: number,
+    cap: number
+  ): NonNullable<TransactWriteCommandInput['TransactItems']>[number] {
+    return {
+      Update: {
+        TableName: this.tableName,
+        Key: {
+          id: backend === 'gpu' ? GPU_COUNTER_ID : CPU_COUNTER_ID,
+        },
+        UpdateExpression: 'SET #count = if_not_exists(#count, :zero) + :tasks',
+        ConditionExpression: 'attribute_not_exists(#count) OR #count <= :limit',
+        ExpressionAttributeNames: { '#count': 'tasks' } as Record<
+          string,
+          string
+        >,
+        ExpressionAttributeValues: {
+          ':zero': 0,
+          ':tasks': tasks,
+          // A split clone larger than the cap still runs when nothing else is
+          // running; the cap then blocks every further reservation.
+          ':limit': Math.max(0, cap - tasks),
+        },
+      },
+    };
+  }
+
+  private counterRelease(
+    slot: SlotRecord
+  ): NonNullable<TransactWriteCommandInput['TransactItems']>[number] {
+    return {
+      Update: {
+        TableName: this.tableName,
+        Key: {
+          id: slot.backend === 'gpu' ? GPU_COUNTER_ID : CPU_COUNTER_ID,
+        },
+        UpdateExpression: 'SET #count = #count - :tasks',
+        ConditionExpression: 'attribute_exists(#count) AND #count >= :tasks',
+        ExpressionAttributeNames: { '#count': 'tasks' } as Record<
+          string,
+          string
+        >,
+        ExpressionAttributeValues: { ':tasks': slot.tasks },
+      },
+    };
+  }
+
+  private jobLimitId(webSessionId: string): string {
+    return `${LIMIT_PREFIX}tab:${webSessionId}`;
+  }
+
+  private ipLimitId(clientIp: string): string {
+    return `${LIMIT_PREFIX}ip:${clientIp}`;
+  }
+
+  private async getJobLimit(webSessionId: string): Promise<JobLimitRecord> {
+    const res = await this.client.send(
+      new GetCommand({
+        TableName: this.tableName,
+        Key: { id: this.jobLimitId(webSessionId) },
+        ConsistentRead: true,
+      })
+    );
+    const item = (res.Item ?? {}) as AttributeMap;
+    return {
+      version: this.numberValue(item['_version']) ?? 0,
+      active: this.numberValue(item['active']) ?? 0,
+      recent: this.numberMap(item['recent']),
+    };
+  }
+
+  private async getIpLimit(clientIp: string): Promise<IpLimitRecord> {
+    const res = await this.client.send(
+      new GetCommand({
+        TableName: this.webSessionsTableName,
+        Key: { sessionId: this.ipLimitId(clientIp) },
+        ConsistentRead: true,
+      })
+    );
+    const item = (res.Item ?? {}) as AttributeMap;
+    return {
+      version: this.numberValue(item['_version']) ?? 0,
+      recent: this.ipMap(item['recent']),
+    };
+  }
+
+  private jobLimitUpdate(
+    webSessionId: string,
+    record: JobLimitRecord,
+    active: number,
+    recent: Record<string, number>
+  ): NonNullable<TransactWriteCommandInput['TransactItems']>[number] {
+    return {
+      Update: {
+        TableName: this.tableName,
+        Key: { id: this.jobLimitId(webSessionId) },
+        UpdateExpression:
+          'SET #active = :active, #recent = :recent, #expiresAt = :expiresAt, #version = :next',
+        ConditionExpression:
+          'attribute_not_exists(#version) OR #version = :expected',
+        ExpressionAttributeNames: {
+          '#active': 'active',
+          '#recent': 'recent',
+          '#expiresAt': 'expiresAt',
+          '#version': '_version',
+        } as Record<string, string>,
+        ExpressionAttributeValues: {
+          ':active': active,
+          ':recent': recent,
+          ':expiresAt': this.limitExpiresAt(),
+          ':next': record.version + 1,
+          ':expected': record.version,
+        },
+      },
+    };
+  }
+
+  private ipLimitUpdate(
+    clientIp: string,
+    record: IpLimitRecord,
+    recent: Record<string, { createdAt: number; expiresAt: number }>
+  ): NonNullable<TransactWriteCommandInput['TransactItems']>[number] {
+    return {
+      Update: {
+        TableName: this.webSessionsTableName,
+        Key: { sessionId: this.ipLimitId(clientIp) },
+        UpdateExpression:
+          'SET #recent = :recent, #expiresAt = :expiresAt, #version = :next',
+        ConditionExpression:
+          'attribute_not_exists(#version) OR #version = :expected',
+        ExpressionAttributeNames: {
+          '#recent': 'recent',
+          '#expiresAt': 'expiresAt',
+          '#version': '_version',
+        } as Record<string, string>,
+        ExpressionAttributeValues: {
+          ':recent': recent,
+          ':expiresAt': this.limitExpiresAt(),
+          ':next': record.version + 1,
+          ':expected': record.version,
+        },
+      },
+    };
+  }
+
+  private async releaseJobLimit(
+    webSessionId: string,
+    jobId: string,
+    removeRecent = false,
+    decrementActive = true
+  ): Promise<
+    NonNullable<TransactWriteCommandInput['TransactItems']>[number] | null
+  > {
+    const record = await this.getJobLimit(webSessionId);
+    if (record.version === 0) return null;
+    const recent = { ...record.recent };
+    if (removeRecent) delete recent[jobId];
+    return this.jobLimitUpdate(
+      webSessionId,
+      record,
+      decrementActive ? Math.max(0, record.active - 1) : record.active,
+      recent
+    );
+  }
+
+  private async removeIpLimit(
+    clientIp: string,
+    sessionId: string
+  ): Promise<
+    NonNullable<TransactWriteCommandInput['TransactItems']>[number] | null
+  > {
+    const record = await this.getIpLimit(clientIp);
+    if (record.version === 0) return null;
+    const recent = { ...record.recent };
+    delete recent[sessionId];
+    return this.ipLimitUpdate(clientIp, record, recent);
+  }
+
+  private async getJobRecord(jobId: string): Promise<JobRecord | null> {
+    const res = await this.client.send(
+      new GetCommand({
+        TableName: this.tableName,
+        Key: { id: jobId },
+        ConsistentRead: true,
+      })
+    );
+    if (!res.Item) return null;
+    const record = this.deserializeJob(res.Item as AttributeMap);
+    if (!this.isExpired(record.job)) return record;
+
+    // TTL can lag, so reading an expired job is also its cleanup point. Release
+    // its per-tab active count in the same transaction as the delete.
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const releaseLimit = record.job.webSessionId
+        ? await this.releaseJobLimit(
+            record.job.webSessionId,
+            jobId,
+            true,
+            isWebJobActive(record.job.status)
+          )
+        : null;
+      try {
+        if (releaseLimit) {
+          await this.client.send(
+            new TransactWriteCommand({
+              TransactItems: [
+                {
+                  Delete: {
+                    TableName: this.tableName,
+                    Key: { id: jobId },
+                    ConditionExpression: '#version = :expected',
+                    ExpressionAttributeNames: { '#version': '_version' },
+                    ExpressionAttributeValues: {
+                      ':expected': record.version,
+                    },
+                  },
+                },
+                releaseLimit,
+              ],
+            })
+          );
+        } else {
+          await this.client.send(
+            new DeleteCommand({
+              TableName: this.tableName,
+              Key: { id: jobId },
+              ConditionExpression: '#version = :expected',
+              ExpressionAttributeNames: { '#version': '_version' },
+              ExpressionAttributeValues: { ':expected': record.version },
+            })
+          );
+        }
+        return null;
+      } catch (error) {
+        if (!this.isConflict(error)) throw error;
+      }
+    }
+    return null;
+  }
+
+  private async queryWebSessionJobs(
+    webSessionId: string
+  ): Promise<AttributeMap[]> {
+    // Public counts can use the GSI: creation caps use transactional counter
+    // items, so this eventual-consistency window only affects reporting.
+    return this.queryAll({
+      TableName: this.tableName,
+      IndexName: 'webSessionId-index',
+      KeyConditionExpression: '#session = :session',
+      ExpressionAttributeNames: { '#session': 'webSessionId' },
+      ExpressionAttributeValues: { ':session': webSessionId },
+    });
+  }
+
+  private async getWebSessionRecord(
+    sessionId: string
+  ): Promise<WebSessionRecordWithVersion | null> {
+    const res = await this.client.send(
+      new GetCommand({
+        TableName: this.webSessionsTableName,
+        Key: { sessionId },
+        ConsistentRead: true,
+      })
+    );
+    if (!res.Item) return null;
+    const item = res.Item as AttributeMap;
+    const createdAt = this.numberValue(item['createdAt']);
+    const expiresAt = this.numberValue(item['expiresAt']);
+    const clientIp = this.stringValue(item['clientIp']);
+    if (createdAt === undefined || expiresAt === undefined || !clientIp) {
+      return null;
+    }
+    const record: WebSessionRecordWithVersion = {
+      sessionId,
+      clientIp,
+      createdAt: new Date(createdAt * 1000),
+      expiresAt: new Date(expiresAt * 1000),
+      version: this.numberValue(item['_version']) ?? 1,
+    };
+    if (record.expiresAt.getTime() <= Date.now()) {
+      await this.client
+        .send(
+          new DeleteCommand({
+            TableName: this.webSessionsTableName,
+            Key: { sessionId },
+            ConditionExpression: '#version = :expected',
+            ExpressionAttributeNames: { '#version': '_version' } as Record<
+              string,
+              string
+            >,
+            ExpressionAttributeValues: { ':expected': record.version },
+          })
+        )
+        .catch(() => undefined);
+      return null;
+    }
+    return record;
+  }
+
+  private liveJobs(items: AttributeMap[]): VoiceJob[] {
+    return items
+      .filter((item) => this.stringValue(item['id']) !== undefined)
+      .map((item) => this.deserializeJob(item).job)
+      .filter((job) => !this.isExpired(job));
+  }
+
+  private async queryAll(params: AttributeMap): Promise<AttributeMap[]> {
+    const items: AttributeMap[] = [];
+    let key: AttributeMap | undefined;
+    do {
+      const res = await this.client.send(
+        new QueryCommand({ ...params, ExclusiveStartKey: key } as never)
+      );
+      items.push(...((res.Items ?? []) as AttributeMap[]));
+      key = (res.LastEvaluatedKey ?? undefined) as AttributeMap | undefined;
+    } while (key);
+    return items;
+  }
+
+  private async scanAll(params: AttributeMap): Promise<AttributeMap[]> {
+    const items: AttributeMap[] = [];
+    let key: AttributeMap | undefined;
+    do {
+      const res = await this.client.send(
+        new ScanCommand({ ...params, ExclusiveStartKey: key } as never)
+      );
+      items.push(...((res.Items ?? []) as AttributeMap[]));
+      key = (res.LastEvaluatedKey ?? undefined) as AttributeMap | undefined;
+    } while (key);
+    return items;
+  }
+
+  private jobCondition(record: JobRecord, extra?: string): string {
+    const base = 'attribute_exists(id) AND #version = :expected';
+    return extra ? `${base} AND ${extra}` : base;
+  }
+
+  private jobUpdate(
+    record: JobRecord,
+    patch: Partial<VoiceJob>
+  ): {
+    expression: string;
+    names: Record<string, string>;
+    values: Record<string, unknown>;
+  } {
+    const next = record.version + 1;
+    const merged = this.applyPatch(record.job, patch);
+    const full = this.serializeJob(merged, next);
+    const serialized: AttributeMap = {};
+    for (const key of Object.keys(patch)) {
+      serialized[key] = full[key];
+    }
+    for (const key of INTERNAL_JOB_FIELDS) {
+      serialized[key] = full[key];
+    }
+    const update = this.updateExpression(serialized);
+    return {
+      expression: update.expression,
+      // Every job write is guarded by the snapshot version. The aliases are
+      // used by the caller's ConditionExpression, not by the UpdateExpression.
+      names: { ...update.names, '#version': '_version' },
+      values: { ...update.values, ':expected': record.version },
+    };
+  }
+
+  private applyPatch(job: VoiceJob, patch: Partial<VoiceJob>): VoiceJob {
+    const merged = { ...job, ...patch, id: job.id } as VoiceJob;
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) {
+        delete (merged as unknown as AttributeMap)[key];
+      }
+    }
+    return merged;
+  }
+
+  private updateExpression(serialized: AttributeMap): {
+    expression: string;
+    names: Record<string, string>;
+    values: Record<string, unknown>;
+  } {
+    const sets: string[] = [];
+    const removes: string[] = [];
+    const names: Record<string, string> = {};
+    const values: Record<string, unknown> = {};
+    let index = 0;
+    for (const [key, value] of Object.entries(serialized)) {
+      const name = `#f${index}`;
+      const valueName = `:f${index}`;
+      names[name] = key;
+      if (value === undefined) {
+        removes.push(name);
+      } else {
+        values[valueName] = value;
+        sets.push(`${name} = ${valueName}`);
+      }
+      index += 1;
+    }
+    const clauses: string[] = [];
+    if (sets.length > 0) clauses.push(`SET ${sets.join(', ')}`);
+    if (removes.length > 0) clauses.push(`REMOVE ${removes.join(', ')}`);
+    return { expression: clauses.join(' '), names, values };
+  }
+
+  private serializeJob(job: VoiceJob, version: number): AttributeMap {
+    const data: AttributeMap = { ...job };
+    const heartbeat = job.heartbeatAt ?? job.startedAt ?? job.updatedAt;
+    const queuedAt = job.lastQueuedPublishAt ?? job.createdAt;
+    data['_version'] = version;
+    data['_leaseUntilEpoch'] = job.leaseUntil
+      ? this.toEpochSeconds(job.leaseUntil)
+      : undefined;
+    data['_heartbeatAtEpoch'] = heartbeat
+      ? this.toEpochSeconds(new Date(heartbeat))
+      : undefined;
+    data['_queuedAtEpoch'] = queuedAt
+      ? this.toEpochSeconds(new Date(queuedAt))
+      : undefined;
+
+    const out: AttributeMap = {};
+    for (const [key, value] of Object.entries(data)) {
+      if (value === undefined) continue;
+      if (key === 'expiresAt' && value instanceof Date) {
+        out[key] = this.toEpochSeconds(value);
+      } else if (DATE_FIELDS.has(key) && value instanceof Date) {
+        out[key] = value.toISOString();
+      } else {
+        out[key] = this.stripUndefined(value);
+      }
+    }
+    out['id'] = job.id;
+    return out;
+  }
+
+  private deserializeJob(item: AttributeMap): JobRecord {
+    const data: AttributeMap = { ...item };
+    for (const key of INTERNAL_JOB_FIELDS) delete data[key];
+    delete data['ttl'];
+    for (const key of DATE_FIELDS) {
+      const value = data[key];
+      if (value === undefined || value === null) continue;
+      if (typeof value === 'number') {
+        // expiresAt is the DynamoDB TTL attribute (epoch seconds). Other
+        // numeric dates are legacy writes from the v1 store, also in seconds.
+        data[key] = new Date(value * 1000);
+      } else if (typeof value === 'string') {
+        data[key] = new Date(value);
+      }
+    }
+    return {
+      job: data as unknown as VoiceJob,
+      version: this.numberValue(item['_version']) ?? 1,
+    };
+  }
+
+  private stripUndefined(value: unknown): unknown {
+    if (value === undefined || value === null) return value;
+    if (value instanceof Date) return value;
+    if (Array.isArray(value)) {
+      return value
+        .filter((item) => item !== undefined)
+        .map((item) => this.stripUndefined(item));
+    }
+    if (typeof value === 'object') {
+      const result: AttributeMap = {};
+      for (const [key, nested] of Object.entries(value)) {
+        if (nested !== undefined) result[key] = this.stripUndefined(nested);
+      }
+      return result;
+    }
+    return value;
+  }
+
+  private isExpired(job: VoiceJob): boolean {
+    if (
+      !(job.expiresAt instanceof Date) ||
+      Number.isNaN(job.expiresAt.getTime())
+    ) {
+      return false;
+    }
+    return job.expiresAt.getTime() <= Date.now();
+  }
+
+  private toEpochSeconds(date: Date): number {
+    return Math.floor(date.getTime() / 1000);
+  }
+
+  private numberValue(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isFinite(value)
+      ? value
+      : undefined;
+  }
+
+  private numberMap(value: unknown): Record<string, number> {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      return {};
+    }
+    const result: Record<string, number> = {};
+    for (const [key, nested] of Object.entries(value)) {
+      const number = this.numberValue(nested);
+      if (number !== undefined) result[key] = number;
+    }
+    return result;
+  }
+
+  private ipMap(
+    value: unknown
+  ): Record<string, { createdAt: number; expiresAt: number }> {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      return {};
+    }
+    const result: Record<string, { createdAt: number; expiresAt: number }> = {};
+    for (const [key, nested] of Object.entries(value)) {
+      if (typeof nested !== 'object' || nested === null) continue;
+      const entry = nested as Record<string, unknown>;
+      const createdAt = this.numberValue(entry['createdAt']);
+      const expiresAt = this.numberValue(entry['expiresAt']);
+      if (createdAt === undefined || expiresAt === undefined) continue;
+      result[key] = { createdAt, expiresAt };
+    }
+    return result;
+  }
+
+  private stringValue(value: unknown): string | undefined {
+    return typeof value === 'string' && value.length > 0 ? value : undefined;
+  }
+
+  private limitExpiresAt(): number {
+    return this.toEpochSeconds(new Date(Date.now() + LIMIT_TTL_MS));
+  }
+
+  private isConflict(error: unknown): boolean {
+    if (
+      error instanceof ConditionalCheckFailedException ||
+      error instanceof TransactionConflictException
+    ) {
+      return true;
+    }
+    if (!(error instanceof TransactionCanceledException)) return false;
+
+    // A canceled transaction is retryable only when another writer won a
+    // condition or touched the same item. Validation and throughput errors
+    // must surface instead of being reported as an at-cap reservation.
+    const reasons = error.CancellationReasons ?? [];
+    return reasons.some(
+      (reason) =>
+        reason.Code === 'ConditionalCheckFailed' ||
+        reason.Code === 'TransactionConflict'
+    );
+  }
+
+  /**
+   * Let the winning transaction become visible to the next strongly
+   * consistent read. A short backoff keeps local retries from piling on the
+   * same snapshot.
+   */
+  private waitBeforeRetry(attempt: number): Promise<void> {
+    const delay = Math.min(50, 2 ** attempt);
+    return new Promise((resolve) => setTimeout(resolve, delay));
+  }
+}

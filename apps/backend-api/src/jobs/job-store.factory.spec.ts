@@ -2,6 +2,7 @@ import { Firestore } from '@google-cloud/firestore';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FirestoreJobStore } from './firestore-job-store';
 import { InMemoryJobStore } from './in-memory-job-store';
+import { DynamoDBJobStore } from './dynamodb-job-store';
 import { createJobStore } from './job-store.factory';
 
 describe('createJobStore', () => {
@@ -34,8 +35,15 @@ describe('createJobStore', () => {
   });
 
   it('rejects unknown types', () => {
-    expect(() => createJobStore({ type: 'dynamodb' })).toThrow(
+    expect(() => createJobStore({ type: 'nope' })).toThrow(
       'Unsupported JOB_STORE type'
+    );
+  });
+
+  it('uses DynamoDB when configured', () => {
+    delete process.env['JOB_STORE'];
+    expect(createJobStore({ type: 'dynamodb' })).toBeInstanceOf(
+      DynamoDBJobStore
     );
   });
 });

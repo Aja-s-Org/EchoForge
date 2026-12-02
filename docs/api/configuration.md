@@ -40,8 +40,11 @@ The API reads plain environment variables. It uses no cloud-specific secret SDK:
 
 | Variable | Default | Notes |
 |---|---|---|
-| `JOB_STORE` | `memory` | `memory` or `firestore`. See [Job store](/components/job-store) |
-| `FIRESTORE_COLLECTION` | `voice-jobs` | |
+| `JOB_STORE` | `memory` | `memory`, `firestore` or `dynamodb`. See [Job store](/components/job-store) |
+| `FIRESTORE_COLLECTION` | `voice-jobs` | Firestore only |
+| `DYNAMODB_TABLE` | `echoforge-voice-jobs` | DynamoDB jobs table |
+| `DYNAMODB_WEB_SESSIONS_TABLE` | `echoforge-web-sessions` | DynamoDB web-session table |
+| `DYNAMODB_ENDPOINT` | none | DynamoDB Local only, for example `http://127.0.0.1:8000` |
 | `VOICE_JOB_LAUNCHER` | `gcp` when `CLOUD_PROVIDER=gcp`, else `local` | `local` runs inference in-process through `VOICE_INFERENCE_URL` |
 | `CLONE_JOBS_TOPIC` | none | Pub/Sub topic that jobs are queued on |
 | `CLONE_JOBS_QUEUE_URL` | none | SQS queue that jobs are queued on when `CLOUD_PROVIDER=aws` (`terraform output job_queue_urls`). Unset `CLOUD_PROVIDER` keeps the in-memory queue |
