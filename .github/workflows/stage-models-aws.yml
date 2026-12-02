@@ -1,0 +1,88 @@
+name: Stage models (AWS)
+
+# Copies the pinned model files (apps/voice-inference/models.json) from
+# Hugging Face into the models bucket under models.json's bucketPrefix, then
+# writes a _STAGED marker. A prefix that already has the marker is skipped, so
+# this is cheap to call on every deploy (#80). The S3 counterpart of the
+# stage-models step in cloudbuild.yaml.
+#
+# Run it by hand to stage new model files ahead of a release. The deploy role
+# only trusts release tags, so pick a v* tag under "Use workflow from".
+on:
+  workflow_call:
+    inputs:
+      force:
+        description: Stage again even if the prefix is already marked as staged
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Stage again even if the prefix is already marked as staged
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: stage-models-aws
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: ${{ vars.AWS_DEPLOY_ROLE_ARN != '' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: infrastructure/aws
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-west-2' }}
+          role-session-name: stage-models-${{ github.run_id }}
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ~1.17.0
+          terraform_wrapper: false
+      - name: models bucket
+        id: bucket
+        run: |
+          terraform init -input=false -no-color >/dev/null
+          uri="$(terraform output -raw model_bucket_uri)"
+          case "$uri" in s3://*/*) ;; *) echo "Unexpected model_bucket_uri: $uri" >&2; exit 1;; esac
+          echo "uri=$uri" >> "$GITHUB_OUTPUT"
+      - name: check marker
+        id: marker
+        env:
+          URI: ${{ steps.bucket.outputs.uri }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          if [ "$FORCE" != "true" ] && aws s3 ls "$URI/_STAGED" >/dev/null 2>&1; then
+            echo "$URI is already staged"
+            echo "staged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "staged=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@v7
+        if: steps.marker.outputs.staged != 'true'
+        with:
+          python-version: '3.12'
+      - name: stage
+        if: steps.marker.outputs.staged != 'true'
+        working-directory: .
+        env:
+          URI: ${{ steps.bucket.outputs.uri }}
+          PYTHONPATH: apps/voice-inference/src
+        run: |
+          pip install --quiet "huggingface_hub>=0.25,<2" "boto3>=1.35,<2"
+          python -m voice_inference.stage_models --bucket "$URI" \
+            --models apps/voice-inference/models.json --work-dir "$RUNNER_TEMP/models-staging"
+          echo "staged by GitHub Actions run $GITHUB_RUN_ID" | aws s3 cp - "$URI/_STAGED"
+          echo "Staged $URI" >> "$GITHUB_STEP_SUMMARY"

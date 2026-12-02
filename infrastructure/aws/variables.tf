@@ -109,6 +109,8 @@ variable "monthly_budget_usd" {
 variable "budget_alert_email" {
   type        = string
   description = "Address AWS emails when the monthly budget is exceeded. AWS sends a confirmation link the first time"
+  # Plans run in public GitHub Actions logs (#80).
+  sensitive = true
 
   validation {
     condition     = can(regex("^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$", var.budget_alert_email))
