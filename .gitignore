@@ -48,6 +48,11 @@ vitest.config.*.timestamp*
 **/.terraform/
 **/terraform.tfstate
 **/terraform.tfstate.backup
+**/terraform.tfstate.*.backup
+**/*.auto.tfvars
+**/*.auto.tfvars.json
+**/secrets.tfvars
+**/secrets.tfvars.json
 **/.terraform.lock.hcl
 
 # TypeScript incremental build info

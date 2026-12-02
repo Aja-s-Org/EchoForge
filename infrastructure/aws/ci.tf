@@ -1,4 +1,5 @@
 data "aws_partition" "current" {}
+data "aws_caller_identity" "current" {}
 
 # GitHub Actions exchanges its short-lived OIDC token for AWS credentials, so
 # no long-lived AWS keys live in GitHub secrets. There can only be one provider
@@ -16,6 +17,78 @@ resource "aws_iam_openid_connect_provider" "github" {
 locals {
   # A release tag push has sub repo:owner/name:ref:refs/tags/vX.Y.Z.
   github_deploy_subjects = [for ref in var.github_deploy_refs : "repo:${var.github_repository}:${ref}"]
+
+  deploy_role_name = "${var.app_name}-github-deploy"
+  deploy_role_arn  = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${local.deploy_role_name}"
+
+  # The deploy role can create roles and attach policies, so a compromised
+  # release workflow could otherwise escalate itself to admin. Every role it
+  # creates must carry this boundary, it cannot change itself or the boundary,
+  # and it can only attach policies we explicitly approve.
+  permissions_boundary_name = "${var.app_name}-permissions-boundary"
+  permissions_boundary_arn  = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${local.permissions_boundary_name}"
+
+  managed_role_arn_pattern             = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${var.app_name}-*"
+  managed_policy_arn_pattern           = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${var.app_name}-*"
+  managed_instance_profile_arn_pattern = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:instance-profile/${var.app_name}-*"
+
+  deploy_attachable_policy_arns = [
+    "arn:${data.aws_partition.current.partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy",
+  ]
+}
+
+# Caps the permissions of any role the deploy workflow creates. It allows the
+# AWS services EchoForge uses, but no IAM/Organizations/Account administration.
+data "aws_iam_policy_document" "permissions_boundary" {
+  statement {
+    sid    = "AllowNonIamServices"
+    effect = "Allow"
+
+    not_actions = [
+      "iam:*",
+      "organizations:*",
+      "account:*",
+    ]
+
+    resources = ["*"]
+  }
+
+  statement {
+    sid    = "AllowSafeIam"
+    effect = "Allow"
+
+    actions = [
+      "iam:CreateServiceLinkedRole",
+      "iam:DeleteServiceLinkedRole",
+      "iam:GetInstanceProfile",
+      "iam:GetPolicy",
+      "iam:GetPolicyVersion",
+      "iam:GetRole",
+      "iam:GetRolePolicy",
+      "iam:ListAttachedRolePolicies",
+      "iam:ListInstanceProfileTags",
+      "iam:ListInstanceProfiles",
+      "iam:ListInstanceProfilesForRole",
+      "iam:ListPolicyTags",
+      "iam:ListPolicyVersions",
+      "iam:ListRolePolicies",
+      "iam:ListRoleTags",
+      "iam:ListRoles",
+      "iam:PassRole",
+    ]
+
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_policy" "permissions_boundary" {
+  name        = local.permissions_boundary_name
+  description = "Caps roles created by the EchoForge deploy workflow"
+  policy      = data.aws_iam_policy_document.permissions_boundary.json
+
+  tags = {
+    Name = local.permissions_boundary_name
+  }
 }
 
 data "aws_iam_policy_document" "deploy_assume_role" {
@@ -44,74 +117,226 @@ data "aws_iam_policy_document" "deploy_assume_role" {
 }
 
 resource "aws_iam_role" "deploy" {
-  name        = "${var.app_name}-github-deploy"
-  description = "EchoForge release workflow (#80): applies this configuration and pushes images"
-
-  assume_role_policy = data.aws_iam_policy_document.deploy_assume_role.json
+  name                 = local.deploy_role_name
+  description          = "EchoForge release workflow (#80): applies this configuration and pushes images"
+  assume_role_policy   = data.aws_iam_policy_document.deploy_assume_role.json
+  permissions_boundary = aws_iam_policy.permissions_boundary.arn
 
   tags = {
-    Name = "${var.app_name}-github-deploy"
+    Name = local.deploy_role_name
   }
 }
 
 # Terraform manages the whole stack, including IAM roles for ECS tasks and
 # instances, so the deploy identity needs broad service access like the GCP
 # deploy service account did. PowerUserAccess excludes IAM; the policy below
-# adds only the IAM actions Terraform needs, limited to EchoForge names.
+# adds only the IAM actions Terraform needs, and the boundary/conditions prevent
+# the deploy role from escalating itself.
 resource "aws_iam_role_policy_attachment" "deploy_power_user" {
   role       = aws_iam_role.deploy.name
   policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/PowerUserAccess"
 }
 
 data "aws_iam_policy_document" "deploy_terraform" {
+  # Roles the deploy workflow creates must always have the permissions boundary.
+  # It cannot create or modify its own role, so it cannot remove the boundary
+  # from itself or grant itself new permissions directly.
   statement {
-    sid    = "ManageEchoForgeIdentities"
+    sid    = "CreateManagedRoles"
     effect = "Allow"
 
     actions = [
-      "iam:AddRoleToInstanceProfile",
-      "iam:AttachRolePolicy",
-      "iam:CreateInstanceProfile",
-      "iam:CreatePolicy",
-      "iam:CreatePolicyVersion",
       "iam:CreateRole",
-      "iam:DeleteInstanceProfile",
-      "iam:DeletePolicy",
-      "iam:DeletePolicyVersion",
+      "iam:TagRole",
+    ]
+
+    resources = [local.managed_role_arn_pattern]
+
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PermissionsBoundary"
+      values   = [local.permissions_boundary_arn]
+    }
+
+    condition {
+      test     = "StringNotEquals"
+      variable = "aws:ResourceArn"
+      values   = [local.deploy_role_arn]
+    }
+  }
+
+  statement {
+    sid    = "ManageManagedRoles"
+    effect = "Allow"
+
+    actions = [
       "iam:DeleteRole",
       "iam:DeleteRolePolicy",
-      "iam:DetachRolePolicy",
-      "iam:GetInstanceProfile",
-      "iam:GetPolicy",
-      "iam:GetPolicyVersion",
       "iam:GetRole",
       "iam:GetRolePolicy",
       "iam:ListAttachedRolePolicies",
-      "iam:ListInstanceProfileTags",
-      "iam:ListInstanceProfilesForRole",
-      "iam:ListPolicyTags",
-      "iam:ListPolicyVersions",
       "iam:ListRolePolicies",
       "iam:ListRoleTags",
-      "iam:PassRole",
       "iam:PutRolePolicy",
-      "iam:RemoveRoleFromInstanceProfile",
-      "iam:TagInstanceProfile",
-      "iam:TagPolicy",
       "iam:TagRole",
-      "iam:UntagInstanceProfile",
-      "iam:UntagPolicy",
       "iam:UntagRole",
       "iam:UpdateAssumeRolePolicy",
       "iam:UpdateRole",
       "iam:UpdateRoleDescription",
     ]
 
-    resources = [
-      "arn:${data.aws_partition.current.partition}:iam::*:role/${var.app_name}*",
-      "arn:${data.aws_partition.current.partition}:iam::*:policy/${var.app_name}*",
-      "arn:${data.aws_partition.current.partition}:iam::*:instance-profile/${var.app_name}*",
+    resources = [local.managed_role_arn_pattern]
+
+    condition {
+      test     = "StringNotEquals"
+      variable = "aws:ResourceArn"
+      values   = [local.deploy_role_arn]
+    }
+  }
+
+  # The boundary can be set or removed only if the resulting boundary is the one
+  # we own. The deploy role cannot touch its own boundary, and the boundary
+  # policy itself cannot be modified through the wildcard managed-policy grant.
+  statement {
+    sid    = "ManageRoleBoundary"
+    effect = "Allow"
+
+    actions = [
+      "iam:DeleteRolePermissionsBoundary",
+      "iam:PutRolePermissionsBoundary",
     ]
+
+    resources = [local.managed_role_arn_pattern]
+
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PermissionsBoundary"
+      values   = [local.permissions_boundary_arn]
+    }
+
+    condition {
+      test     = "StringNotEquals"
+      variable = "aws:ResourceArn"
+      values   = [local.deploy_role_arn]
+    }
+  }
+
+  statement {
+    sid    = "AttachApprovedPolicies"
+    effect = "Allow"
+
+    actions = [
+      "iam:AttachRolePolicy",
+      "iam:DetachRolePolicy",
+    ]
+
+    resources = [local.managed_role_arn_pattern]
+
+    condition {
+      test     = "ArnLike"
+      variable = "iam:PolicyArn"
+      values   = concat([local.managed_policy_arn_pattern], local.deploy_attachable_policy_arns)
+    }
+
+    condition {
+      test     = "StringNotEquals"
+      variable = "aws:ResourceArn"
+      values   = [local.deploy_role_arn]
+    }
+  }
+
+  statement {
+    sid    = "ManageManagedPolicies"
+    effect = "Allow"
+
+    actions = [
+      "iam:CreatePolicy",
+      "iam:CreatePolicyVersion",
+      "iam:DeletePolicy",
+      "iam:DeletePolicyVersion",
+      "iam:GetPolicy",
+      "iam:GetPolicyVersion",
+      "iam:ListPolicyTags",
+      "iam:ListPolicyVersions",
+      "iam:TagPolicy",
+      "iam:UntagPolicy",
+    ]
+
+    resources = [local.managed_policy_arn_pattern]
+
+    condition {
+      test     = "StringNotEquals"
+      variable = "aws:ResourceArn"
+      values   = [local.permissions_boundary_arn]
+    }
+  }
+
+  statement {
+    sid    = "ReadPermissionsBoundary"
+    effect = "Allow"
+
+    actions = [
+      "iam:GetPolicy",
+      "iam:GetPolicyVersion",
+      "iam:ListPolicyTags",
+      "iam:ListPolicyVersions",
+    ]
+
+    resources = [local.permissions_boundary_arn]
+  }
+
+  statement {
+    sid    = "ManageManagedInstanceProfiles"
+    effect = "Allow"
+
+    actions = [
+      "iam:AddRoleToInstanceProfile",
+      "iam:CreateInstanceProfile",
+      "iam:DeleteInstanceProfile",
+      "iam:GetInstanceProfile",
+      "iam:ListInstanceProfileTags",
+      "iam:ListInstanceProfilesForRole",
+      "iam:RemoveRoleFromInstanceProfile",
+      "iam:TagInstanceProfile",
+      "iam:UntagInstanceProfile",
+    ]
+
+    resources = [local.managed_instance_profile_arn_pattern]
+  }
+
+  statement {
+    sid    = "PassManagedRoles"
+    effect = "Allow"
+
+    actions   = ["iam:PassRole"]
+    resources = [local.managed_role_arn_pattern]
+
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values = [
+        "ecs-tasks.amazonaws.com",
+        "ec2.amazonaws.com",
+      ]
+    }
+  }
+
+  # The deploy role manages itself as a Terraform resource, but it must not be
+  # able to change its own permissions. Read-only access lets plan/apply refresh
+  # state without opening an escalation path.
+  statement {
+    sid    = "ReadOwnDeployRole"
+    effect = "Allow"
+
+    actions = [
+      "iam:GetRole",
+      "iam:GetRolePolicy",
+      "iam:ListAttachedRolePolicies",
+      "iam:ListRolePolicies",
+      "iam:ListRoleTags",
+    ]
+
+    resources = [local.deploy_role_arn]
   }
 
   # The provider is part of this configuration, so the deploy role must be
