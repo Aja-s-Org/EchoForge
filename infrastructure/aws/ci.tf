@@ -117,10 +117,9 @@ data "aws_iam_policy_document" "deploy_assume_role" {
 }
 
 resource "aws_iam_role" "deploy" {
-  name                 = local.deploy_role_name
-  description          = "EchoForge release workflow (#80): applies this configuration and pushes images"
-  assume_role_policy   = data.aws_iam_policy_document.deploy_assume_role.json
-  permissions_boundary = aws_iam_policy.permissions_boundary.arn
+  name               = local.deploy_role_name
+  description        = "EchoForge release workflow (#80): applies this configuration and pushes images"
+  assume_role_policy = data.aws_iam_policy_document.deploy_assume_role.json
 
   tags = {
     Name = local.deploy_role_name
@@ -130,14 +129,47 @@ resource "aws_iam_role" "deploy" {
 # Terraform manages the whole stack, including IAM roles for ECS tasks and
 # instances, so the deploy identity needs broad service access like the GCP
 # deploy service account did. PowerUserAccess excludes IAM; the policy below
-# adds only the IAM actions Terraform needs, and the boundary/conditions prevent
-# the deploy role from escalating itself.
+# adds only the IAM actions Terraform needs. The deploy role is not bounded by
+# the permissions boundary because that boundary blocks the IAM writes Terraform
+# needs (CreateRole, PutRolePolicy, OIDC reads). Instead, explicit denies below
+# prevent the role from escalating itself or weakening the boundary.
 resource "aws_iam_role_policy_attachment" "deploy_power_user" {
   role       = aws_iam_role.deploy.name
   policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/PowerUserAccess"
 }
 
 data "aws_iam_policy_document" "deploy_terraform" {
+  # The deploy role must never be able to change its own permissions. All IAM
+  # actions except read-only Get*/List* on itself are denied, so it cannot
+  # attach policies, edit trust, add inline policies, or set a boundary.
+  statement {
+    sid    = "DenyEscalatingOwnRole"
+    effect = "Deny"
+
+    not_actions = [
+      "iam:Get*",
+      "iam:List*",
+    ]
+
+    resources = [local.deploy_role_arn]
+  }
+
+  # The boundary is the cap on every role the deploy workflow creates. The
+  # deploy role may read it, but cannot weaken or replace it.
+  statement {
+    sid    = "DenyWeakeningPermissionsBoundary"
+    effect = "Deny"
+
+    actions = [
+      "iam:CreatePolicyVersion",
+      "iam:DeletePolicy",
+      "iam:DeletePolicyVersion",
+      "iam:SetDefaultPolicyVersion",
+    ]
+
+    resources = [local.permissions_boundary_arn]
+  }
+
   # Roles the deploy workflow creates must always have the permissions boundary.
   # It cannot create or modify its own role, so it cannot remove the boundary
   # from itself or grant itself new permissions directly.
