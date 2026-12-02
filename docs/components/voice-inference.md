@@ -38,7 +38,7 @@ One instance runs one clone at a time, because CPU inference already uses every 
 5. Generates the WAV, one F5-TTS chunk at a time on `TORCH_NUM_THREADS` threads.
 6. Uploads it to the samples bucket under `voice_results/`.
 
-While it runs, the worker writes a heartbeat straight to Firestore every 30 seconds and publishes ordered events to `JOB_EVENTS_TOPIC`, using `jobId` as the ordering key. Events are the source of truth for job state: the API's event handler applies stages and progress. The worker writes only its claim, the heartbeat, and a fallback result when a final event still can't be published after retries.
+While it runs, the worker writes a heartbeat straight to Firestore every 30 seconds and publishes ordered events to `JOB_EVENTS_TOPIC`, using `jobId` as the ordering key (on AWS, to the `JOB_EVENTS_QUEUE_URL` FIFO queue with `jobId` as the message group). Events are the source of truth for job state: the API's event handler applies stages and progress. The worker writes only its claim, the heartbeat, and a fallback result when a final event still can't be published after retries.
 
 Events follow [`docs/job-event-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-event-schema.json); the job document follows [`docs/job-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-schema.json). Request text is never logged or written into event errors.
 
@@ -87,7 +87,8 @@ The F5-TTS checkpoint is licensed **CC-BY-NC-4.0**, which allows non-commercial 
 | `FIRESTORE_COLLECTION` | `voice-jobs` | Job document collection |
 | `JOB_EVENTS_TOPIC` | `job-events` | Pub/Sub topic for ordered progress events |
 | `ECHOFORGE_SAMPLES_BUCKET` | none | Bucket holding samples and `voice_results/` |
-| `CLOUD_PROVIDER` | `gcp` | `aws` reads and writes samples and results in S3 instead of Cloud Storage |
+| `CLOUD_PROVIDER` | `gcp` | `aws` reads and writes samples and results in S3 instead of Cloud Storage, and publishes events to `JOB_EVENTS_QUEUE_URL` |
+| `JOB_EVENTS_QUEUE_URL` | none | AWS only: the `job-events` SQS FIFO queue (`terraform output job_queue_urls`). Events use `jobId` as the message group |
 | `JOB_STORE` | `firestore` | `memory` for local runs |
 | `VOICE_JOB_HEARTBEAT_SECONDS` | `30` | Heartbeat interval |
 | `JOB_EVENT_MIN_INTERVAL_SECONDS` | `3` | Minimum gap between generation events |

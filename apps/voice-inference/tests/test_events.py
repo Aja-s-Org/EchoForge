@@ -11,7 +11,9 @@ from voice_inference.events import (
     EventEmitter,
     JobEvent,
     PubSubJobEventPublisher,
+    SqsJobEventPublisher,
     create_event_publisher,
+    event_deduplication_id,
     make_event,
 )
 from voice_inference.job_schema import validate_event
@@ -137,3 +139,55 @@ def test_exhausted_terminal_publish_returns_false() -> None:
     emitter.close()
 
     assert publisher.calls == 3
+
+
+class FakeSqsClient:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def send_message(self, **kwargs: Any) -> dict[str, str]:
+        self.calls.append(kwargs)
+        return {"MessageId": str(len(self.calls))}
+
+
+QUEUE_URL = "https://sqs.us-west-2.amazonaws.com/123456789012/echoforge-job-events.fifo"
+
+
+def test_sqs_publisher_groups_by_job_and_deduplicates_retries() -> None:
+    client = FakeSqsClient()
+    publisher = create_event_publisher(
+        {"CLOUD_PROVIDER": "aws", "JOB_EVENTS_QUEUE_URL": QUEUE_URL}, client=client
+    )
+    assert isinstance(publisher, SqsJobEventPublisher)
+
+    event = make_event("a" * 32, "exec-1", 1, "running")
+    publisher.publish(event)
+    publisher.publish(event)  # a retry of the same event
+    publisher.publish(make_event("a" * 32, "exec-1", 2, "generating", current=1, total=2))
+    publisher.close()
+
+    first, retry, second = client.calls
+    assert first["QueueUrl"] == QUEUE_URL
+    assert first["MessageGroupId"] == "a" * 32
+    assert json.loads(first["MessageBody"]) == event
+    assert retry["MessageDeduplicationId"] == first["MessageDeduplicationId"]
+    assert second["MessageDeduplicationId"] != first["MessageDeduplicationId"]
+    assert len(first["MessageDeduplicationId"]) <= 128
+
+
+def test_dedup_id_tells_split_parts_apart() -> None:
+    part0 = make_event("a" * 32, "exec-1", 1, "running", part=0)
+    part1 = make_event("a" * 32, "exec-1", 1, "running", part=1)
+    assert event_deduplication_id(part0) != event_deduplication_id(part1)
+
+
+def test_aws_publisher_needs_the_fifo_queue() -> None:
+    with pytest.raises(ValueError, match="JOB_EVENTS_QUEUE_URL"):
+        create_event_publisher({"CLOUD_PROVIDER": "aws"}, client=FakeSqsClient())
+    with pytest.raises(ValueError, match="FIFO"):
+        create_event_publisher(
+            {"CLOUD_PROVIDER": "aws", "JOB_EVENTS_QUEUE_URL": QUEUE_URL.removesuffix(".fifo")},
+            client=FakeSqsClient(),
+        )
+    with pytest.raises(ValueError, match="CLOUD_PROVIDER"):
+        create_event_publisher({"CLOUD_PROVIDER": "azure"})

@@ -13,6 +13,7 @@ import { jobEventValidationErrors, JobEvent, validateJobEvent } from '../jobs/jo
 import { JobDispatcherService } from '../jobs/job-dispatcher.service';
 import { JobEventsService } from '../jobs/job-events.service';
 import { JobSweepService, SweepSummary } from '../jobs/job-sweep.service';
+import { cloneJobIdFrom, parseJsonObject } from '../jobs/queue-event-handler';
 
 interface PushEnvelope {
   message?: { data?: string };
@@ -33,9 +34,8 @@ export class InternalController {
   @Post('clone-jobs')
   @HttpCode(HttpStatus.OK)
   async dispatch(@Body() body: PushEnvelope): Promise<{ accepted: boolean }> {
-    const payload = decodePushData(body);
-    const jobId = payload?.['jobId'];
-    if (typeof jobId !== 'string' || !/^[a-f0-9]{32}$/.test(jobId)) {
+    const jobId = cloneJobIdFrom(decodePushData(body));
+    if (!jobId) {
       this.logger.warn('Ignoring clone-jobs push with an invalid jobId');
       return { accepted: false };
     }
@@ -81,12 +81,5 @@ export class InternalController {
 function decodePushData(body: PushEnvelope): Record<string, unknown> | null {
   const data = body?.message?.data;
   if (typeof data !== 'string') return null;
-  try {
-    const parsed: unknown = JSON.parse(Buffer.from(data, 'base64').toString('utf8'));
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
+  return parseJsonObject(Buffer.from(data, 'base64').toString('utf8'));
 }

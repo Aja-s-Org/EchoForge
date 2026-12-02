@@ -28,6 +28,7 @@ import {
   InMemoryCloneJobQueue,
   PubSubCloneJobQueue,
 } from '../jobs/job-queue';
+import { SqsCloneJobQueue } from '../jobs/sqs-clone-job-queue';
 import { JobQueueService } from '../jobs/job-queue.service';
 import { JobEventsService, JOB_EVENT_HANDLER } from '../jobs/job-events.service';
 import { JobDispatcherService } from '../jobs/job-dispatcher.service';
@@ -60,10 +61,16 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
     GoogleApiClient,
     {
       provide: CLONE_JOB_QUEUE,
-      useFactory: (api: GoogleApiClient) =>
-        process.env['CLOUD_PROVIDER'] === 'gcp'
-          ? new PubSubCloneJobQueue(api)
-          : new InMemoryCloneJobQueue(),
+      useFactory: (api: GoogleApiClient) => {
+        switch (process.env['CLOUD_PROVIDER']) {
+          case 'gcp':
+            return new PubSubCloneJobQueue(api);
+          case 'aws':
+            return new SqsCloneJobQueue();
+          default:
+            return new InMemoryCloneJobQueue();
+        }
+      },
       inject: [GoogleApiClient],
     },
     JobQueueService,

@@ -80,3 +80,27 @@ output "storage_policy_arns" {
     worker = aws_iam_policy.storage_worker.arn
   }
 }
+
+output "job_queue_urls" {
+  description = "CLONE_JOBS_QUEUE_URL for the API and JOB_EVENTS_QUEUE_URL for the clone worker"
+  value = {
+    clone_jobs = aws_sqs_queue.clone_jobs.url
+    job_events = aws_sqs_queue.job_events.url
+  }
+}
+
+output "job_queue_arns" {
+  description = "Queue ARNs for the API Lambda's SQS event source mappings (#78)"
+  value = {
+    clone_jobs = aws_sqs_queue.clone_jobs.arn
+    job_events = aws_sqs_queue.job_events.arn
+  }
+}
+
+output "queue_policy_arns" {
+  description = "Managed policies for the API (#78) and clone worker (#76) roles"
+  value = {
+    api    = aws_iam_policy.queue_api.arn
+    worker = aws_iam_policy.queue_worker.arn
+  }
+}

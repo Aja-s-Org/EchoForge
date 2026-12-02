@@ -1,4 +1,4 @@
-import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import { ExecutionContext, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InternalAuthGuard } from './internal-auth.guard';
 import { OidcTokenVerifier } from './oidc-token-verifier';
@@ -42,6 +42,21 @@ describe('InternalAuthGuard', () => {
 
     expect(await guard.canActivate(context('signed'))).toBe(true);
     expect(verify).toHaveBeenCalledWith('signed', audience);
+  });
+
+  it('hides the routes on AWS, where SQS and the scheduler invoke the Lambda directly', async () => {
+    const original = process.env['CLOUD_PROVIDER'];
+    process.env['CLOUD_PROVIDER'] = 'aws';
+    try {
+      const verify = vi.fn().mockResolvedValue({ email: pushEmail, email_verified: true });
+      await expect(new InternalAuthGuard({ verify }).canActivate(context('signed'))).rejects.toThrow(
+        NotFoundException
+      );
+      expect(verify).not.toHaveBeenCalled();
+    } finally {
+      if (original === undefined) delete process.env['CLOUD_PROVIDER'];
+      else process.env['CLOUD_PROVIDER'] = original;
+    }
   });
 
   it('rejects the wrong audience', async () => {

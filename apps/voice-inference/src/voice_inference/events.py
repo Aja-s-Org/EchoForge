@@ -1,12 +1,14 @@
-"""Pub/Sub progress events for voice jobs.
+"""Progress events for voice jobs.
 
-Only the Pub/Sub implementation exists now; the ``JobEventPublisher`` protocol
-leaves room for SNS later. Every event carries an execution-local ``seq`` and
-uses the job ID as the Pub/Sub ordering key.
+``CLOUD_PROVIDER`` picks the transport: Pub/Sub with the job ID as the
+ordering key on GCP, or an SQS FIFO queue with the job ID as the message group
+on AWS (#75). Every event carries an execution-local ``seq``, which the API
+uses to drop duplicates and late events.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import threading
@@ -98,6 +100,48 @@ class PubSubJobEventPublisher:
         self._publisher.stop()
 
 
+def event_deduplication_id(event: JobEvent) -> str:
+    """Stable ID for one event, so a retried send is dropped by SQS FIFO.
+
+    SQS limits the ID to 128 characters, and execution names (ECS task ARNs)
+    can be long, so the identifying fields are hashed.
+    """
+    identity = "|".join(
+        str(event.get(key, "")) for key in ("jobId", "executionName", "part", "seq")
+    )
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
+class SqsJobEventPublisher:
+    """Sends to the ``job-events`` FIFO queue, grouped by ``jobId`` (#75).
+
+    One message group per job keeps a job's events in order, like the Pub/Sub
+    ordering key. SQS FIFO does not pause a group after a failed send, so there
+    is nothing to resume.
+    """
+
+    def __init__(self, queue_url: str, *, client: Any = None) -> None:
+        if not queue_url.endswith(".fifo"):
+            raise ValueError("JOB_EVENTS_QUEUE_URL must be the job-events FIFO queue")
+        if client is None:
+            import boto3
+
+            client = boto3.client("sqs")
+        self._client = client
+        self._queue_url = queue_url
+
+    def publish(self, event: JobEvent) -> None:
+        self._client.send_message(
+            QueueUrl=self._queue_url,
+            MessageBody=json.dumps(event, separators=(",", ":"), sort_keys=True),
+            MessageGroupId=event["jobId"],
+            MessageDeduplicationId=event_deduplication_id(event),
+        )
+
+    def close(self) -> None:
+        return None
+
+
 def create_event_publisher(
     env: Mapping[str, str] | None = None,
     *,
@@ -107,6 +151,15 @@ def create_event_publisher(
     import os
 
     env = os.environ if env is None else env
+    provider = (env.get("CLOUD_PROVIDER") or "gcp").strip().lower()
+    if provider == "aws":
+        queue_url = env.get("JOB_EVENTS_QUEUE_URL")
+        if not queue_url:
+            raise ValueError("JOB_EVENTS_QUEUE_URL is required to publish job events on AWS")
+        return SqsJobEventPublisher(queue_url, client=client)
+    if provider != "gcp":
+        raise ValueError(f"CLOUD_PROVIDER must be aws or gcp, not {provider!r}")
+
     project = env.get("GOOGLE_CLOUD_PROJECT") or env.get("GCLOUD_PROJECT")
     topic = env.get("JOB_EVENTS_TOPIC") or "job-events"
     if not project and not topic.startswith("projects/"):

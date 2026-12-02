@@ -21,8 +21,12 @@ The old starter configuration (default VPC, one always-on ECS service, port
 | `aws_s3_bucket.samples` | Uploaded samples and generated audio, deleted after 1 day; CORS for `cors_origins` ([Storage](#storage)) |
 | `aws_s3_bucket.models` | Model files the clone worker copies at startup (`model_bucket_uri`) |
 | `aws_iam_policy.storage_api`, `aws_iam_policy.storage_worker` | Bucket access for the API (#78) and worker (#76) roles |
+| `aws_sqs_queue.clone_jobs` (+ DLQ) | Standard queue the API sends new jobs to; at the cap a job is retried after `clone_jobs_retry_seconds` ([Queues](#queues)) |
+| `aws_sqs_queue.job_events` (+ DLQ) | FIFO queue for worker progress events, one message group per job |
+| `aws_iam_policy.queue_api`, `aws_iam_policy.queue_worker` | Queue access for the API (#78) and worker (#76) roles |
+| `aws_scheduler_schedule.sweep` | Runs the job sweep every minute once `sweep_schedule_enabled` is on (#78) |
 
-Deliberately not here yet: DynamoDB (#74), SQS/EventBridge (#75), the ECS
+Deliberately not here yet: DynamoDB (#74), the ECS
 launcher and CPU task (#76), the API service and Secrets Manager (#78),
 CloudFront (#79), and the release workflow (#80).
 
@@ -129,6 +133,38 @@ with a 15-minute presigned GET. The API only signs.
   MODEL_BUCKET="$(terraform -chdir=infrastructure/aws output -raw model_bucket_uri)" \
     npx nx run voice-inference:stage-models
   ```
+
+## Queues
+
+The job pipeline matches GCP, with SQS in place of Pub/Sub and EventBridge
+Scheduler in place of Cloud Scheduler. The API Lambda (#78) consumes both
+queues through SQS event source mappings and handles the sweep, all in
+`apps/backend-api/src/lambda.ts`. Nothing reaches it over HTTP: on AWS the
+`/internal/*` routes return 404.
+
+- **clone-jobs** (standard): the API sends `{ jobId }`. A job at the
+  concurrency cap, or whose launch failed, is reported as a batch item
+  failure and offered again after `clone_jobs_retry_seconds` (60). After
+  `clone_jobs_max_receives` (60) deliveries it moves to the dead-letter queue;
+  the sweep republishes any job still queued 30 minutes after its last
+  publish, so it is not lost.
+- **job-events** (FIFO): the worker sends events with `MessageGroupId = jobId`
+  and a deduplication ID from (job, execution, part, seq). A failed event
+  holds back the rest of its batch so a job never moves out of order; the
+  store also ignores duplicate and older events. After 5 failures an event is
+  dead-lettered.
+- **For #78:** create the event source mappings with
+  `function_response_types = ["ReportBatchItemFailures"]` on the ARNs in
+  `terraform output job_queue_arns`, keep the function timeout at or below
+  `clone_jobs_retry_seconds`, attach `queue_policy_arns.api`, set
+  `CLONE_JOBS_QUEUE_URL`, and turn on `sweep_schedule_enabled`. The schedule
+  targets the function name `<app_name>-api`.
+- **For #76:** attach `queue_policy_arns.worker` to the task role and set
+  `CLOUD_PROVIDER=aws` and `JOB_EVENTS_QUEUE_URL`.
+- **Access:** queues use SQS-managed encryption and refuse plain HTTP.
+
+The deploy role may pass `echoforge-*` roles to EventBridge Scheduler and
+Lambda (added in #75); apply that change to `ci.tf` as an administrator.
 
 ## Teardown
 
