@@ -29,7 +29,7 @@ The old starter configuration (default VPC, one always-on ECS service, port
 | `aws_iam_policy.queue_api`, `aws_iam_policy.queue_worker` | Queue access for the API (#78) and worker (#76) roles |
 | `aws_scheduler_schedule.sweep` | Runs the job sweep every minute once `sweep_schedule_enabled` is on (#78) |
 | `aws_ecs_cluster.this` | Fargate cluster for clone workers (#76) |
-| `aws_ecs_task_definition.voice_inference_cpu` | CPU clone task, 4 vCPU / 16 GiB, 200 GiB ephemeral storage (#76) |
+| `aws_ecs_task_definition.voice_inference_cpu` | CPU clone task, 4 vCPU / 16 GiB, 30 GiB ephemeral storage (#76) |
 | `aws_iam_role.ecs_task` / `ecs_task_execution` | Worker task/execution roles with storage, DynamoDB and queue access (#76) |
 | `aws_iam_policy.ecs_api` | API permission to RunTask/StopTask clone tasks (#76, #78) |
 
@@ -193,9 +193,9 @@ cd apps/voice-inference && PYTHONPATH=src python3 -m pytest
 
 The API launches one Fargate task per clone part with `RunTask`, passing `JOB_ID` and `PART_INDEX` in container overrides. ECS has no Cloud Run-style task index, so `PART_INDEX` is explicit and the worker falls back to `CLOUD_RUN_TASK_INDEX` for GCP. Before the first `RunTask`, the API writes an `ecsLaunch` gate to the job metadata; workers wait for it to become `ready` before claiming, and exit if it becomes `aborted`. If a later `RunTask` fails or returns no task ARN, the API marks the gate aborted and stops any tasks already started.
 
-The CPU task definition is 4 vCPU / 16 GiB with 200 GiB ephemeral storage and `TORCH_NUM_THREADS=4`, sized for the model copy and CPU inference. The task role has the same scoped storage, DynamoDB and queue permissions as the GCP worker service account. The sweep marks stale/expired jobs failed or requeued and calls `StopTask` for task ARNs recorded in job metadata, because ECS has no task timeout.
+The CPU task definition is 4 vCPU / 16 GiB with 30 GiB ephemeral storage and `TORCH_NUM_THREADS=4`, sized for the model copy and CPU inference. The task role has the same scoped storage, DynamoDB and queue permissions as the GCP worker service account. The sweep marks stale/expired jobs failed or requeued and calls `StopTask` for task ARNs recorded in job metadata, because ECS has no task timeout. Model copy vs Mountpoint-for-S3 startup tradeoff is tracked in #81.
 
-Set these on the API (#78): `VOICE_JOB_LAUNCHER=ecs` (or `CLOUD_PROVIDER=aws`), `ECS_CLUSTER`, `VOICE_CLONE_ECS_TASK_DEFINITION`, `VOICE_CLONE_ECS_CONTAINER_NAME=voice-inference`, `ECS_SUBNETS` (comma-separated) and `ECS_SECURITY_GROUPS`. Attach `ecs_api_policy_arn` alongside the storage/queue/DynamoDB API policies. GPU-routed jobs require `VOICE_CLONE_ECS_GPU_TASK_DEFINITION` from the GPU task configuration (#73).
+Set `voice_inference_image_tag` to the pushed `v*` release image tag before applying Terraform (ECR repositories are immutable, so `:latest` is not usable). Set these on the API (#78): `VOICE_JOB_LAUNCHER=ecs` (or `CLOUD_PROVIDER=aws`), `ECS_CLUSTER`, `VOICE_CLONE_ECS_TASK_DEFINITION`, `VOICE_CLONE_ECS_CONTAINER_NAME=voice-inference`, `ECS_SUBNETS` (comma-separated) and `ECS_SECURITY_GROUPS`. Attach `ecs_api_policy_arn` alongside the storage/queue/DynamoDB API policies. GPU-routed jobs require `VOICE_CLONE_ECS_GPU_TASK_DEFINITION` from the GPU task configuration (#73); GPU on ECS/Fargate needs a capacity-provider strategy in #73.
 
 ## Teardown
 

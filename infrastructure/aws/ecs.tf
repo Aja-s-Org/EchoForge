@@ -75,10 +75,15 @@ data "aws_iam_policy_document" "ecs_api" {
     sid     = "RunCloneTasks"
     actions = ["ecs:RunTask"]
     resources = [
-      aws_ecs_cluster.this.arn,
       "arn:${data.aws_partition.current.partition}:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:task-definition/${var.app_name}-voice-inference:*",
       "arn:${data.aws_partition.current.partition}:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:task-definition/${var.app_name}-voice-inference-gpu:*",
     ]
+
+    condition {
+      test     = "ArnEquals"
+      variable = "ecs:cluster"
+      values   = [aws_ecs_cluster.this.arn]
+    }
   }
 
   statement {
@@ -124,14 +129,17 @@ resource "aws_ecs_task_definition" "voice_inference_cpu" {
   execution_role_arn       = aws_iam_role.ecs_task_execution.arn
   task_role_arn            = aws_iam_role.ecs_task.arn
 
+  # ~3 GB of models plus working room; Fargate charges above 20 GiB.
+  # Copy-vs-mount tradeoff (Mountpoint for S3) is tracked in #81.
   ephemeral_storage {
-    size_in_gib = 200
+    size_in_gib = 30
   }
 
   container_definitions = jsonencode([
     {
-      name      = "voice-inference"
-      image     = "${aws_ecr_repository.images["voice-inference"].repository_url}:latest"
+      name = "voice-inference"
+      # ECR repositories are immutable; release workflow (#80) pushes v* tags.
+      image     = "${aws_ecr_repository.images["voice-inference"].repository_url}:${var.voice_inference_image_tag}"
       essential = true
 
       environment = [
