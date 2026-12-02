@@ -1,7 +1,8 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { JobQueueService } from './job-queue.service';
 import { JOB_STORE } from './job-store.factory';
-import { JobStore } from './job-store';
+import { JobStore, VoiceJob } from './job-store';
+import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from './job-launcher';
 
 export interface SweepSummary {
   failedStaleRunning: number;
@@ -21,7 +22,10 @@ export class JobSweepService {
 
   constructor(
     @Inject(JOB_STORE) private readonly store: JobStore,
-    private readonly queue: JobQueueService
+    private readonly queue: JobQueueService,
+    @Optional()
+    @Inject(VOICE_JOB_LAUNCHER)
+    private readonly launcher?: VoiceJobLauncher
   ) {}
 
   async run(): Promise<SweepSummary> {
@@ -43,6 +47,7 @@ export class JobSweepService {
         })
       ) {
         failedStaleRunning += 1;
+        await this.stopTasks(job);
       }
     }
 
@@ -56,6 +61,7 @@ export class JobSweepService {
         })
       ) {
         requeuedExpired += 1;
+        await this.stopTasks(job);
         await this.queue.publishJob(job.id);
       }
     }
@@ -92,9 +98,24 @@ export class JobSweepService {
       DEFAULT_REPUBLISH_AFTER_MS
     );
   }
+
+  private async stopTasks(job: VoiceJob): Promise<void> {
+    if (!this.launcher?.stopTasks) return;
+    try {
+      await this.launcher.stopTasks(job);
+    } catch (error) {
+      this.logger.error(
+        `Could not stop stale ECS tasks for ${job.id}: ${errorMessage(error)}`
+      );
+    }
+  }
 }
 
 function positiveEnv(name: string, fallback: number): number {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

@@ -122,3 +122,33 @@ output "dynamodb_policy_arns" {
     worker = aws_iam_policy.dynamodb_worker.arn
   }
 }
+
+output "ecs_cluster_name" {
+  description = "ECS cluster for clone workers (#76)"
+  value       = aws_ecs_cluster.this.name
+}
+
+output "ecs_cluster_arn" {
+  description = "ECS cluster ARN for clone workers (#76)"
+  value       = aws_ecs_cluster.this.arn
+}
+
+output "voice_clone_task_definition_arn" {
+  description = "CPU clone task definition ARN for VOICE_CLONE_ECS_TASK_DEFINITION (#76)"
+  value       = aws_ecs_task_definition.voice_inference_cpu.arn
+}
+
+output "voice_clone_task_definition_family" {
+  description = "CPU clone task definition family (#76)"
+  value       = aws_ecs_task_definition.voice_inference_cpu.family
+}
+
+output "voice_clone_container_name" {
+  description = "Container name overridden by the API when launching clone tasks (#76)"
+  value       = "voice-inference"
+}
+
+output "ecs_api_policy_arn" {
+  description = "Managed policy allowing the API Lambda to RunTask/StopTask clone workers (#76, #78)"
+  value       = aws_iam_policy.ecs_api.arn
+}

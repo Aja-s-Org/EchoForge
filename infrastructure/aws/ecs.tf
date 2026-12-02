@@ -1,0 +1,170 @@
+# ECS Fargate clone workers (#76). Each clone runs as one task per part, so a
+# split clone is one task per part rather than one multi-task execution. The API
+# calls RunTask for every part and records the task ARNs on the job; the sweep
+# stops them with StopTask when a lease expires.
+resource "aws_ecs_cluster" "this" {
+  name = var.app_name
+
+  setting {
+    name  = "containerInsights"
+    value = "disabled"
+  }
+
+  tags = {
+    Name = "${var.app_name}-ecs"
+  }
+}
+
+resource "aws_iam_role" "ecs_task_execution" {
+  name                 = "${var.app_name}-ecs-task-execution"
+  description          = "ECS task execution role for EchoForge clone workers"
+  assume_role_policy   = data.aws_iam_policy_document.ecs_task_assume_role.json
+  permissions_boundary = aws_iam_policy.permissions_boundary.arn
+
+  tags = {
+    Name = "${var.app_name}-ecs-task-execution"
+  }
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_task_execution" {
+  role       = aws_iam_role.ecs_task_execution.name
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+resource "aws_iam_role" "ecs_task" {
+  name                 = "${var.app_name}-ecs-task"
+  description          = "Task role for EchoForge clone workers"
+  assume_role_policy   = data.aws_iam_policy_document.ecs_task_assume_role.json
+  permissions_boundary = aws_iam_policy.permissions_boundary.arn
+
+  tags = {
+    Name = "${var.app_name}-ecs-task"
+  }
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_task_storage" {
+  role       = aws_iam_role.ecs_task.name
+  policy_arn = aws_iam_policy.storage_worker.arn
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_task_dynamodb" {
+  role       = aws_iam_role.ecs_task.name
+  policy_arn = aws_iam_policy.dynamodb_worker.arn
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_task_queue" {
+  role       = aws_iam_role.ecs_task.name
+  policy_arn = aws_iam_policy.queue_worker.arn
+}
+
+data "aws_iam_policy_document" "ecs_task_assume_role" {
+  statement {
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+}
+
+# The API Lambda (#78) calls RunTask and StopTask. The task and execution roles
+# are passable only to ECS, and task ARNs are scoped to this cluster.
+data "aws_iam_policy_document" "ecs_api" {
+  statement {
+    sid     = "RunCloneTasks"
+    actions = ["ecs:RunTask"]
+    resources = [
+      aws_ecs_cluster.this.arn,
+      "arn:${data.aws_partition.current.partition}:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:task-definition/${var.app_name}-voice-inference:*",
+      "arn:${data.aws_partition.current.partition}:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:task-definition/${var.app_name}-voice-inference-gpu:*",
+    ]
+  }
+
+  statement {
+    sid     = "StopCloneTasks"
+    actions = ["ecs:StopTask"]
+    resources = [
+      "arn:${data.aws_partition.current.partition}:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:task/${aws_ecs_cluster.this.name}/*",
+    ]
+  }
+
+  statement {
+    sid     = "PassTaskRoles"
+    actions = ["iam:PassRole"]
+    resources = [
+      aws_iam_role.ecs_task.arn,
+      aws_iam_role.ecs_task_execution.arn,
+    ]
+
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_policy" "ecs_api" {
+  name        = "${var.app_name}-ecs-api"
+  description = "EchoForge API access to run and stop ECS clone tasks"
+  policy      = data.aws_iam_policy_document.ecs_api.json
+
+  tags = {
+    Name = "${var.app_name}-ecs-api"
+  }
+}
+
+resource "aws_ecs_task_definition" "voice_inference_cpu" {
+  family                   = "${var.app_name}-voice-inference"
+  network_mode             = "awsvpc"
+  requires_compatibilities = ["FARGATE"]
+  cpu                      = "4096"
+  memory                   = "16384"
+  execution_role_arn       = aws_iam_role.ecs_task_execution.arn
+  task_role_arn            = aws_iam_role.ecs_task.arn
+
+  ephemeral_storage {
+    size_in_gib = 200
+  }
+
+  container_definitions = jsonencode([
+    {
+      name      = "voice-inference"
+      image     = "${aws_ecr_repository.images["voice-inference"].repository_url}:latest"
+      essential = true
+
+      environment = [
+        { name = "CLOUD_PROVIDER", value = "aws" },
+        { name = "JOB_STORE", value = "dynamodb" },
+        { name = "AWS_REGION", value = var.aws_region },
+        { name = "DYNAMODB_TABLE", value = aws_dynamodb_table.voice_jobs.name },
+        { name = "ECHOFORGE_SAMPLES_BUCKET", value = aws_s3_bucket.samples.id },
+        { name = "MODEL_BUCKET", value = local.model_bucket_uri },
+        { name = "JOB_EVENTS_QUEUE_URL", value = aws_sqs_queue.job_events.url },
+        { name = "VOICE_DEVICE", value = "cpu" },
+        { name = "TORCH_NUM_THREADS", value = "4" },
+        { name = "PYTHONPATH", value = "/app/src" },
+        { name = "MODEL_DIR", value = "/models" },
+        { name = "HF_HUB_OFFLINE", value = "1" },
+        { name = "TRANSFORMERS_OFFLINE", value = "1" },
+        { name = "VOICE_JOB_HEARTBEAT_SECONDS", value = "30" },
+        { name = "JOB_EVENT_MIN_INTERVAL_SECONDS", value = "3" },
+        { name = "PORT", value = "8080" },
+      ]
+
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          "awslogs-group"         = aws_cloudwatch_log_group.this["voice_inference"].name
+          "awslogs-region"        = var.aws_region
+          "awslogs-stream-prefix" = "ecs"
+        }
+      }
+    }
+  ])
+
+  tags = {
+    Name = "${var.app_name}-voice-inference"
+  }
+}

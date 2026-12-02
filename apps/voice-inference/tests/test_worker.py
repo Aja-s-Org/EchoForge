@@ -84,6 +84,39 @@ def test_lost_claim_publishes_nothing_and_exits_zero(
     assert calls == []
 
 
+def test_part_index_prefers_ecs_override_and_falls_back_to_cloud_run() -> None:
+    assert worker._task_index({"PART_INDEX": "2", "CLOUD_RUN_TASK_INDEX": "1"}) == 2
+    assert worker._task_index({"CLOUD_RUN_TASK_INDEX": "1"}) == 1
+    assert worker._task_index({"PART_INDEX": "invalid"}) == 0
+
+
+def test_ecs_launch_gate_waits_for_ready_and_aborts_before_claim(
+    worker_job: dict[str, Any],
+    fake_store: FakeStore,
+) -> None:
+    launch_id = "ecs-launch-1"
+    fake_store.update(
+        worker_job["id"],
+        {
+            "status": "dispatched",
+            "metadata": {"ecsLaunch": {"launchId": launch_id, "state": "ready"}},
+        },
+    )
+    assert worker._wait_for_ecs_launch(
+        worker_job["id"], fake_store, launch_id, timeout_seconds=0.1
+    )
+
+    fake_store.update(
+        worker_job["id"],
+        {
+            "metadata": {"ecsLaunch": {"launchId": launch_id, "state": "aborted"}},
+        },
+    )
+    assert not worker._wait_for_ecs_launch(
+        worker_job["id"], fake_store, launch_id, timeout_seconds=0.1
+    )
+
+
 def test_success_emits_ordered_events_without_writing_stages_to_firestore(
     fake_store: FakeStore,
     fake_publisher: FakePublisher,

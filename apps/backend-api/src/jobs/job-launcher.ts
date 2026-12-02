@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { VoiceJobBackend, VoiceJob } from './job-store';
 import { GoogleApiClient } from './google-api-client';
 import { JobEvent, JobEventType } from './job-event';
 import { JobEventHandler } from './job-events.service';
@@ -7,12 +8,15 @@ import { StorageService } from '../services/storage.service';
 import { VoiceInferenceService } from '../services/voice-inference.service';
 
 export interface LaunchOptions {
-  /** Cloud Run tasks to start: one per part of a split clone (#52). Default 1. */
+  /** Tasks to start: one per part of a split clone (#52). Default 1. */
   taskCount?: number;
+  backend?: VoiceJobBackend;
 }
 
 export interface VoiceJobLauncher {
   launch(jobId: string, options?: LaunchOptions): Promise<void>;
+  /** Stop provider tasks recorded on a stale/expired job, when supported. */
+  stopTasks?(job: VoiceJob): Promise<void>;
 }
 
 export const VOICE_JOB_LAUNCHER = Symbol('VOICE_JOB_LAUNCHER');
