@@ -106,9 +106,17 @@ Terraform needs, limited to `echoforge*` names. That mirrors the broad GCP
 deploy service account: anyone who can push a release tag can change the
 stack. Remove the OIDC provider or tighten the trust policy to stop deploys.
 
-The release workflow (#80) should push images as
-`<repository-url>:<release-tag>` and pass the tags to `terraform apply`. The
-repository URLs are in `terraform output ecr_repository_urls`.
+The release workflow, `.github/workflows/deploy-aws.yml` (#80), runs on every
+release tag. It pushes images as `<repository-url>:<release-tag>`, stages new
+model files, and applies this configuration with
+`voice_inference_image_tag=<release-tag>`. It stays off until the
+`AWS_DEPLOY_ROLE_ARN` repository variable is set to
+`terraform output -raw deploy_role_arn`. See
+[Release and deploy](../../docs/deploy/release.md#aws).
+
+Changes to the deploy role itself (`ci.tf`) can't be applied by the workflow:
+the role is denied changes to its own permissions. Apply those as an
+administrator.
 
 ## Images and retention
 

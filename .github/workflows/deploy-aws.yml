@@ -1,0 +1,236 @@
+name: Deploy (AWS)
+
+# Release deploy to AWS (#80), the GitHub Actions counterpart of the Cloud Build
+# trigger in infrastructure/gcp. The release job in build-test-common.yml pushes
+# a vX.Y.Z[-alpha.N] tag as the echoforge-bot App; that tag push starts this
+# workflow, which:
+#   1. builds and pushes the backend-api, voice-inference and voice-inference-gpu
+#      images to ECR, tagged with the release (skipped for a tag already in ECR:
+#      the repositories are immutable);
+#   2. stages model files when models.json points at a new bucket prefix;
+#   3. runs terraform plan and apply in infrastructure/aws with the image tags.
+# Any failure stops before apply, so the previous release keeps running.
+#
+# AWS access is the deploy role through GitHub OIDC; no AWS keys are stored in
+# GitHub. The role trusts only release tags (refs/tags/v*).
+#
+# Switches: CI_ENABLED=false or RELEASE_ENABLED=false stops deploys, and nothing
+# runs until the AWS_DEPLOY_ROLE_ARN repository variable is set
+# (terraform output -raw deploy_role_arn).
+#
+# Roll back: Actions > Deploy (AWS) > Run workflow, and pick the older release
+# tag under "Use workflow from". Its images already exist, so only its
+# Terraform is applied.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      allow_destroy:
+        description: Apply even if the plan destroys or replaces resources
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+# One deploy at a time; a newer tag waits for the running one instead of
+# cancelling it halfway through an apply.
+concurrency:
+  group: deploy-aws
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-west-2' }}
+
+jobs:
+  release:
+    if: >-
+      ${{ vars.CI_ENABLED != 'false' && vars.RELEASE_ENABLED != 'false' &&
+      vars.AWS_DEPLOY_ROLE_ARN != '' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: release tag
+        id: tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          case "$TAG" in latest|*[!A-Za-z0-9._-]*|'')
+            echo "Refusing image tag '$TAG'" >&2; exit 1;;
+          esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Deploying $TAG" >> "$GITHUB_STEP_SUMMARY"
+
+  images:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - image: backend-api
+            dockerfile: apps/backend-api/Dockerfile
+            build: npx nx run-many -t build -p backend-api storage-utils --skip-nx-cache
+          - image: voice-inference
+            dockerfile: apps/voice-inference/Dockerfile
+            build: npx nx run voice-inference:build-f5-tts --skip-nx-cache
+          - image: voice-inference-gpu
+            dockerfile: apps/voice-inference/Dockerfile.gpu
+            build: npx nx run voice-inference:build-f5-tts --skip-nx-cache
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+      REPOSITORY: echoforge/${{ matrix.image }}
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: deploy-images-${{ github.run_id }}
+      - name: already pushed?
+        id: exists
+        run: |
+          if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids imageTag="$TAG" >/dev/null 2>&1; then
+            echo "$REPOSITORY:$TAG is already in ECR; skipping the build" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.exists.outputs.exists != 'true'
+        with:
+          persist-credentials: false
+      # The CUDA torch layers alone are several GB; the runner's free space is
+      # not enough without removing preinstalled toolchains we don't use.
+      - name: free disk space
+        if: steps.exists.outputs.exists != 'true' && matrix.image == 'voice-inference-gpu'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force >/dev/null
+          df -h /
+      - uses: actions/setup-node@v7
+        if: steps.exists.outputs.exists != 'true'
+        with:
+          node-version-file: .github/workflows/.node-version
+          cache: 'npm'
+      - uses: actions/setup-python@v7
+        if: steps.exists.outputs.exists != 'true'
+        with:
+          python-version: '3.12'
+      - name: build inputs
+        if: steps.exists.outputs.exists != 'true'
+        env:
+          HUSKY: 0
+          PYTHON: python3
+        run: |
+          npm ci --no-audit --no-fund
+          ${{ matrix.build }}
+      - uses: aws-actions/amazon-ecr-login@v2
+        if: steps.exists.outputs.exists != 'true'
+        id: ecr
+      # The repositories are immutable, so there is no moving cache tag. Like
+      # cloudbuild.yaml, reuse the layers of the most recent release image,
+      # which carries inline cache metadata.
+      - name: previous release
+        if: steps.exists.outputs.exists != 'true'
+        id: previous
+        run: |
+          prev="$(aws ecr describe-images --repository-name "$REPOSITORY" --filter tagStatus=TAGGED \
+            --query 'sort_by(imageDetails,&imagePushedAt)[-1].imageTags[0]' --output text 2>/dev/null || true)"
+          if [ -n "$prev" ] && [ "$prev" != "None" ]; then
+            echo "ref=${{ steps.ecr.outputs.registry }}/$REPOSITORY:$prev" >> "$GITHUB_OUTPUT"
+            echo "Reusing layers from $prev"
+          fi
+      - uses: docker/setup-buildx-action@v4
+        if: steps.exists.outputs.exists != 'true'
+      - uses: docker/build-push-action@v7
+        if: steps.exists.outputs.exists != 'true'
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ steps.ecr.outputs.registry }}/${{ env.REPOSITORY }}:${{ env.TAG }}
+          cache-from: ${{ steps.previous.outputs.ref && format('type=registry,ref={0}', steps.previous.outputs.ref) || '' }}
+          cache-to: type=inline
+
+  models:
+    needs: release
+    uses: ./.github/workflows/stage-models-aws.yml
+    secrets: inherit
+
+  deploy:
+    needs: [release, images, models]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+      TF_IN_AUTOMATION: 'true'
+      TF_INPUT: 'false'
+    defaults:
+      run:
+        working-directory: infrastructure/aws
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: deploy-terraform-${{ github.run_id }}
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ~1.17.0
+          terraform_wrapper: false
+      - name: terraform init
+        run: terraform init -no-color
+      # The budget's alert address is not in the repository (#72). Reuse the one
+      # on the existing budget, or the BUDGET_ALERT_EMAIL secret for a new
+      # account; it is masked from the logs either way.
+      - name: budget email
+        env:
+          OVERRIDE: ${{ secrets.BUDGET_ALERT_EMAIL }}
+        run: |
+          email="$OVERRIDE"
+          if [ -z "$email" ]; then
+            account="$(aws sts get-caller-identity --query Account --output text)"
+            email="$(aws budgets describe-subscribers-for-notification --account-id "$account" \
+              --budget-name "$(terraform output -raw budget_name)" \
+              --notification NotificationType=ACTUAL,ComparisonOperator=GREATER_THAN,Threshold=80,ThresholdType=PERCENTAGE \
+              --query 'Subscribers[0].Address' --output text)"
+          fi
+          case "$email" in *@*) ;; *) echo "No budget alert email: set the BUDGET_ALERT_EMAIL secret" >&2; exit 1;; esac
+          echo "::add-mask::$email"
+          echo "TF_VAR_budget_alert_email=$email" >> "$GITHUB_ENV"
+      - name: terraform plan
+        env:
+          TF_VAR_voice_inference_image_tag: ${{ env.TAG }}
+        run: |
+          terraform plan -no-color -out=tfplan > plan.txt 2>&1 || { cat plan.txt; exit 1; }
+          summary="$(grep -E '^(Plan:|No changes)' plan.txt || true)"
+          echo "$summary"
+          {
+            echo "### Terraform ($TAG)"
+            echo "$summary"
+            grep -E 'will be (created|updated in-place|destroyed)|must be replaced' plan.txt | sed 's/^ *# /- /' || true
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "PLAN_SUMMARY=$summary" >> "$GITHUB_ENV"
+      - name: refuse destroys
+        if: ${{ !inputs.allow_destroy }}
+        run: |
+          if grep -qE 'will be destroyed|must be replaced' plan.txt; then
+            echo "The plan destroys or replaces resources. Re-run from Actions with allow_destroy if that is intended." >&2
+            grep -E 'will be destroyed|must be replaced' plan.txt >&2
+            exit 1
+          fi
+      - name: terraform apply
+        if: ${{ !startsWith(env.PLAN_SUMMARY, 'No changes') }}
+        run: terraform apply -no-color tfplan
+      # Web hosting (#79) adds the site upload here, after the apply.

@@ -59,3 +59,31 @@ The next deploy then stages the files under the new prefix in Cloud Build (about
 `echoforge-deploy-sa` (`ci.tf`) holds the roles Terraform needs: project IAM, service accounts, custom roles, and Secret Manager secrets with their IAM (`roles/secretmanager.admin`). That makes it effectively a project admin, so only the trigger and maintainers use it, and no key exists for it.
 
 GitHub Actions doesn't call Google Cloud at all. Cloud Build reads the repository through its own GitHub connection, so GitHub holds no Workload Identity Federation setup or JSON key.
+
+## AWS
+
+On AWS the same release tag starts the GitHub Actions workflow
+[`deploy-aws.yml`](https://github.com/Aja-s-Org/EchoForge/blob/main/.github/workflows/deploy-aws.yml)
+instead of Cloud Build. It signs in to AWS as the deploy role through GitHub OIDC, so GitHub holds no AWS keys, and the role only trusts release tags (`refs/tags/v*`).
+
+1. **Images:** builds `backend-api`, `voice-inference` and `voice-inference-gpu` and pushes each to ECR as `echoforge/<image>:<tag>`. The repositories are immutable, so a tag that's already there is skipped rather than rebuilt. Each build reuses the layers of the previous release image.
+2. **Models:** runs [`stage-models-aws.yml`](https://github.com/Aja-s-Org/EchoForge/blob/main/.github/workflows/stage-models-aws.yml), which stages `models.json`'s `bucketPrefix` into the models bucket once and writes a `_STAGED` marker. Later deploys with the same prefix skip it.
+3. **Terraform:** `plan` and `apply` in `infrastructure/aws` with `voice_inference_image_tag=<tag>`. The deploy stops before `apply` if any step failed, or if the plan destroys or replaces anything (see below).
+
+The run's summary lists the plan's changes. Changes to the deploy role itself (`ci.tf`) are refused by AWS for the role, so apply those as an administrator.
+
+### Turning it on
+
+1. Apply `infrastructure/aws` once as an administrator (it creates the OIDC provider and the deploy role).
+2. Set the repository variable `AWS_DEPLOY_ROLE_ARN` to `terraform output -raw deploy_role_arn`. Until it's set, the workflow skips every job.
+3. Optionally set `AWS_REGION` (default `us-west-2`) and, for a new account without the budget yet, the `BUDGET_ALERT_EMAIL` secret. Otherwise the workflow reuses the existing budget's address, masked in the logs.
+
+`CI_ENABLED=false` or `RELEASE_ENABLED=false` stops AWS deploys too, as on GCP.
+
+### Roll back or redeploy
+
+Actions › **Deploy (AWS)** › **Run workflow**, and pick the older release tag under **Use workflow from**. Its images are already in ECR, so only that tag's Terraform is applied. The run fails if the plan destroys or replaces resources; tick **allow_destroy** only when that's intended.
+
+### New model files on AWS
+
+Change `bucketPrefix` in `models.json` as above. The next deploy stages it before applying. To stage ahead of a release, run Actions › **Stage models (AWS)** from a release tag; tick **force** to upload again over an existing marker.
