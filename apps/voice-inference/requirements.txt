@@ -8,5 +8,7 @@ numpy>=1.26
 soundfile>=0.12
 jsonschema>=4.21,<5
 google-cloud-storage>=2.18,<4
+# S3 for samples and models on AWS (CLOUD_PROVIDER=aws, MODEL_BUCKET=s3://...).
+boto3>=1.35,<2
 google-cloud-firestore>=2.20,<4
 google-cloud-pubsub>=2.21,<3

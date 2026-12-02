@@ -141,3 +141,42 @@ def test_upload_skips_files_already_in_the_bucket(tmp_path):
     assert count == 1
     assert list(client.created) == ["models/v1/f5-tts/vocab.txt"]
     assert client.created["models/v1/f5-tts/vocab.txt"].uploaded_from == [str(tmp_path / "f5-tts" / "vocab.txt")]
+
+
+class FakeS3Uploads:
+    def __init__(self, existing: dict[str, int]) -> None:
+        self.existing = existing
+        self.uploaded: list[tuple[str, str, str]] = []
+
+    def get_paginator(self, name: str):
+        assert name == "list_objects_v2"
+        return self
+
+    def paginate(self, Bucket: str, Prefix: str):  # noqa: N803 (boto3 names)
+        contents = [{"Key": k, "Size": v} for k, v in self.existing.items() if k.startswith(Prefix)]
+        yield {"Contents": contents} if contents else {}
+
+    def upload_file(self, filename: str, bucket: str, key: str) -> None:
+        self.uploaded.append((filename, bucket, key))
+
+
+def test_upload_to_s3_skips_files_already_in_the_bucket(tmp_path):
+    (tmp_path / "f5-tts").mkdir()
+    (tmp_path / "f5-tts" / "model.safetensors").write_bytes(b"12345")
+    (tmp_path / "f5-tts" / "vocab.txt").write_bytes(b"abc")
+    client = FakeS3Uploads({"models/v1/f5-tts/model.safetensors": 5, "models/v1/f5-tts/vocab.txt": 1})
+
+    count = upload(
+        tmp_path, ["f5-tts/model.safetensors", "f5-tts/vocab.txt"], "s3://echoforge-models/models/v1", client=client
+    )
+
+    assert count == 1
+    assert client.uploaded == [(str(tmp_path / "f5-tts" / "vocab.txt"), "echoforge-models", "models/v1/f5-tts/vocab.txt")]
+
+
+def test_upload_to_an_empty_s3_bucket(tmp_path):
+    (tmp_path / "vocab.txt").write_bytes(b"abc")
+    client = FakeS3Uploads({})
+
+    assert upload(tmp_path, ["vocab.txt"], "s3://echoforge-models", client=client) == 1
+    assert client.uploaded == [(str(tmp_path / "vocab.txt"), "echoforge-models", "vocab.txt")]

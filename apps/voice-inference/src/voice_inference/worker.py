@@ -28,8 +28,8 @@ from .events import EventEmitter, JobEvent, JobEventPublisher, create_event_publ
 from .gpu_client import GpuClient, GpuSettings
 from .heartbeat import Heartbeat
 from .job_store import JobStore, create_job_store
-from .model_store import sync_from_gcs
-from .sample_store import GcsSampleStorage, SampleStorage
+from .model_store import sync_models
+from .sample_store import SampleStorage, sample_storage_from_env
 
 logger = logging.getLogger(__name__)
 
@@ -240,7 +240,7 @@ def _exit_process(code: int) -> None:
 
 def prepare_engine(
     settings: Settings,
-    sync: Callable[[str, Path], int] = sync_from_gcs,
+    sync: Callable[[str, Path], int] = sync_models,
 ) -> Engine:
     """Copy models when configured, then load them from the local directory."""
     if settings.model_bucket:
@@ -539,7 +539,7 @@ def main(argv: list[str] | None = None) -> int:
         # No exception details: a client error could echo configuration.
         logger.error("Job events publisher unavailable for job %s", job_id)
         publisher = _DroppingPublisher()
-    samples = GcsSampleStorage(env.get("ECHOFORGE_SAMPLES_BUCKET", ""))
+    samples = sample_storage_from_env(env)
 
     def engine_factory() -> Engine:
         return prepare_engine(settings)

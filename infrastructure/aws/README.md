@@ -18,11 +18,13 @@ The old starter configuration (default VPC, one always-on ECS service, port
 | `aws_iam_role.deploy` | Deploy role limited to this repository's release tags (#80) |
 | `aws_budgets_budget.monthly` | Account-wide budget with email alerts |
 | `aws_cloudwatch_log_group.this` | API and worker log groups with 14-day retention |
+| `aws_s3_bucket.samples` | Uploaded samples and generated audio, deleted after 1 day; CORS for `cors_origins` ([Storage](#storage)) |
+| `aws_s3_bucket.models` | Model files the clone worker copies at startup (`model_bucket_uri`) |
+| `aws_iam_policy.storage_api`, `aws_iam_policy.storage_worker` | Bucket access for the API (#78) and worker (#76) roles |
 
 Deliberately not here yet: DynamoDB (#74), SQS/EventBridge (#75), the ECS
-launcher and CPU task (#76), S3 samples and model buckets (#77), the API
-service and Secrets Manager (#78), CloudFront (#79), and the release workflow
-(#80).
+launcher and CPU task (#76), the API service and Secrets Manager (#78),
+CloudFront (#79), and the release workflow (#80).
 
 ## Region
 
@@ -106,6 +108,27 @@ if that tag does not already exist. The lifecycle policy keeps the newest
 `ecr_release_images_to_keep` `v*` images and expires untagged layers after
 seven days. Repositories use `force_delete = true` so a teardown is not blocked
 by leftover images.
+
+## Storage
+
+Clients upload samples straight to `samples_bucket_name` with a presigned POST
+whose policy enforces `content-length-range` (1 byte to `VOICE_SAMPLE_MAX_BYTES`),
+because S3 cannot enforce a size on a presigned PUT. Results are downloaded
+with a 15-minute presigned GET. The API only signs.
+
+- **Retention:** everything in the samples bucket (`uploads/`, `voice_samples/`,
+  `voice_results/`) expires after 1 day. S3 applies lifecycle rules
+  asynchronously, so an object can outlive that by up to about a day.
+- **CORS:** `cors_origins` lists the browser origins (default
+  `http://localhost:4200`). Add the CloudFront domain once #79 hosts the web app.
+- **Access:** both buckets block public access, are encrypted (SSE-S3) and
+  refuse plain HTTP. The API and worker roles get `storage_policy_arns`.
+- **Models:** stage the pinned files once, with your admin profile:
+
+  ```bash
+  MODEL_BUCKET="$(terraform -chdir=infrastructure/aws output -raw model_bucket_uri)" \
+    npx nx run voice-inference:stage-models
+  ```
 
 ## Teardown
 
