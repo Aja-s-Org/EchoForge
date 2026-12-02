@@ -78,7 +78,7 @@
     "jiti": "2.6.1",
     "jsdom": "^26.1.0",
     "jsonc-eslint-parser": "^2.1.0",
-    "lint-staged": "^15.5.0",
+    "lint-staged": "^17.6.3",
     "prettier": "^3.5.3",
     "ts-jest": "^29.4.0",
     "ts-node": "10.9.1",
