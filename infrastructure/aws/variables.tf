@@ -1,29 +1,130 @@
 variable "app_name" {
-  default = "echoforge-aws-backend"
-}
-
-variable "aws_region" {
-  type    = string
-  default = "us-east-1"
-}
-
-variable "aws_docker_image" {
   type        = string
-  description = "The URI of the Docker image from ECR"
+  default     = "echoforge"
+  description = "Prefix for AWS resources. Lowercase letters, digits and hyphens"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{1,20}$", var.app_name))
+    error_message = "app_name must start with a lowercase letter and contain only lowercase letters, digits and hyphens"
+  }
 }
 
 variable "environment" {
-  default = "production"
+  type        = string
+  default     = "production"
+  description = "Environment tag applied to every resource"
 }
 
-variable "voice_sample_max_bytes" {
-  type        = number
-  default     = 52428800
-  description = "Maximum voice sample size shared by presigned uploads and the API check"
+variable "aws_region" {
+  type        = string
+  default     = "us-west-2"
+  description = "AWS region for every resource. us-west-2 offers g6 (NVIDIA L4) capacity for GPU clones (#73); the S3 backend in versions.tf has the same value"
+
+  validation {
+    condition     = can(regex("^[a-z]{2}(-gov)?-[a-z]+-[0-9]+$", var.aws_region))
+    error_message = "aws_region must look like us-west-2 or us-gov-west-1"
+  }
 }
 
-variable "cors_origins" {
+variable "availability_zones" {
   type        = list(string)
-  default     = ["http://localhost:4200"]
-  description = "Browser origins allowed to use presigned sample uploads and result downloads"
+  default     = []
+  description = "Two availability zones. Empty uses <aws_region>a and <aws_region>b"
+
+  validation {
+    condition = length(var.availability_zones) == 0 || (
+      length(var.availability_zones) == 2 &&
+      alltrue([for az in var.availability_zones : startswith(az, var.aws_region)])
+    )
+    error_message = "availability_zones must be empty or exactly two zones in aws_region"
+  }
+}
+
+variable "vpc_cidr" {
+  type        = string
+  default     = "10.20.0.0/16"
+  description = "CIDR for the dedicated VPC. Each public subnet is a /24"
+
+  validation {
+    condition     = can(cidrsubnet(var.vpc_cidr, 8, 1))
+    error_message = "vpc_cidr must be a valid CIDR block large enough for two /24 subnets"
+  }
+}
+
+variable "state_bucket_name" {
+  type        = string
+  default     = "echoforge-aws-tfstate-bf08ed2d"
+  description = "Terraform state bucket. Must match the backend block in versions.tf and bootstrap/"
+
+  validation {
+    condition     = can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.state_bucket_name))
+    error_message = "state_bucket_name must be a valid S3 bucket name"
+  }
+}
+
+variable "ecr_release_images_to_keep" {
+  type        = number
+  default     = 10
+  description = "Release images (tags starting with v) kept per ECR repository"
+
+  validation {
+    condition     = var.ecr_release_images_to_keep > 0 && floor(var.ecr_release_images_to_keep) == var.ecr_release_images_to_keep
+    error_message = "ecr_release_images_to_keep must be a positive whole number"
+  }
+}
+
+variable "github_repository" {
+  type        = string
+  default     = "Aja-s-Org/EchoForge"
+  description = "owner/name of the only repository allowed to assume the deploy role"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_repository))
+    error_message = "github_repository must be owner/name"
+  }
+}
+
+variable "github_deploy_refs" {
+  type        = list(string)
+  default     = ["ref:refs/tags/v*"]
+  description = "Suffixes of the GitHub OIDC sub claim allowed to assume the deploy role. The default limits it to release tags pushed by the repository in github_repository. Use e.g. environment:release if the release workflow uses a GitHub environment"
+
+  validation {
+    condition     = length(var.github_deploy_refs) > 0 && alltrue([for ref in var.github_deploy_refs : can(regex("^(ref:refs/|environment:)", ref))])
+    error_message = "github_deploy_refs must contain ref:refs/... or environment:... entries"
+  }
+}
+
+variable "monthly_budget_usd" {
+  type        = number
+  default     = 50
+  description = "Monthly AWS Budget limit in USD. It covers the whole account, so other projects count too"
+
+  validation {
+    condition     = var.monthly_budget_usd > 0
+    error_message = "monthly_budget_usd must be positive"
+  }
+}
+
+variable "budget_alert_email" {
+  type        = string
+  description = "Address AWS emails when the monthly budget is exceeded. AWS sends a confirmation link the first time"
+
+  validation {
+    condition     = can(regex("^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$", var.budget_alert_email))
+    error_message = "budget_alert_email must be a valid email address"
+  }
+}
+
+variable "log_retention_days" {
+  type        = number
+  default     = 14
+  description = "CloudWatch Logs retention for the API and clone workers"
+
+  validation {
+    condition = contains([
+      1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653,
+    ], var.log_retention_days)
+    error_message = "log_retention_days must be one of the retention values CloudWatch Logs supports"
+  }
 }
