@@ -139,3 +139,31 @@ variable "cors_origins" {
     error_message = "cors_origins must be origins like https://example.com, with no path or wildcard"
   }
 }
+
+variable "clone_jobs_retry_seconds" {
+  type        = number
+  default     = 60
+  description = "Visibility timeout of the clone-jobs queue: how long a job at the concurrency cap waits before it is offered again. Must be at least the API Lambda's timeout (#78)"
+
+  validation {
+    condition     = var.clone_jobs_retry_seconds >= 30 && var.clone_jobs_retry_seconds <= 900
+    error_message = "clone_jobs_retry_seconds must be between 30 and 900"
+  }
+}
+
+variable "clone_jobs_max_receives" {
+  type        = number
+  default     = 60
+  description = "Deliveries of a clone-jobs message before it moves to the dead-letter queue. With the default retry delay, about an hour at the cap; the sweep republishes jobs still queued after that"
+
+  validation {
+    condition     = var.clone_jobs_max_receives >= 1 && var.clone_jobs_max_receives <= 1000 && floor(var.clone_jobs_max_receives) == var.clone_jobs_max_receives
+    error_message = "clone_jobs_max_receives must be a whole number from 1 to 1000"
+  }
+}
+
+variable "sweep_schedule_enabled" {
+  type        = bool
+  default     = false
+  description = "Run the job sweep every minute. Leave off until the API Lambda it invokes exists (#78)"
+}

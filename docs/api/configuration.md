@@ -17,7 +17,7 @@ The API reads plain environment variables. It uses no cloud-specific secret SDK:
 | Variable | Default | Notes |
 |---|---|---|
 | `ECHOFORGE_API_KEYS` | empty | Comma-separated accepted keys. Empty means every key is rejected |
-| `INTERNAL_SERVICE_ACCOUNTS` | push and scheduler accounts | Identities allowed on `/internal/*` |
+| `INTERNAL_SERVICE_ACCOUNTS` | push and scheduler accounts | Identities allowed on `/internal/*`. On AWS (`CLOUD_PROVIDER=aws`) these routes return 404: SQS and EventBridge Scheduler invoke the Lambda handler in `src/lambda.ts` directly |
 | `PUSH_SERVICE_ACCOUNT_EMAIL`, `SCHEDULER_SERVICE_ACCOUNT_EMAIL` | none | Used when `INTERNAL_SERVICE_ACCOUNTS` is unset |
 | `TRUST_PROXY_HOPS` | `1` | Proxies to skip in `X-Forwarded-For`. `1` for Cloud Run, `2` behind Firebase Hosting |
 | `VOICE_CLONING_RATE_LIMIT_REQUESTS_PER_MINUTE` | `10` | Per-IP limit on the voice routes |
@@ -44,6 +44,7 @@ The API reads plain environment variables. It uses no cloud-specific secret SDK:
 | `FIRESTORE_COLLECTION` | `voice-jobs` | |
 | `VOICE_JOB_LAUNCHER` | `gcp` when `CLOUD_PROVIDER=gcp`, else `local` | `local` runs inference in-process through `VOICE_INFERENCE_URL` |
 | `CLONE_JOBS_TOPIC` | none | Pub/Sub topic that jobs are queued on |
+| `CLONE_JOBS_QUEUE_URL` | none | SQS queue that jobs are queued on when `CLOUD_PROVIDER=aws` (`terraform output job_queue_urls`). Unset `CLOUD_PROVIDER` keeps the in-memory queue |
 | `GCP_PROJECT_ID`, `GCP_REGION`, `VOICE_CLONE_JOB_NAME` | none | Where the Cloud Run clone job lives |
 | `VOICE_JOB_MAX_CONCURRENT` | `4` | Clone tasks running at once, across everyone |
 | `VOICE_JOB_LEASE_MS` | `600000` (10 min) | How long a dispatched job may go without a heartbeat |

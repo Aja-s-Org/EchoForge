@@ -3,6 +3,7 @@ import {
   ExecutionContext,
   Inject,
   Injectable,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { OidcTokenVerifier, OIDC_TOKEN_VERIFIER } from './oidc-token-verifier';
@@ -27,6 +28,12 @@ export class InternalAuthGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
+    // On AWS, SQS and EventBridge Scheduler invoke the Lambda directly
+    // (lambda.ts), so the HTTP routes have no caller and must not exist (#75).
+    if (process.env['CLOUD_PROVIDER'] === 'aws') {
+      throw new NotFoundException();
+    }
+
     const request = context.switchToHttp().getRequest<InternalRequest>();
     const token = bearerToken(request);
     const expected = expectedServiceAccounts();

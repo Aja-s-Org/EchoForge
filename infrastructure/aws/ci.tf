@@ -346,9 +346,13 @@ data "aws_iam_policy_document" "deploy_terraform" {
     condition {
       test     = "StringEquals"
       variable = "iam:PassedToService"
+      # Clone workers (#76, #73), the sweep schedule (#75) and the API
+      # Lambda (#78).
       values = [
         "ecs-tasks.amazonaws.com",
         "ec2.amazonaws.com",
+        "scheduler.amazonaws.com",
+        "lambda.amazonaws.com",
       ]
     }
   }
