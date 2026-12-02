@@ -35,3 +35,27 @@ There's no always-on service or reserved instance.
 The every-minute Scheduler sweep wakes the API, so an instance usually exists, but `cpu_idle = true` throttles its CPU between requests. Only request time is billed, about 1,440 short requests a day, which is effectively free. To check, look for no billable instance time while idle (`billable_instance_time`), not for zero instances.
 
 What's left is storage (the ~3 GB models bucket plus samples kept for a day) and Firestore and Pub/Sub operations.
+
+## AWS (Lambda + ECS Fargate)
+
+The AWS deployment (#78/#76) is designed to scale to zero when idle.
+
+### API
+
+- **Lambda** behind a Function URL: no requests = no compute bill. You pay per request and GB-second of execution (Node.js runtime).
+- **Function URL**: no additional charge.
+- **Secrets Manager**: 3 secrets (web-session signing key, API keys, Turnstile) at ~$0.40/secret/month.
+- **CloudWatch Logs**: ingestion/storage for API and worker log groups (14-day retention by default).
+- **EventBridge Scheduler**: 1-minute sweep rule invokes the Lambda; each invocation is a short request.
+
+### Clone workers
+
+- **ECS Fargate** tasks run only while a clone executes (4 vCPU / 16 GiB CPU task, 30 GiB ephemeral). No always-on service.
+- **ECR** stores release images.
+- **S3**: ~3 GB models bucket plus samples/results with 1-day lifecycle.
+- **DynamoDB**: on-demand jobs/web-sessions tables with 24-hour TTL.
+- **SQS**: clone-jobs and job-events queues; requests are cheap at low volume.
+
+### Idle cost (measured/expected)
+
+With no traffic and no running clone tasks, expected fixed monthly costs are dominated by Secrets Manager (~$1.20/month for 3 secrets) and small S3/ECR/CloudWatch/DynamoDB storage/request minimums. Lambda, Fargate, Function URL, SQS, and Scheduler incur near-zero cost when unused. Verify in AWS Cost Explorer by filtering to tagged `echoforge` resources after deployment.

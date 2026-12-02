@@ -1,0 +1,24 @@
+# Lambda container image for the backend API (#78).
+# Built from the Nx dist output, like the GCP Dockerfile.
+FROM public.ecr.aws/lambda/nodejs:22
+
+WORKDIR ${LAMBDA_TASK_ROOT}
+
+# Nx-generated package.json only has production deps.
+COPY dist/apps/backend-api/package*.json ./
+
+# @echoforge/storage-utils is a workspace package, not published.
+COPY dist/packages/storage-utils ./workspace_modules/@echoforge/storage-utils
+RUN node -e ' \
+    const fs = require("fs"); \
+    const p = JSON.parse(fs.readFileSync("package.json", "utf8")); \
+    p.dependencies["@echoforge/storage-utils"] = "file:./workspace_modules/@echoforge/storage-utils"; \
+    fs.writeFileSync("package.json", JSON.stringify(p, null, 2)); \
+  ' \
+  && npm ci --omit=dev \
+  && node -e 'require("@echoforge/storage-utils"); require("@aws-sdk/s3-request-presigner"); require("@aws-sdk/s3-presigned-post")'
+
+COPY dist/apps/backend-api .
+COPY docs ./docs
+
+CMD ["src/lambda.handler"]

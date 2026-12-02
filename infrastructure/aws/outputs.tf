@@ -152,3 +152,33 @@ output "ecs_api_policy_arn" {
   description = "Managed policy allowing the API Lambda to RunTask/StopTask clone workers (#76, #78)"
   value       = aws_iam_policy.ecs_api.arn
 }
+
+output "api_function_name" {
+  description = "Backend API Lambda function name (#78)"
+  value       = aws_lambda_function.api.function_name
+}
+
+output "api_function_url" {
+  description = "Public Function URL for the backend API (#78)"
+  value       = aws_lambda_function_url.api.function_url
+}
+
+output "api_lambda_role_arn" {
+  description = "Execution role ARN for the backend API Lambda (#78)"
+  value       = aws_iam_role.api_lambda.arn
+}
+
+output "service_api_key" {
+  description = "Generated service API key (sk_...), first ECHOFORGE_API_KEYS version. Read with `terraform output -raw service_api_key`"
+  value       = local.generated_service_api_key
+  sensitive   = true
+}
+
+output "api_secret_arns" {
+  description = "Secrets Manager ARNs for API secrets (#78)"
+  value = {
+    web_session_signing_key = aws_secretsmanager_secret.web_session_signing_key.arn
+    api_keys                = aws_secretsmanager_secret.api_keys.arn
+    turnstile_secret_key    = aws_secretsmanager_secret.turnstile_secret_key.arn
+  }
+}
