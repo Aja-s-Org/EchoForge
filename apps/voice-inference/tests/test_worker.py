@@ -469,7 +469,7 @@ def test_main_uses_the_same_claim_and_execution_path(
     monkeypatch.setenv("CLOUD_RUN_EXECUTION", "exec-main")
     monkeypatch.setattr(worker, "create_job_store", lambda env: fake_store)
     monkeypatch.setattr(worker, "create_event_publisher", lambda env: fake_publisher)
-    monkeypatch.setattr(worker, "GcsSampleStorage", lambda bucket: fake_samples)
+    monkeypatch.setattr(worker, "sample_storage_from_env", lambda env: fake_samples)
     engine = FakeEngine()
     monkeypatch.setattr(worker, "prepare_engine", lambda settings: engine)
 
@@ -617,7 +617,7 @@ def test_main_reads_the_deadline_from_the_environment(
     monkeypatch.setenv("VOICE_JOB_DEADLINE_SECONDS", "10500")
     monkeypatch.setattr(worker, "create_job_store", lambda env: fake_store)
     monkeypatch.setattr(worker, "create_event_publisher", lambda env: fake_publisher)
-    monkeypatch.setattr(worker, "GcsSampleStorage", lambda bucket: fake_samples)
+    monkeypatch.setattr(worker, "sample_storage_from_env", lambda env: fake_samples)
     seen: dict[str, Any] = {}
 
     def fake_run_job(*args: Any, **kwargs: Any) -> int:

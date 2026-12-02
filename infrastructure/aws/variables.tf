@@ -128,3 +128,14 @@ variable "log_retention_days" {
     error_message = "log_retention_days must be one of the retention values CloudWatch Logs supports"
   }
 }
+
+variable "cors_origins" {
+  type        = list(string)
+  default     = ["http://localhost:4200"]
+  description = "Browser origins allowed to upload samples to and download results from the samples bucket. Add the CloudFront domain once the web app is hosted (#79)"
+
+  validation {
+    condition     = length(var.cors_origins) > 0 && alltrue([for origin in var.cors_origins : can(regex("^https?://[^/*]+$", origin))])
+    error_message = "cors_origins must be origins like https://example.com, with no path or wildcard"
+  }
+}

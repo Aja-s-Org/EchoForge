@@ -2,15 +2,17 @@
 # Stage the pinned model files (models.json) into the models bucket.
 #
 #   MODEL_BUCKET=gs://BUCKET/models/v1 npx nx run voice-inference:stage-models
+#   MODEL_BUCKET=s3://BUCKET/models/v1 npx nx run voice-inference:stage-models
 #
-# Needs Google Cloud application default credentials with write access to the
-# bucket (`gcloud auth application-default login`). Downloads about 3 GB from
+# Needs write access to the bucket: Google Cloud application default credentials
+# (`gcloud auth application-default login`) for gs://, or an AWS profile
+# (`AWS_PROFILE`) for s3://. Downloads about 3 GB from
 # Hugging Face into dist/models-staging; re-running skips files already there
 # and files already in the bucket.
 set -euo pipefail
 
 if [ -z "${MODEL_BUCKET:-}" ]; then
-  echo "Set MODEL_BUCKET to gs://BUCKET/PREFIX (see 'terraform output voice_inference_model_bucket')" >&2
+  echo "Set MODEL_BUCKET to gs://BUCKET/PREFIX or s3://BUCKET/PREFIX (see 'terraform output' in infrastructure/gcp or infrastructure/aws)" >&2
   exit 1
 fi
 
@@ -22,7 +24,9 @@ python="${PYTHON:-python3}"
 if [ ! -x "$venv_dir/bin/python" ]; then
   "$python" -m venv "$venv_dir"
   "$venv_dir/bin/python" -m pip install --quiet --upgrade pip
-  "$venv_dir/bin/python" -m pip install --quiet "huggingface_hub>=0.25,<2" "google-cloud-storage>=2.18,<4"
+  "$venv_dir/bin/python" -m pip install --quiet "huggingface_hub>=0.25,<2" "google-cloud-storage>=2.18,<4" "boto3>=1.35,<2"
+elif ! "$venv_dir/bin/python" -c "import boto3" 2>/dev/null; then
+  "$venv_dir/bin/python" -m pip install --quiet "boto3>=1.35,<2"
 fi
 
 cd "$workspace_dir"

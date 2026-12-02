@@ -58,10 +58,11 @@ huggingface/               Hugging Face cache with openai/whisper-large-v3-turbo
 `models.json` pins each of these to a Hugging Face commit. To fill a bucket:
 
 ```bash
-MODEL_BUCKET=gs://BUCKET/models/v1 npx nx run voice-inference:stage-models
+MODEL_BUCKET=gs://BUCKET/models/v1 npx nx run voice-inference:stage-models   # Google Cloud
+MODEL_BUCKET=s3://BUCKET/models/v1 npx nx run voice-inference:stage-models   # AWS
 ```
 
-This downloads about 3 GB into `dist/models-staging`, arranges it in the layout above, and uploads whatever the bucket doesn't already have. It needs `gcloud auth application-default login` with write access to the bucket.
+This downloads about 3 GB into `dist/models-staging`, arranges it in the layout above, and uploads whatever the bucket doesn't already have. It needs write access to the bucket: `gcloud auth application-default login` for `gs://`, or an AWS profile (`AWS_PROFILE`) for `s3://`. On AWS, `terraform output model_bucket_uri` in `infrastructure/aws` gives the URI.
 
 Why Google Cloud copies the files instead of mounting them is on [Performance › Model access](/performance/#model-access-copy-or-mount).
 
@@ -73,7 +74,7 @@ The F5-TTS checkpoint is licensed **CC-BY-NC-4.0**, which allows non-commercial 
 
 | Variable | Default | |
 |---|---|---|
-| `MODEL_BUCKET` | none | `gs://bucket/prefix` to copy model files from. Unset to use files already in `MODEL_DIR` |
+| `MODEL_BUCKET` | none | `gs://bucket/prefix` or `s3://bucket/prefix` to copy model files from. Unset to use files already in `MODEL_DIR` |
 | `MODEL_DIR` | `/models` | Local model directory |
 | `F5TTS_MODEL` | `F5TTS_v1_Base` | F5-TTS model config name |
 | `F5TTS_CKPT_FILE`, `F5TTS_VOCAB_FILE`, `VOCODER_DIR`, `HF_HOME` | under `MODEL_DIR` | Override individual paths |
@@ -86,6 +87,7 @@ The F5-TTS checkpoint is licensed **CC-BY-NC-4.0**, which allows non-commercial 
 | `FIRESTORE_COLLECTION` | `voice-jobs` | Job document collection |
 | `JOB_EVENTS_TOPIC` | `job-events` | Pub/Sub topic for ordered progress events |
 | `ECHOFORGE_SAMPLES_BUCKET` | none | Bucket holding samples and `voice_results/` |
+| `CLOUD_PROVIDER` | `gcp` | `aws` reads and writes samples and results in S3 instead of Cloud Storage |
 | `JOB_STORE` | `firestore` | `memory` for local runs |
 | `VOICE_JOB_HEARTBEAT_SECONDS` | `30` | Heartbeat interval |
 | `JOB_EVENT_MIN_INTERVAL_SECONDS` | `3` | Minimum gap between generation events |

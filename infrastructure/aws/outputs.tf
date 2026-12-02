@@ -57,3 +57,26 @@ output "state_bucket_name" {
   description = "Terraform state bucket, managed by bootstrap/"
   value       = var.state_bucket_name
 }
+
+output "samples_bucket_name" {
+  description = "ECHOFORGE_SAMPLES_BUCKET for the API and the clone worker"
+  value       = aws_s3_bucket.samples.id
+}
+
+output "models_bucket_name" {
+  description = "Bucket holding the staged model files"
+  value       = aws_s3_bucket.models.id
+}
+
+output "model_bucket_uri" {
+  description = "MODEL_BUCKET for the clone worker and for `nx run voice-inference:stage-models`"
+  value       = local.model_bucket_uri
+}
+
+output "storage_policy_arns" {
+  description = "Managed policies for the API (#78) and clone worker (#76) roles"
+  value = {
+    api    = aws_iam_policy.storage_api.arn
+    worker = aws_iam_policy.storage_worker.arn
+  }
+}

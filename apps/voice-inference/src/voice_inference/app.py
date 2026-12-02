@@ -29,7 +29,7 @@ from .engine import (
     F5Engine,
     transcript_for_reference,
 )
-from .model_store import sync_from_gcs
+from .model_store import sync_models
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +61,7 @@ def _load_models(settings: Settings, engine: Engine, state: ModelState, sync: Ca
 def create_app(
     settings: Settings | None = None,
     engine: Engine | None = None,
-    sync: Callable[[str, Path], int] = sync_from_gcs,
+    sync: Callable[[str, Path], int] = sync_models,
     load_in_background: bool = True,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
