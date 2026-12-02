@@ -39,9 +39,10 @@ export class JobDispatcherService {
 
     try {
       const taskCount = reservation.job ? jobTaskCount(reservation.job) : 1;
-      await (taskCount > 1
-        ? this.launcher.launch(jobId, { taskCount })
-        : this.launcher.launch(jobId));
+      await this.launcher.launch(jobId, {
+        ...(taskCount > 1 ? { taskCount } : {}),
+        backend: reservation.job?.backend ?? 'cpu',
+      });
       return 'dispatched';
     } catch (error) {
       this.logger.error(`Voice job launch failed for ${jobId}: ${errorMessage(error)}`);

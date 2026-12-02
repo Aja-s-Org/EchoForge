@@ -34,7 +34,7 @@ describe('JobDispatcherService', () => {
     const job = await store.create(newJob);
 
     expect(await service().dispatch(job.id)).toBe('dispatched');
-    expect(launch).toHaveBeenCalledWith(job.id);
+    expect(launch).toHaveBeenCalledWith(job.id, { backend: 'cpu' });
     expect(await store.get(job.id)).toMatchObject({
       status: 'dispatched',
       dispatchedAt: expect.any(Date),

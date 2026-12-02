@@ -533,6 +533,15 @@ def main(argv: list[str] | None = None) -> int:
     settings = Settings.from_env()
     store = create_job_store(env)
 
+    if _enabled(env, "ECS_LAUNCH_GATE") and not _wait_for_ecs_launch(
+        job_id,
+        store,
+        env.get("ECS_LAUNCH_ID", "").strip(),
+        timeout_seconds=_positive_float(env, "ECS_LAUNCH_WAIT_SECONDS", 300.0),
+    ):
+        logger.info("ECS launch for job %s was not committed; exiting", job_id)
+        return 0
+
     try:
         publisher = create_event_publisher(env)
     except Exception:
@@ -574,11 +583,56 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _task_index(env: Mapping[str, str]) -> int:
+    # ECS RunTask starts one task per split part and explicitly overrides this
+    # value. Cloud Run still supplies CLOUD_RUN_TASK_INDEX for its multi-task
+    # execution.
+    raw = env.get("PART_INDEX", env.get("CLOUD_RUN_TASK_INDEX", "0")) or "0"
     try:
-        return max(0, int(env.get("CLOUD_RUN_TASK_INDEX", "0") or 0))
+        return max(0, int(raw))
     except ValueError:
-        logger.warning("Ignoring invalid CLOUD_RUN_TASK_INDEX")
+        logger.warning("Ignoring invalid task index %r", raw)
         return 0
+
+
+def _enabled(env: Mapping[str, str], name: str) -> bool:
+    return env.get(name, "").strip().lower() in {"1", "true", "yes"}
+
+
+def _wait_for_ecs_launch(
+    job_id: str,
+    store: JobStore,
+    launch_id: str,
+    *,
+    timeout_seconds: float,
+) -> bool:
+    """Wait until the API has launched every part before any worker can claim.
+
+    RunTask is called once per part so each ECS task can receive its own
+    PART_INDEX. This gate prevents a partially successful multi-call launch
+    from letting early tasks claim work before later RunTask calls succeed.
+    """
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        try:
+            job = store.get(job_id)
+        except Exception:
+            logger.warning("Could not read ECS launch state for job %s", job_id)
+            time.sleep(1.0)
+            continue
+        if not job or job.get("status") != "dispatched":
+            return False
+        metadata = job.get("metadata")
+        launch = metadata.get("ecsLaunch") if isinstance(metadata, dict) else None
+        if not isinstance(launch, dict) or launch.get("launchId") != launch_id:
+            return False
+        state = launch.get("state")
+        if state == "ready":
+            return True
+        if state == "aborted":
+            return False
+        time.sleep(1.0)
+    logger.error("Timed out waiting for ECS launch commit for job %s", job_id)
+    return False
 
 
 if __name__ == "__main__":

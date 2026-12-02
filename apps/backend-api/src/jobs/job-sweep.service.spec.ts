@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { InMemoryJobStore } from './in-memory-job-store';
 import { InMemoryCloneJobQueue } from './job-queue';
 import { JobQueueService } from './job-queue.service';
@@ -13,7 +13,8 @@ describe('JobSweepService', () => {
   it('fails stale runs, requeues expired leases, republishes stale queued jobs and frees terminal slots', async () => {
     const store = new InMemoryJobStore();
     const queue = new InMemoryCloneJobQueue();
-    const sweep = new JobSweepService(store, new JobQueueService(queue, store));
+    const stopTasks = vi.fn().mockResolvedValue(undefined);
+    const sweep = new JobSweepService(store, new JobQueueService(queue, store), { launch: vi.fn(), stopTasks });
 
     const stale = await store.create({
       ...newJob,
@@ -58,5 +59,9 @@ describe('JobSweepService', () => {
       (await store.get(staleQueued.id))!.lastQueuedPublishAt
     ).toBeDefined();
     expect(queue.published.sort()).toEqual([expired.id, staleQueued.id].sort());
+    expect(stopTasks).toHaveBeenCalledTimes(2);
+    expect(stopTasks.mock.calls.map((call) => call[0].id).sort()).toEqual(
+      [stale.id, expired.id].sort()
+    );
   });
 });
