@@ -166,8 +166,8 @@ variable "clone_jobs_max_receives" {
 
 variable "sweep_schedule_enabled" {
   type        = bool
-  default     = false
-  description = "Run the job sweep every minute. Leave off until the API Lambda it invokes exists (#78)"
+  default     = true
+  description = "Run the job sweep every minute (#78). Disable only while debugging."
 }
 
 variable "voice_inference_image_tag" {
@@ -179,3 +179,107 @@ variable "voice_inference_image_tag" {
     error_message = "voice_inference_image_tag must be a non-empty image tag (for example a v* release tag)"
   }
 }
+
+variable "backend_api_image_tag" {
+  type        = string
+  description = "Tag of the backend-api image in ECR. Set by the release workflow (#80); repositories are immutable so :latest cannot be updated."
+
+  validation {
+    condition     = length(trimspace(var.backend_api_image_tag)) > 0 && can(regex("^[A-Za-z0-9_.-]+$", var.backend_api_image_tag))
+    error_message = "backend_api_image_tag must be a non-empty image tag (for example a v* release tag)"
+  }
+}
+
+variable "api_lambda_timeout_seconds" {
+  type        = number
+  default     = 60
+  description = "API Lambda timeout. Must be <= clone_jobs_retry_seconds so a timed-out dispatch is retried by SQS visibility."
+
+  validation {
+    condition     = var.api_lambda_timeout_seconds >= 10 && var.api_lambda_timeout_seconds <= 900
+    error_message = "api_lambda_timeout_seconds must be between 10 and 900"
+  }
+}
+
+variable "api_lambda_memory_mb" {
+  type        = number
+  default     = 1024
+  description = "Memory for the API Lambda"
+
+  validation {
+    condition     = var.api_lambda_memory_mb >= 256 && var.api_lambda_memory_mb <= 10240
+    error_message = "api_lambda_memory_mb must be between 256 and 10240"
+  }
+}
+
+variable "voice_sample_max_bytes" {
+  type        = number
+  default     = 52428800
+  description = "Maximum voice sample upload size, shared by signed upload policy, API check, and worker"
+
+  validation {
+    condition     = var.voice_sample_max_bytes > 0 && floor(var.voice_sample_max_bytes) == var.voice_sample_max_bytes
+    error_message = "voice_sample_max_bytes must be a positive whole number"
+  }
+}
+
+variable "api_trust_proxy_hops" {
+  type        = number
+  default     = 2
+  description = "Trusted proxy hops for X-Forwarded-For. 2 for CloudFront -> Function URL path (#79); adjust if the front door changes."
+
+  validation {
+    condition     = var.api_trust_proxy_hops >= 0 && var.api_trust_proxy_hops <= 10
+    error_message = "api_trust_proxy_hops must be between 0 and 10"
+  }
+}
+
+variable "web_session_require_turnstile" {
+  type        = bool
+  default     = true
+  description = "When true, POST /api/web/session returns 503 unless Turnstile is configured"
+}
+
+variable "turnstile_secret_key" {
+  type        = string
+  default     = ""
+  sensitive   = true
+  description = "Cloudflare Turnstile secret key. Leave empty until configured; when web_session_require_turnstile is true the API refuses web sessions."
+}
+
+variable "web_session_ttl_seconds" {
+  type        = number
+  default     = 43200
+  description = "Web session token lifetime"
+}
+
+variable "web_session_refresh_grace_seconds" {
+  type        = number
+  default     = 3600
+  description = "How long after expiry a web session token can still be refreshed"
+}
+
+variable "web_session_max_age_seconds" {
+  type        = number
+  default     = 604800
+  description = "Maximum total web session age; refresh cannot extend past this"
+}
+
+variable "web_session_max_active_jobs" {
+  type        = number
+  default     = 2
+  description = "Queued or running jobs allowed per web session"
+}
+
+variable "web_session_max_clones_per_hour" {
+  type        = number
+  default     = 10
+  description = "Clones allowed per web session per hour"
+}
+
+variable "web_session_max_creates_per_ip_per_hour" {
+  type        = number
+  default     = 20
+  description = "Web sessions that may be created per IP per hour"
+}
+

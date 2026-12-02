@@ -1,0 +1,224 @@
+# API Lambda (#78). Runs the NestJS backend as a single Lambda function behind a
+# Function URL: HTTP requests, SQS clone-jobs/job-events, and the EventBridge
+# sweep all invoke the same function (apps/backend-api/src/lambda.ts).
+locals {
+  api_env = {
+    CLOUD_PROVIDER                          = "aws"
+    JOB_STORE                               = "dynamodb"
+    DYNAMODB_TABLE                          = aws_dynamodb_table.voice_jobs.name
+    DYNAMODB_WEB_SESSIONS_TABLE             = aws_dynamodb_table.web_sessions.name
+    ECHOFORGE_SAMPLES_BUCKET                = aws_s3_bucket.samples.id
+    CLONE_JOBS_QUEUE_URL                    = aws_sqs_queue.clone_jobs.url
+    JOB_EVENTS_QUEUE_URL                    = aws_sqs_queue.job_events.url
+    VOICE_JOB_LAUNCHER                      = "ecs"
+    ECS_CLUSTER                             = aws_ecs_cluster.this.name
+    VOICE_CLONE_ECS_TASK_DEFINITION         = aws_ecs_task_definition.voice_inference_cpu.arn
+    VOICE_CLONE_ECS_CONTAINER_NAME          = "voice-inference"
+    ECS_SUBNETS                             = join(",", aws_subnet.public[*].id)
+    ECS_SECURITY_GROUPS                     = aws_security_group.worker.id
+    VOICE_SAMPLE_MAX_BYTES                  = tostring(var.voice_sample_max_bytes)
+    TRUST_PROXY_HOPS                        = tostring(var.api_trust_proxy_hops)
+    WEB_SESSION_TTL_SECONDS                 = tostring(var.web_session_ttl_seconds)
+    WEB_SESSION_REFRESH_GRACE_SECONDS       = tostring(var.web_session_refresh_grace_seconds)
+    WEB_SESSION_MAX_AGE_SECONDS             = tostring(var.web_session_max_age_seconds)
+    WEB_SESSION_MAX_ACTIVE_JOBS             = tostring(var.web_session_max_active_jobs)
+    WEB_SESSION_MAX_CLONES_PER_HOUR         = tostring(var.web_session_max_clones_per_hour)
+    WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR = tostring(var.web_session_max_creates_per_ip_per_hour)
+    WEB_SESSION_REQUIRE_TURNSTILE           = tostring(var.web_session_require_turnstile)
+  }
+}
+
+resource "random_password" "web_session_signing_key" {
+  length  = 64
+  special = false
+}
+
+resource "random_password" "service_api_key" {
+  length  = 40
+  special = false
+}
+
+locals {
+  generated_service_api_key = "sk_${random_password.service_api_key.result}"
+}
+
+resource "aws_secretsmanager_secret" "web_session_signing_key" {
+  name                    = "${var.app_name}/web-session-signing-key"
+  description             = "WEB_SESSION_SIGNING_KEY for the EchoForge API Lambda"
+  recovery_window_in_days = 7
+
+  tags = { Name = "${var.app_name}-web-session-signing-key" }
+}
+
+resource "aws_secretsmanager_secret_version" "web_session_signing_key" {
+  secret_id     = aws_secretsmanager_secret.web_session_signing_key.id
+  secret_string = random_password.web_session_signing_key.result
+}
+
+resource "aws_secretsmanager_secret" "api_keys" {
+  name                    = "${var.app_name}/api-keys"
+  description             = "ECHOFORGE_API_KEYS for the EchoForge API Lambda (comma-separated)"
+  recovery_window_in_days = 7
+
+  tags = { Name = "${var.app_name}-api-keys" }
+}
+
+resource "aws_secretsmanager_secret_version" "api_keys" {
+  secret_id     = aws_secretsmanager_secret.api_keys.id
+  secret_string = local.generated_service_api_key
+}
+
+# Turnstile secret value is set out-of-band (Terraform never overwrites it).
+resource "aws_secretsmanager_secret" "turnstile_secret_key" {
+  name                    = "${var.app_name}/turnstile-secret-key"
+  description             = "TURNSTILE_SECRET_KEY for the EchoForge API Lambda"
+  recovery_window_in_days = 7
+
+  tags = { Name = "${var.app_name}-turnstile-secret-key" }
+}
+
+data "aws_iam_policy_document" "api_lambda_assume_role" {
+  statement {
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "api_lambda" {
+  name                 = "${var.app_name}-api-lambda"
+  description          = "Execution role for the EchoForge API Lambda"
+  assume_role_policy   = data.aws_iam_policy_document.api_lambda_assume_role.json
+  permissions_boundary = aws_iam_policy.permissions_boundary.arn
+
+  tags = { Name = "${var.app_name}-api-lambda" }
+}
+
+resource "aws_iam_role_policy_attachment" "api_lambda_basic_execution" {
+  role       = aws_iam_role.api_lambda.name
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+resource "aws_iam_role_policy_attachment" "api_lambda_storage" {
+  role       = aws_iam_role.api_lambda.name
+  policy_arn = aws_iam_policy.storage_api.arn
+}
+
+resource "aws_iam_role_policy_attachment" "api_lambda_dynamodb" {
+  role       = aws_iam_role.api_lambda.name
+  policy_arn = aws_iam_policy.dynamodb_api.arn
+}
+
+resource "aws_iam_role_policy_attachment" "api_lambda_queue" {
+  role       = aws_iam_role.api_lambda.name
+  policy_arn = aws_iam_policy.queue_api.arn
+}
+
+resource "aws_iam_role_policy_attachment" "api_lambda_ecs" {
+  role       = aws_iam_role.api_lambda.name
+  policy_arn = aws_iam_policy.ecs_api.arn
+}
+
+data "aws_iam_policy_document" "api_lambda_secrets" {
+  statement {
+    sid = "ReadApiSecrets"
+    actions = [
+      "secretsmanager:GetSecretValue",
+      "secretsmanager:DescribeSecret",
+    ]
+    resources = [
+      aws_secretsmanager_secret.web_session_signing_key.arn,
+      aws_secretsmanager_secret.api_keys.arn,
+      aws_secretsmanager_secret.turnstile_secret_key.arn,
+    ]
+  }
+}
+
+resource "aws_iam_role_policy" "api_lambda_secrets" {
+  name   = "read-api-secrets"
+  role   = aws_iam_role.api_lambda.id
+  policy = data.aws_iam_policy_document.api_lambda_secrets.json
+}
+
+resource "aws_cloudwatch_log_group" "api_lambda" {
+  name              = "/aws/lambda/${local.api_function_name}"
+  retention_in_days = var.log_retention_days
+
+  tags = { Name = "/aws/lambda/${local.api_function_name}" }
+}
+
+resource "aws_lambda_function" "api" {
+  function_name = local.api_function_name
+  role          = aws_iam_role.api_lambda.arn
+  package_type  = "Image"
+  image_uri     = "${aws_ecr_repository.images["backend-api"].repository_url}:${var.backend_api_image_tag}"
+  timeout       = var.api_lambda_timeout_seconds
+  memory_size   = var.api_lambda_memory_mb
+  architectures = ["x86_64"]
+
+  environment {
+    variables = merge(local.api_env, {
+      WEB_SESSION_SIGNING_KEY = aws_secretsmanager_secret_version.web_session_signing_key.secret_string
+      ECHOFORGE_API_KEYS      = aws_secretsmanager_secret_version.api_keys.secret_string
+      TURNSTILE_SECRET_KEY    = var.turnstile_secret_key
+    })
+  }
+
+  depends_on = [
+    aws_cloudwatch_log_group.api_lambda,
+    aws_iam_role_policy_attachment.api_lambda_basic_execution,
+    aws_iam_role_policy_attachment.api_lambda_storage,
+    aws_iam_role_policy_attachment.api_lambda_dynamodb,
+    aws_iam_role_policy_attachment.api_lambda_queue,
+    aws_iam_role_policy_attachment.api_lambda_ecs,
+    aws_iam_role_policy.api_lambda_secrets,
+  ]
+
+  tags = { Name = local.api_function_name }
+}
+
+resource "aws_lambda_function_url" "api" {
+  function_name      = aws_lambda_function.api.function_name
+  authorization_type = "NONE"
+
+  cors {
+    allow_credentials = false
+    allow_headers     = ["*"]
+    allow_methods     = ["*"]
+    allow_origins     = var.cors_origins
+    max_age           = 86400
+  }
+}
+
+resource "aws_lambda_permission" "function_url_public" {
+  statement_id           = "FunctionURLAllowPublicAccess"
+  action                 = "lambda:InvokeFunctionUrl"
+  function_name          = aws_lambda_function.api.function_name
+  principal              = "*"
+  function_url_auth_type = "NONE"
+}
+
+resource "aws_lambda_permission" "function_url_invoke" {
+  statement_id  = "FunctionURLAllowInvoke"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.api.function_name
+  principal     = "*"
+}
+
+resource "aws_lambda_event_source_mapping" "clone_jobs" {
+  event_source_arn                   = aws_sqs_queue.clone_jobs.arn
+  function_name                      = aws_lambda_function.api.arn
+  batch_size                         = 10
+  function_response_types            = ["ReportBatchItemFailures"]
+  maximum_batching_window_in_seconds = 0
+}
+
+resource "aws_lambda_event_source_mapping" "job_events" {
+  event_source_arn        = aws_sqs_queue.job_events.arn
+  function_name           = aws_lambda_function.api.arn
+  batch_size              = 10
+  function_response_types = ["ReportBatchItemFailures"]
+}

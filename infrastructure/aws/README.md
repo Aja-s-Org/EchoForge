@@ -32,8 +32,12 @@ The old starter configuration (default VPC, one always-on ECS service, port
 | `aws_ecs_task_definition.voice_inference_cpu` | CPU clone task, 4 vCPU / 16 GiB, 30 GiB ephemeral storage (#76) |
 | `aws_iam_role.ecs_task` / `ecs_task_execution` | Worker task/execution roles with storage, DynamoDB and queue access (#76) |
 | `aws_iam_policy.ecs_api` | API permission to RunTask/StopTask clone tasks (#76, #78) |
+| `aws_lambda_function.api` | Backend API Lambda (HTTP Function URL + SQS/sweep handlers) (#78) |
+| `aws_lambda_function_url.api` | Public HTTPS Function URL for the API (#78) |
+| `aws_secretsmanager_secret.*` | Web-session signing key, API keys, Turnstile secret (#78) |
+| `aws_iam_role.api_lambda` | API Lambda execution role with least-privilege storage/queue/DynamoDB/ECS/secrets access (#78) |
 
-Deliberately not here yet: the GPU ECS task configuration (#73), the API service and Secrets Manager (#78),
+Deliberately not here yet: the GPU ECS task configuration (#73),
 CloudFront (#79), and the release workflow (#80).
 
 ## Region
@@ -167,12 +171,11 @@ queues through SQS event source mappings and handles the sweep, all in
   holds back the rest of its batch so a job never moves out of order; the
   store also ignores duplicate and older events. After 5 failures an event is
   dead-lettered.
-- **For #78:** create the event source mappings with
-  `function_response_types = ["ReportBatchItemFailures"]` on the ARNs in
-  `terraform output job_queue_arns`, keep the function timeout at or below
-  `clone_jobs_retry_seconds`, attach `queue_policy_arns.api`, set
-  `CLONE_JOBS_QUEUE_URL`, and turn on `sweep_schedule_enabled`. The schedule
-  targets the function name `<app_name>-api`.
+- **#78 wiring:** the API Lambda has SQS event source mappings with
+  `ReportBatchItemFailures` for both queues, timeout at or below
+  `clone_jobs_retry_seconds`, queue/storage/DynamoDB/ECS/secrets access, and
+  the sweep schedule enabled by default. The Function URL serves HTTP; `/internal/*`
+  HTTP routes return 404 on AWS.
 - **For #76:** attach `queue_policy_arns.worker` to the task role and set
   `CLOUD_PROVIDER=aws` and `JOB_EVENTS_QUEUE_URL`.
 - **Access:** queues use SQS-managed encryption and refuse plain HTTP.
@@ -203,7 +206,15 @@ The API launches one Fargate task per clone part with `RunTask`, passing `JOB_ID
 
 The CPU task definition is 4 vCPU / 16 GiB with 30 GiB ephemeral storage and `TORCH_NUM_THREADS=4`, sized for the model copy and CPU inference. The task role has the same scoped storage, DynamoDB and queue permissions as the GCP worker service account. The sweep marks stale/expired jobs failed or requeued and calls `StopTask` for task ARNs recorded in job metadata, because ECS has no task timeout. Model copy vs Mountpoint-for-S3 startup tradeoff is tracked in #81.
 
-Set `voice_inference_image_tag` to the pushed `v*` release image tag before applying Terraform (ECR repositories are immutable, so `:latest` is not usable). Set these on the API (#78): `VOICE_JOB_LAUNCHER=ecs` (or `CLOUD_PROVIDER=aws`), `ECS_CLUSTER`, `VOICE_CLONE_ECS_TASK_DEFINITION`, `VOICE_CLONE_ECS_CONTAINER_NAME=voice-inference`, `ECS_SUBNETS` (comma-separated) and `ECS_SECURITY_GROUPS`. Attach `ecs_api_policy_arn` alongside the storage/queue/DynamoDB API policies. GPU-routed jobs require `VOICE_CLONE_ECS_GPU_TASK_DEFINITION` from the GPU task configuration (#73); GPU on ECS/Fargate needs a capacity-provider strategy in #73.
+Set `voice_inference_image_tag` and `backend_api_image_tag` to pushed `v*` release image tags before applying Terraform (ECR repositories are immutable, so `:latest` is not usable). The API Lambda (#78) is configured with these ECS/queue/DynamoDB/storage env vars by Terraform and has `ecs_api_policy_arn` attached. GPU-routed jobs require `VOICE_CLONE_ECS_GPU_TASK_DEFINITION` from the GPU task configuration (#73); GPU on ECS/Fargate needs a capacity-provider strategy in #73.
+
+## API Lambda
+
+The backend API runs as a single Node.js Lambda behind a Function URL (HTTPS, scales to zero). The same function handles HTTP requests, SQS clone-jobs/job-events through event source mappings (`ReportBatchItemFailures`), and the EventBridge sweep. `/internal/*` HTTP routes return 404 on AWS; queue/schedule invocations go directly to the Lambda handler.
+
+Secrets are managed in Secrets Manager: `web-session-signing-key` and `api-keys` have Terraform-managed initial versions (sensitive outputs/state, like GCP), and `turnstile-secret-key` is created empty for out-of-band rotation. `TURNSTILE_SECRET_KEY` can also be supplied via `turnstile_secret_key` tfvar; with `web_session_require_turnstile=true` (default), web sessions are refused until configured.
+
+Key Terraform vars: `backend_api_image_tag` (required, immutable ECR tag), `api_lambda_timeout_seconds` (<= `clone_jobs_retry_seconds`), `api_lambda_memory_mb`, `api_trust_proxy_hops` (default 2 for CloudFront -> Function URL path), `voice_sample_max_bytes`, and web-session limit vars. Outputs: `api_function_url`, `api_function_name`, `service_api_key` (sensitive), `api_secret_arns`.
 
 ## Teardown
 

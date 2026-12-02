@@ -7,8 +7,10 @@
     "@aws-sdk/client-dynamodb": "^3.1033.0",
     "@aws-sdk/client-ecs": "^3.1183.0",
     "@aws-sdk/client-s3": "^3.1033.0",
+    "@aws-sdk/client-secrets-manager": "^3.1183.0",
     "@aws-sdk/client-sqs": "^3.1183.0",
     "@aws-sdk/lib-dynamodb": "^3.1033.0",
+    "@codegenie/serverless-express": "^4.17.0",
     "@echoforge/storage-utils": "0.1.0-alpha.8",
     "@google-cloud/firestore": "^9.4.1",
     "@google-cloud/storage": "^7.19.0",
@@ -20,6 +22,9 @@
     "tslib": "^2.3.0",
     "undici": "^7.30.2",
     "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.160"
   },
   "scripts": {
     "test": "nx test backend-api",
