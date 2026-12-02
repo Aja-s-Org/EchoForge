@@ -1,31 +1,38 @@
 terraform {
-  required_version = ">= 1.5.0"
+  # use_lockfile below needs Terraform 1.10 or newer.
+  required_version = ">= 1.10.0"
+
+  # Shared state for maintainers and the release workflow (#80). The bucket is
+  # created once by bootstrap/; it is versioned and encrypted, and S3 native
+  # locking replaces a DynamoDB lock table. See "One-time setup" in README.md.
+  #
+  # A backend block cannot use variables, so the bucket and region are literal.
+  # Keep the region in step with aws_region; both are us-west-2 by default
+  # because g6 (L4) capacity is available there.
+  backend "s3" {
+    bucket       = "echoforge-aws-tfstate-bf08ed2d"
+    key          = "infrastructure/aws/terraform.tfstate"
+    region       = "us-west-2"
+    encrypt      = true
+    use_lockfile = true
+  }
 
   required_providers {
-    # This is for S3, ECS, IAM, etc.
     aws = {
       source  = "hashicorp/aws"
-      version = "~> 5.0"
-    }
-
-    # THIS is what I meant. 
-    # It tells Terraform to download the "random" plugin.
-    random = {
-      source  = "hashicorp/random"
-      version = "~> 3.0"
+      version = "~> 6.0"
     }
   }
 }
 
-# This was the missing piece for symmetry!
 provider "aws" {
   region = var.aws_region
 
-  # Optional: Professional touch to tag all resources automatically
   default_tags {
     tags = {
-      Project   = "EchoForge"
-      ManagedBy = "Terraform"
+      Project     = "EchoForge"
+      Environment = var.environment
+      ManagedBy   = "Terraform"
     }
   }
 }
