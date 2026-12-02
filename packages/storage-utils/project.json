@@ -16,7 +16,7 @@
       }
     },
     "test": {
-      "executor": "@nx/vite:test",
+      "executor": "@nx/vitest:test",
       "outputs": ["{workspaceRoot}/coverage/packages/storage-utils"],
       "options": {
         "passWithNoTests": true,
@@ -24,7 +24,7 @@
       }
     },
     "coverage": {
-      "executor": "@nx/vite:test",
+      "executor": "@nx/vitest:test",
       "outputs": ["{workspaceRoot}/coverage/packages/storage-utils"],
       "options": {
         "passWithNoTests": true,

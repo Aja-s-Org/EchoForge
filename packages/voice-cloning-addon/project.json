@@ -1,5 +1,6 @@
 {
   "name": "@echoforge/voice-cloning-addon",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "./packages/voice-cloning-addon/src",
   "projectType": "library",
   "tags": ["type:addon", "type:native"],
@@ -16,7 +17,7 @@
       }
     },
     "test": {
-      "executor": "@nx/vite:test",
+      "executor": "@nx/vitest:test",
       "outputs": ["{workspaceRoot}/coverage/packages/voice-cloning-addon"],
       "options": {
         "passWithNoTests": true,
@@ -24,7 +25,7 @@
       }
     },
     "coverage": {
-      "executor": "@nx/vite:test",
+      "executor": "@nx/vitest:test",
       "outputs": ["{workspaceRoot}/coverage/packages/voice-cloning-addon"],
       "options": {
         "passWithNoTests": true,
@@ -39,14 +40,26 @@
     },
     "test-native": {
       "executor": "nx:run-commands",
-      "inputs": ["{projectRoot}/include/**/*", "{projectRoot}/src/cpp/**/*", "{projectRoot}/tests/cpp/**/*", "{projectRoot}/scripts/test-native.sh"],
+      "inputs": [
+        "{projectRoot}/include/**/*",
+        "{projectRoot}/src/cpp/**/*",
+        "{projectRoot}/tests/cpp/**/*",
+        "{projectRoot}/scripts/test-native.sh"
+      ],
       "options": {
         "command": "bash packages/voice-cloning-addon/scripts/test-native.sh"
       }
     },
     "test-python": {
       "executor": "nx:run-commands",
-      "inputs": ["{projectRoot}/src/python/**/*.py", "{projectRoot}/tests/python/**/*", "{projectRoot}/scripts/test-python.sh", { "env": "PYTHON" }],
+      "inputs": [
+        "{projectRoot}/src/python/**/*.py",
+        "{projectRoot}/tests/python/**/*",
+        "{projectRoot}/scripts/test-python.sh",
+        {
+          "env": "PYTHON"
+        }
+      ],
       "options": {
         "command": "bash packages/voice-cloning-addon/scripts/test-python.sh"
       }

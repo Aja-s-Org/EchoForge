@@ -30,3 +30,4 @@ local.log
 .env.production.local
 
 **/swagger-docs
+.nx/self-healing

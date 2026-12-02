@@ -92,7 +92,7 @@
       }
     },
     "test": {
-      "executor": "@nx/vite:test",
+      "executor": "@nx/vitest:test",
       "outputs": ["{workspaceRoot}/coverage/apps/backend-api"],
       "options": {
         "passWithNoTests": true,
@@ -100,7 +100,7 @@
       }
     },
     "coverage": {
-      "executor": "@nx/vite:test",
+      "executor": "@nx/vitest:test",
       "outputs": ["{workspaceRoot}/coverage/apps/backend-api"],
       "options": {
         "passWithNoTests": true,
