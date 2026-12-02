@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Protocol
@@ -394,8 +395,678 @@ class FirestoreJobStore:
         return result
 
 
-def create_job_store(env: Mapping[str, str] | None = None) -> JobStore:
-    """The Cloud Run job uses Firestore; ``JOB_STORE=memory`` aids local runs."""
+
+
+class DynamoDBJobStore:
+    """DynamoDB implementation of the shared worker job store.
+
+    Claims and part ownership are conditional writes: the item is only mutated
+    when the read snapshot still matches the owner/state rules. That keeps the
+    same "two workers, one winner" guarantee the in-memory and Firestore stores
+    provide. Internal bookkeeping fields are stripped before validation.
+    """
+
+    _INTERNAL_FIELDS = {
+        "_version",
+        "_leaseUntilEpoch",
+        "_heartbeatAtEpoch",
+        "_queuedAtEpoch",
+    }
+
+    _MAX_RETRIES = 8
+
+    def __init__(
+        self,
+        table_name: str = "echoforge-voice-jobs",
+        *,
+        endpoint_url: str | None = None,
+        region: str | None = None,
+    ) -> None:
+        import boto3
+        from botocore.exceptions import ClientError
+
+        self._table_name = table_name
+        self._ClientError = ClientError
+        self._client = boto3.client(
+            "dynamodb",
+            endpoint_url=endpoint_url,
+            region_name=region or os.environ.get("AWS_REGION") or "us-west-2",
+        )
+
+    @staticmethod
+    def _to_epoch(value: str | datetime | int | float | None) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, (int, float)):
+            return int(value)
+        if isinstance(value, datetime):
+            return int(value.timestamp())
+        if isinstance(value, str):
+            return int(_parse_timestamp(value).timestamp())
+        return None
+
+    def _serialize(self, document: Mapping[str, Any]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in document.items():
+            if value is None or key in self._INTERNAL_FIELDS:
+                continue
+            if key in TIMESTAMP_FIELDS and isinstance(value, str):
+                if key == "expiresAt":
+                    epoch = self._to_epoch(value)
+                    if epoch is not None:
+                        result[key] = epoch
+                else:
+                    result[key] = value
+            elif isinstance(value, datetime):
+                if key == "expiresAt":
+                    result[key] = int(value.timestamp())
+                else:
+                    result[key] = iso_timestamp(value)
+            else:
+                result[key] = value
+        return result
+
+    def _deserialize(self, data: Mapping[str, Any], job_id: str) -> JobDocument:
+        result: JobDocument = {}
+        for key, value in data.items():
+            if key in self._INTERNAL_FIELDS:
+                continue
+            if key in TIMESTAMP_FIELDS:
+                if isinstance(value, (int, float)):
+                    result[key] = iso_timestamp(
+                        datetime.fromtimestamp(int(value), tz=timezone.utc)
+                    )
+                elif isinstance(value, str):
+                    result[key] = value
+                else:
+                    result[key] = value
+            else:
+                result[key] = value
+        result["id"] = job_id
+        return result
+
+    @staticmethod
+    def _is_expired(document: Mapping[str, Any]) -> bool:
+        expires = document.get("expiresAt")
+        if isinstance(expires, str):
+            try:
+                return _parse_timestamp(expires) <= utc_now()
+            except ValueError:
+                return False
+        if isinstance(expires, (int, float)):
+            return int(expires) <= int(utc_now().timestamp())
+        return False
+
+    def _item_version(self, item: Mapping[str, Any]) -> int:
+        version = item.get("_version")
+        if isinstance(version, dict) and "N" in version:
+            try:
+                return int(version["N"])
+            except ValueError:
+                return 1
+        if isinstance(version, (int, float)):
+            return int(version)
+        return 1
+
+    @staticmethod
+    def _job_limit_id(web_session_id: str) -> str:
+        return f"__limit:tab:{web_session_id}"
+
+    def _is_conflict(self, exc: Exception) -> bool:
+        if not isinstance(exc, self._ClientError):
+            return False
+        response = exc.response
+        code = response.get("Error", {}).get("Code")
+        if code in {
+            "ConditionalCheckFailedException",
+            "TransactionConflictException",
+        }:
+            return True
+        if code != "TransactionCanceledException":
+            return False
+
+        # Retry only a lost condition or an item-level transaction conflict.
+        # Validation and throughput errors must surface to the caller.
+        reasons = response.get("CancellationReasons", [])
+        return any(
+            reason.get("Code") in {"ConditionalCheckFailed", "TransactionConflict"}
+            for reason in reasons
+        )
+
+    @staticmethod
+    def _wait_before_retry(attempt: int) -> None:
+        time.sleep(min(0.05, 0.001 * (2**attempt)))
+
+    def _get_job_limit(self, web_session_id: str) -> tuple[int, int, dict[str, int]]:
+        response = self._client.get_item(
+            TableName=self._table_name,
+            Key={"id": {"S": self._job_limit_id(web_session_id)}},
+            ConsistentRead=True,
+        )
+        item = self._from_dynamo(response.get("Item") or {})
+        version = int(item.get("_version") or 0)
+        active = int(item.get("active") or 0)
+        recent = item.get("recent")
+        return version, active, recent if isinstance(recent, dict) else {}
+
+    def _job_limit_update(
+        self,
+        web_session_id: str,
+        version: int,
+        active: int,
+        recent: Mapping[str, int],
+    ) -> dict[str, Any]:
+        return {
+            "TableName": self._table_name,
+            "Key": {"id": {"S": self._job_limit_id(web_session_id)}},
+            "UpdateExpression": (
+                "SET #active = :active, #recent = :recent, "
+                "#expiresAt = :expiresAt, #version = :next"
+            ),
+            "ConditionExpression": (
+                "attribute_not_exists(#version) OR #version = :expected"
+            ),
+            "ExpressionAttributeNames": {
+                "#active": "active",
+                "#recent": "recent",
+                "#expiresAt": "expiresAt",
+                "#version": "_version",
+            },
+            "ExpressionAttributeValues": {
+                ":active": {"N": str(active)},
+                ":recent": self._to_dynamo_value(dict(recent)),
+                ":expiresAt": {
+                    "N": str(
+                        int((utc_now() + timedelta(hours=25)).timestamp())
+                    )
+                },
+                ":next": {"N": str(version + 1)},
+                ":expected": {"N": str(version)},
+            },
+        }
+
+    def _release_job_limit(
+        self,
+        web_session_id: str,
+        job_id: str,
+        *,
+        remove_recent: bool = False,
+        decrement_active: bool = True,
+    ) -> dict[str, Any] | None:
+        version, active, recent = self._get_job_limit(web_session_id)
+        if version == 0:
+            return None
+        if remove_recent:
+            recent.pop(job_id, None)
+        return self._job_limit_update(
+            web_session_id,
+            version,
+            max(0, active - 1) if decrement_active else active,
+            recent,
+        )
+
+    def _read_item(self, job_id: str) -> tuple[JobDocument, int] | None:
+        response = self._client.get_item(
+            TableName=self._table_name,
+            Key={"id": {"S": job_id}},
+            ConsistentRead=True,
+        )
+        item = response.get("Item")
+        if not item:
+            return None
+        raw = self._from_dynamo(item)
+        document = self._deserialize(raw, job_id)
+        if self._is_expired(document):
+            version = self._item_version(item)
+            web_session_id = document.get("webSessionId")
+            release = (
+                self._release_job_limit(
+                    web_session_id,
+                    job_id,
+                    remove_recent=True,
+                    decrement_active=document.get("status") not in TERMINAL_STATUSES,
+                )
+                if isinstance(web_session_id, str)
+                else None
+            )
+            try:
+                if release is None:
+                    self._client.delete_item(
+                        TableName=self._table_name,
+                        Key={"id": {"S": job_id}},
+                        ConditionExpression="#version = :expected",
+                        ExpressionAttributeNames={"#version": "_version"},
+                        ExpressionAttributeValues={
+                            ":expected": {"N": str(version)}
+                        },
+                    )
+                else:
+                    self._client.transact_write_items(
+                        TransactItems=[
+                            {
+                                "Delete": {
+                                    "TableName": self._table_name,
+                                    "Key": {"id": {"S": job_id}},
+                                    "ConditionExpression": "#version = :expected",
+                                    "ExpressionAttributeNames": {
+                                        "#version": "_version"
+                                    },
+                                    "ExpressionAttributeValues": {
+                                        ":expected": {"N": str(version)}
+                                    },
+                                }
+                            },
+                            {"Update": release},
+                        ]
+                    )
+            except self._ClientError as exc:
+                if not self._is_conflict(exc):
+                    raise
+            return None
+        validate_job(document)
+        return document, self._item_version(item)
+
+    def create(self, job: Mapping[str, Any]) -> JobDocument:
+        now = utc_now()
+        document = _clean(job)
+        document.setdefault("id", uuid4().hex)
+        document.setdefault("status", "queued")
+        document.setdefault("createdAt", iso_timestamp(now))
+        document.setdefault("updatedAt", iso_timestamp(now))
+        document.setdefault("expiresAt", iso_timestamp(now + timedelta(days=1)))
+        validate_job(document)
+
+        item = self._to_dynamo(self._serialize(document))
+        item["_version"] = {"N": "1"}
+        heartbeat = self._to_epoch(document.get("heartbeatAt") or document.get("startedAt") or document.get("updatedAt"))
+        queued = self._to_epoch(document.get("lastQueuedPublishAt") or document.get("createdAt"))
+        lease = self._to_epoch(document.get("leaseUntil"))
+        if heartbeat is not None:
+            item["_heartbeatAtEpoch"] = {"N": str(heartbeat)}
+        if queued is not None:
+            item["_queuedAtEpoch"] = {"N": str(queued)}
+        if lease is not None:
+            item["_leaseUntilEpoch"] = {"N": str(lease)}
+
+        web_session_id = document.get("webSessionId")
+        if not isinstance(web_session_id, str):
+            self._client.put_item(
+                TableName=self._table_name,
+                Item=item,
+                ConditionExpression="attribute_not_exists(id)",
+            )
+            return document
+
+        # Keep the API's per-tab counter in step when a job is created through
+        # this store. Production jobs are created by the API, but the worker and
+        # API must not leave different bookkeeping shapes behind.
+        created_epoch = self._to_epoch(document["createdAt"])
+        hour_ago = int(utc_now().timestamp()) - 60 * 60
+        active_increment = (
+            0 if document["status"] in TERMINAL_STATUSES else 1
+        )
+        for attempt in range(self._MAX_RETRIES):
+            version, active, recent = self._get_job_limit(web_session_id)
+            recent = {
+                job_id: epoch
+                for job_id, epoch in recent.items()
+                if isinstance(epoch, int) and epoch >= hour_ago
+            }
+            if created_epoch is not None:
+                recent[str(document["id"])] = created_epoch
+            try:
+                self._client.transact_write_items(
+                    TransactItems=[
+                        {
+                            "Put": {
+                                "TableName": self._table_name,
+                                "Item": item,
+                                "ConditionExpression": "attribute_not_exists(id)",
+                            }
+                        },
+                        {
+                            "Update": self._job_limit_update(
+                                web_session_id,
+                                version,
+                                active + active_increment,
+                                recent,
+                            )
+                        },
+                    ]
+                )
+                return document
+            except self._ClientError as exc:
+                if not self._is_conflict(exc):
+                    raise
+                self._wait_before_retry(attempt)
+        raise RuntimeError("could not create DynamoDB job because of contention")
+
+    def get(self, job_id: str) -> JobDocument | None:
+        read = self._read_item(job_id)
+        return read[0] if read else None
+
+    def _derived_epoch_fields(
+        self, current: Mapping[str, Any], patch: Mapping[str, Any]
+    ) -> dict[str, int | None]:
+        """Keep the API sweep-index attributes in step with visible dates."""
+        updated = {**current, **{k: v for k, v in patch.items() if v is not None}}
+        heartbeat = (
+            updated.get("heartbeatAt")
+            or updated.get("startedAt")
+            or updated.get("updatedAt")
+        )
+        queued = updated.get("lastQueuedPublishAt") or updated.get("createdAt")
+        lease = updated.get("leaseUntil")
+        result: dict[str, int | None] = {
+            "_heartbeatAtEpoch": self._to_epoch(heartbeat),
+            "_queuedAtEpoch": self._to_epoch(queued),
+        }
+        if "leaseUntil" in patch and patch["leaseUntil"] is None:
+            result["_leaseUntilEpoch"] = None
+        elif lease is not None:
+            result["_leaseUntilEpoch"] = self._to_epoch(lease)
+        return result
+
+    def _update(
+        self,
+        job_id: str,
+        patch: Mapping[str, Any],
+        *,
+        expected_version: int,
+        current: Mapping[str, Any],
+        extra_condition: str | None = None,
+        extra_names: Mapping[str, str] | None = None,
+        extra_values: Mapping[str, Any] | None = None,
+    ) -> bool:
+        serialized = self._serialize(patch)
+        # _serialize intentionally drops private fields; add the derived ones
+        # after it so DynamoDB still receives them.
+        removes: list[str] = []
+        for key, value in self._derived_epoch_fields(current, patch).items():
+            if value is None:
+                removes.append(f"#{key}")
+                continue
+            serialized[key] = value
+        names = {f"#{k}": k for k in serialized}
+        for key in removes:
+            names[f"#{key}"] = key
+        values = {
+            f":{k}": self._to_dynamo_value(v) for k, v in serialized.items()
+        }
+        set_parts = [f"#{k} = :{k}" for k in serialized]
+        names["#version"] = "_version"
+        values[":nextVersion"] = {"N": str(expected_version + 1)}
+        values[":expectedVersion"] = {"N": str(expected_version)}
+        set_parts.append("#version = :nextVersion")
+        condition = "attribute_exists(id) AND #version = :expectedVersion"
+        if extra_condition:
+            condition += f" AND {extra_condition}"
+        if extra_names:
+            names.update(extra_names)
+        if extra_values:
+            for key, value in extra_values.items():
+                values[key] = (
+                    value
+                    if isinstance(value, dict)
+                    and set(value.keys())
+                    & {"S", "N", "BOOL", "L", "M", "NULL"}
+                    else self._to_dynamo_value(value)
+                )
+        expression = "SET " + ", ".join(set_parts)
+        if removes:
+            expression += " REMOVE " + ", ".join(removes)
+        try:
+            self._client.update_item(
+                TableName=self._table_name,
+                Key={"id": {"S": job_id}},
+                UpdateExpression=expression,
+                ConditionExpression=condition,
+                ExpressionAttributeNames=names,
+                ExpressionAttributeValues=values,
+            )
+            return True
+        except self._ClientError as exc:
+            if self._is_conflict(exc):
+                return False
+            raise
+
+    def claim(self, job_id: str, owner_id: str) -> bool:
+        for attempt in range(self._MAX_RETRIES):
+            read = self._read_item(job_id)
+            if read is None:
+                return False
+            current, version = read
+            patch = claim_transition(current, owner_id)
+            if patch is None:
+                return False
+            if self._update(
+                job_id,
+                patch,
+                expected_version=version,
+                current=current,
+                extra_condition=(
+                    "#status IN (:queued, :dispatched) AND "
+                    "(attribute_not_exists(executionName) OR executionName = :owner)"
+                ),
+                extra_names={"#status": "status"},
+                extra_values={
+                    ":queued": {"S": "queued"},
+                    ":dispatched": {"S": "dispatched"},
+                    ":owner": {"S": owner_id},
+                },
+            ):
+                return True
+            self._wait_before_retry(attempt)
+        return False
+
+    def update(
+        self, job_id: str, patch: Mapping[str, Any]
+    ) -> JobDocument | None:
+        for attempt in range(self._MAX_RETRIES):
+            updated, retry = self._update_once(job_id, patch)
+            if not retry:
+                return updated
+            self._wait_before_retry(attempt)
+        return None
+
+    def _update_once(
+        self, job_id: str, patch: Mapping[str, Any]
+    ) -> tuple[JobDocument | None, bool]:
+        read = self._read_item(job_id)
+        if read is None:
+            return None, False
+        current, version = read
+        immutable = {"id", "createdAt"}
+        changes = {k: v for k, v in patch.items() if k not in immutable}
+        updated = {**current, **changes}
+        for key, value in changes.items():
+            if value is None:
+                updated.pop(key, None)
+        updated["updatedAt"] = iso_timestamp()
+        validate_job(updated)
+
+        names = {"#version": "_version"}
+        values = {
+            ":nextVersion": {"N": str(version + 1)},
+            ":expectedVersion": {"N": str(version)},
+        }
+        sets = ["#version = :nextVersion"]
+        removes = []
+        for key, value in changes.items():
+            names[f"#{key}"] = key
+            if value is None:
+                removes.append(f"#{key}")
+            else:
+                serialized = self._serialize({key: value})[key]
+                values[f":{key}"] = self._to_dynamo_value(serialized)
+                sets.append(f"#{key} = :{key}")
+        names["#updatedAt"] = "updatedAt"
+        values[":updatedAt"] = self._to_dynamo_value(updated["updatedAt"])
+        sets.append("#updatedAt = :updatedAt")
+
+        # Keep the API sweep GSIs current. Without these attributes a worker
+        # heartbeat would leave the heartbeat index pointing at creation time.
+        for key, value in self._derived_epoch_fields(current, changes).items():
+            names[f"#{key}"] = key
+            if value is None:
+                removes.append(f"#{key}")
+            else:
+                values[f":{key}"] = self._to_dynamo_value(value)
+                sets.append(f"#{key} = :{key}")
+
+        expression = "SET " + ", ".join(sets)
+        if removes:
+            expression += " REMOVE " + ", ".join(removes)
+
+        # The worker writes a terminal status directly only when it cannot
+        # publish the event. Release the API's per-tab active count in the same
+        # transaction so the fallback cannot strand a tab at its cap.
+        becomes_terminal = changes.get("status") in TERMINAL_STATUSES
+        was_active = current.get("status") not in TERMINAL_STATUSES
+        web_session_id = current.get("webSessionId")
+        release = (
+            self._release_job_limit(web_session_id, job_id)
+            if becomes_terminal
+            and was_active
+            and isinstance(web_session_id, str)
+            else None
+        )
+        job_update = {
+            "TableName": self._table_name,
+            "Key": {"id": {"S": job_id}},
+            "UpdateExpression": expression,
+            "ConditionExpression": (
+                "attribute_exists(id) AND #version = :expectedVersion"
+            ),
+            "ExpressionAttributeNames": names,
+            "ExpressionAttributeValues": values,
+        }
+        try:
+            if release is None:
+                self._client.update_item(**job_update)
+            else:
+                self._client.transact_write_items(
+                    TransactItems=[
+                        {"Update": job_update},
+                        {"Update": release},
+                    ]
+                )
+        except self._ClientError as exc:
+            if self._is_conflict(exc):
+                return None, True
+            raise
+        return updated, False
+
+    def claim_part(self, job_id: str, owner_id: str, part: int) -> bool:
+        for attempt in range(self._MAX_RETRIES):
+            read = self._read_item(job_id)
+            if read is None:
+                return False
+            current, version = read
+            patch = claim_part_transition(current, owner_id, part)
+            if patch is None:
+                return False
+            if self._update(
+                job_id,
+                patch,
+                expected_version=version,
+                current=current,
+                extra_condition=(
+                    "(attribute_not_exists(partClaims) OR "
+                    "attribute_not_exists(partClaims.#part))"
+                ),
+                extra_names={"#part": str(part)},
+            ):
+                return True
+            self._wait_before_retry(attempt)
+        return False
+
+    def record_part_output(
+        self, job_id: str, part: int, output_file: str
+    ) -> bool:
+        for attempt in range(self._MAX_RETRIES):
+            read = self._read_item(job_id)
+            if read is None:
+                return False
+            current, version = read
+            if current.get("partOutputs", {}).get(str(part)) is not None:
+                return False
+            patch, elected = record_part_transition(
+                current, part, output_file
+            )
+            if patch is None:
+                return False
+            extra_condition = "attribute_not_exists(partOutputs.#part)"
+            extra_names = {"#part": str(part)}
+            if elected:
+                extra_condition += " AND attribute_not_exists(assembledBy)"
+            if self._update(
+                job_id,
+                patch,
+                expected_version=version,
+                current=current,
+                extra_condition=extra_condition,
+                extra_names=extra_names,
+            ):
+                return elected
+            self._wait_before_retry(attempt)
+        return False
+
+    @staticmethod
+    def _to_dynamo_value(value: Any) -> Any:
+        if isinstance(value, bool):
+            return {"BOOL": value}
+        if isinstance(value, str):
+            return {"S": value}
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if isinstance(value, float) and value.is_integer():
+                value = int(value)
+            return {"N": str(value)}
+        if isinstance(value, (list, tuple)):
+            return {"L": [DynamoDBJobStore._to_dynamo_value(v) for v in value]}
+        if isinstance(value, dict):
+            return {
+                "M": {
+                    str(k): DynamoDBJobStore._to_dynamo_value(v)
+                    for k, v in value.items()
+                    if v is not None
+                }
+            }
+        if value is None:
+            return {"NULL": True}
+        return {"S": str(value)}
+
+    @staticmethod
+    def _to_dynamo(document: Mapping[str, Any]) -> dict[str, Any]:
+        return {k: DynamoDBJobStore._to_dynamo_value(v) for k, v in document.items() if v is not None}
+
+    @staticmethod
+    def _from_dynamo(item: Mapping[str, Any]) -> dict[str, Any]:
+        def convert(value: Any) -> Any:
+            if isinstance(value, dict):
+                if "S" in value:
+                    return value["S"]
+                if "N" in value:
+                    raw = value["N"]
+                    try:
+                        if "." in raw:
+                            return float(raw)
+                        return int(raw)
+                    except ValueError:
+                        return float(raw)
+                if "BOOL" in value:
+                    return bool(value["BOOL"])
+                if "L" in value:
+                    return [convert(v) for v in value["L"]]
+                if "M" in value:
+                    return {k: convert(v) for k, v in value["M"].items()}
+                if "NULL" in value:
+                    return None
+            return value
+
+        return {k: convert(v) for k, v in item.items()}
+
+def create_job_store(env=None):
     env = os.environ if env is None else env
     store_type = (env.get("JOB_STORE") or "firestore").lower()
     collection = env.get("FIRESTORE_COLLECTION") or "voice-jobs"
@@ -405,5 +1076,11 @@ def create_job_store(env: Mapping[str, str] | None = None) -> JobStore:
         return FirestoreJobStore(
             collection,
             project=env.get("GOOGLE_CLOUD_PROJECT") or env.get("GCLOUD_PROJECT"),
+        )
+    if store_type == "dynamodb":
+        return DynamoDBJobStore(
+            table_name=env.get("DYNAMODB_TABLE") or "echoforge-voice-jobs",
+            endpoint_url=env.get("DYNAMODB_ENDPOINT") or env.get("AWS_ENDPOINT_URL"),
+            region=env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION"),
         )
     raise ValueError(f"Unsupported JOB_STORE type: {store_type}")

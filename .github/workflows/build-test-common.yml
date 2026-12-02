@@ -48,6 +48,11 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:3.3.2
+        ports:
+          - 8000:8000
     steps:
       - uses: actions/checkout@v7
         with:
@@ -73,6 +78,11 @@ jobs:
         run: |
           npm run build
       - name: test
+        env:
+          DYNAMODB_ENDPOINT: http://localhost:8000
+          AWS_ACCESS_KEY_ID: test
+          AWS_SECRET_ACCESS_KEY: test
+          AWS_REGION: us-west-2
         run: |
           npm run test
       - name: check for affected native or Python tests
@@ -88,6 +98,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libsndfile1-dev portaudio19-dev libgtest-dev python3-venv
       - name: native and Python tests
         if: steps.native.outputs.affected == 'true'
+        env:
+          DYNAMODB_ENDPOINT: http://localhost:8000
+          AWS_ACCESS_KEY_ID: test
+          AWS_SECRET_ACCESS_KEY: test
+          AWS_REGION: us-west-2
         run: |
           npx nx affected --base=origin/main --targets=test-native,test-python
       - name: Comment Code Coverage on PR

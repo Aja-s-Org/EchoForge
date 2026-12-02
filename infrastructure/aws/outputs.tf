@@ -53,6 +53,16 @@ output "budget_name" {
   value       = aws_budgets_budget.monthly.name
 }
 
+output "voice_jobs_table_name" {
+  description = "DynamoDB table for voice jobs (#74)"
+  value       = aws_dynamodb_table.voice_jobs.name
+}
+
+output "web_sessions_table_name" {
+  description = "DynamoDB table for web sessions (#74)"
+  value       = aws_dynamodb_table.web_sessions.name
+}
+
 output "state_bucket_name" {
   description = "Terraform state bucket, managed by bootstrap/"
   value       = var.state_bucket_name
@@ -102,5 +112,13 @@ output "queue_policy_arns" {
   value = {
     api    = aws_iam_policy.queue_api.arn
     worker = aws_iam_policy.queue_worker.arn
+  }
+}
+
+output "dynamodb_policy_arns" {
+  description = "Managed policies for DynamoDB job store access (#74)"
+  value = {
+    api    = aws_iam_policy.dynamodb_api.arn
+    worker = aws_iam_policy.dynamodb_worker.arn
   }
 }

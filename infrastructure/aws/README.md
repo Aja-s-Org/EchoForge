@@ -20,13 +20,16 @@ The old starter configuration (default VPC, one always-on ECS service, port
 | `aws_cloudwatch_log_group.this` | API and worker log groups with 14-day retention |
 | `aws_s3_bucket.samples` | Uploaded samples and generated audio, deleted after 1 day; CORS for `cors_origins` ([Storage](#storage)) |
 | `aws_s3_bucket.models` | Model files the clone worker copies at startup (`model_bucket_uri`) |
+| `aws_dynamodb_table.voice_jobs` | One item per clone job, including split parts; on-demand billing, 24-hour TTL |
+| `aws_dynamodb_table.web_sessions` | Browser-tab session records used by the per-IP creation limit; on-demand billing, TTL |
 | `aws_iam_policy.storage_api`, `aws_iam_policy.storage_worker` | Bucket access for the API (#78) and worker (#76) roles |
+| `aws_iam_policy.dynamodb_api`, `aws_iam_policy.dynamodb_worker` | Job-table access for the API and worker |
 | `aws_sqs_queue.clone_jobs` (+ DLQ) | Standard queue the API sends new jobs to; at the cap a job is retried after `clone_jobs_retry_seconds` ([Queues](#queues)) |
 | `aws_sqs_queue.job_events` (+ DLQ) | FIFO queue for worker progress events, one message group per job |
 | `aws_iam_policy.queue_api`, `aws_iam_policy.queue_worker` | Queue access for the API (#78) and worker (#76) roles |
 | `aws_scheduler_schedule.sweep` | Runs the job sweep every minute once `sweep_schedule_enabled` is on (#78) |
 
-Deliberately not here yet: DynamoDB (#74), the ECS
+Deliberately not here yet: the ECS
 launcher and CPU task (#76), the API service and Secrets Manager (#78),
 CloudFront (#79), and the release workflow (#80).
 
@@ -165,6 +168,23 @@ queues through SQS event source mappings and handles the sweep, all in
 
 The deploy role may pass `echoforge-*` roles to EventBridge Scheduler and
 Lambda (added in #75); apply that change to `ci.tf` as an administrator.
+
+## DynamoDB job store
+
+`voice_jobs_table_name` and `web_sessions_table_name` are the AWS equivalents of the Firestore `voice-jobs` and `web-sessions` collections. Both tables use on-demand billing and point-in-time recovery. Their TTL attribute is `expiresAt` (epoch seconds), one day after a job or session is created. DynamoDB TTL deletion is asynchronous, so both stores also treat an expired item as gone when they read it.
+
+The API selects DynamoDB with `JOB_STORE=dynamodb`, and defaults `DYNAMODB_TABLE` and `DYNAMODB_WEB_SESSIONS_TABLE` to the Terraform table names. The worker also selects DynamoDB with `JOB_STORE=dynamodb` and uses the same `DYNAMODB_TABLE`. `DYNAMODB_ENDPOINT` (or `AWS_ENDPOINT_URL`) is only for local development.
+
+Job writes are optimistic and transactional: every job item has an internal version, claims and events require that version to match, and dispatch reservations update a per-backend task counter with a cap condition in the same `TransactWriteItems` call. Both the API and worker retry a lost version conflict and reread the job. Split-part claims are conditional on the part not being claimed, so two racing tasks cannot clone the same part. Web-session limits use versioned counter items in the same transaction as the job or session `Put`; terminal, deleted and expired jobs release their active count, so parallel requests cannot pass the per-IP or per-tab caps.
+
+`voice-jobs` has GSIs for status listings and per-session job queries, plus status/range indexes for heartbeat, lease and queued sweep cutoffs. `web-sessions` has a `clientIp-index` for recent-session queries. The API and worker policies are in `dynamodb_policy_arns`.
+
+To run the contract tests locally, start DynamoDB Local and set `DYNAMODB_ENDPOINT` (for example `http://127.0.0.1:8000`):
+
+```bash
+npx nx test backend-api
+cd apps/voice-inference && PYTHONPATH=src python3 -m pytest
+```
 
 ## Teardown
 

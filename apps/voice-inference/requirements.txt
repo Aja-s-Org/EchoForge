@@ -12,3 +12,5 @@ google-cloud-storage>=2.18,<4
 boto3>=1.35,<2
 google-cloud-firestore>=2.20,<4
 google-cloud-pubsub>=2.21,<3
+
+boto3>=1.35,<2

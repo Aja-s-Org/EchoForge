@@ -85,11 +85,14 @@ The F5-TTS checkpoint is licensed **CC-BY-NC-4.0**, which allows non-commercial 
 | `CLOUD_RUN_EXECUTION` | none | Worker only: claim owner. `VOICE_JOB_EXECUTION_NAME` works locally |
 | `GOOGLE_CLOUD_PROJECT` | none | Project hosting Firestore and Pub/Sub |
 | `FIRESTORE_COLLECTION` | `voice-jobs` | Job document collection |
+| `DYNAMODB_TABLE` | `echoforge-voice-jobs` | DynamoDB jobs table |
+| `DYNAMODB_ENDPOINT`, `AWS_ENDPOINT_URL` | none | DynamoDB Local only |
+| `AWS_REGION`, `AWS_DEFAULT_REGION` | deployment region | DynamoDB region |
 | `JOB_EVENTS_TOPIC` | `job-events` | Pub/Sub topic for ordered progress events |
 | `ECHOFORGE_SAMPLES_BUCKET` | none | Bucket holding samples and `voice_results/` |
 | `CLOUD_PROVIDER` | `gcp` | `aws` reads and writes samples and results in S3 instead of Cloud Storage, and publishes events to `JOB_EVENTS_QUEUE_URL` |
 | `JOB_EVENTS_QUEUE_URL` | none | AWS only: the `job-events` SQS FIFO queue (`terraform output job_queue_urls`). Events use `jobId` as the message group |
-| `JOB_STORE` | `firestore` | `memory` for local runs |
+| `JOB_STORE` | `firestore` | `memory` for local runs; `dynamodb` on AWS |
 | `VOICE_JOB_HEARTBEAT_SECONDS` | `30` | Heartbeat interval |
 | `JOB_EVENT_MIN_INTERVAL_SECONDS` | `3` | Minimum gap between generation events |
 | `TORCH_NUM_THREADS` | CPU limit | Set to the job's vCPU count |
