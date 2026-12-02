@@ -6,7 +6,7 @@
   "tags": ["type:app"],
   "targets": {
     "coverage": {
-      "executor": "@nx/vite:test",
+      "executor": "@nx/vitest:test",
       "outputs": ["{workspaceRoot}/coverage/apps/web"],
       "options": {
         "passWithNoTests": true,
