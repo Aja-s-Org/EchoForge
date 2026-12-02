@@ -164,6 +164,7 @@ export class EcsJobLauncher implements VoiceJobLauncher {
       cluster: this.cluster,
       taskDefinition: input.taskDefinition,
       count: 1,
+      // #73: GPU jobs will need an EC2 capacity-provider strategy; Fargate has no GPUs.
       launchType: 'FARGATE',
       platformVersion: 'LATEST',
       startedBy: input.launchId,

@@ -167,3 +167,13 @@ variable "sweep_schedule_enabled" {
   default     = false
   description = "Run the job sweep every minute. Leave off until the API Lambda it invokes exists (#78)"
 }
+
+variable "voice_inference_image_tag" {
+  type        = string
+  description = "Tag of the voice-inference image in ECR. Set by the release workflow (#80); repositories are immutable so :latest cannot be updated."
+
+  validation {
+    condition     = length(trimspace(var.voice_inference_image_tag)) > 0 && can(regex("^[A-Za-z0-9_.-]+$", var.voice_inference_image_tag))
+    error_message = "voice_inference_image_tag must be a non-empty image tag (for example a v* release tag)"
+  }
+}
