@@ -58,3 +58,5 @@ Errors come back as JSON with a `message`.
 ## Postman
 
 [`apps/backend-api/postman/EchoForge.postman_collection.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/apps/backend-api/postman/EchoForge.postman_collection.json) runs the whole flow plus the negative cases. Set `apiKey` in the collection before running the clone requests.
+
+For AWS, set the collection's base URL to `terraform output -raw web_url` (CloudFront), not `api_function_url`. Direct HTTP requests to the Function URL are rejected; send API-key requests through CloudFront at `/api/...`.

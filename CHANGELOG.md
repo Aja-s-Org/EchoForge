@@ -1,3 +1,9 @@
+## Unreleased
+
+### ⚠️ Breaking changes
+
+- **aws:** API-key clients can no longer call the Lambda Function URL directly; it now returns 403 unless the request comes through CloudFront. Use `terraform output -raw web_url` as the API base URL (including for Postman), then call `/api/...`.
+
 ## 0.1.0-alpha.13 (2026-12-03)
 
 ### 🚀 Features

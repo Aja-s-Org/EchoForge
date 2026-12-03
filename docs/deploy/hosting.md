@@ -95,7 +95,7 @@ find dist/apps/web/assets -type f | sed 's#^dist/apps/web/##' | sort -u > "$CUR"
 aws s3 sync dist/apps/web/assets "s3://$BUCKET/assets" \
   --cache-control "public, max-age=31536000, immutable"
 aws s3 sync dist/apps/web "s3://$BUCKET" --delete \
-  --exclude "assets/*" --cache-control "no-cache"
+  --exclude "assets/*" --exclude "$MANIFEST" --cache-control "no-cache"
 KEEP="$(mktemp)"
 cat "$OLD" "$CUR" | sort -u > "$KEEP"
 aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "assets/" \
