@@ -9,6 +9,8 @@
 **/.terraform/
 **/terraform.tfstate*
 **/*.tfplan
+# google-github-actions/auth writes its credentials config into the checkout (#82).
+gha-creds-*.json
 .venv/
 **/.venv/
 **/__pycache__/

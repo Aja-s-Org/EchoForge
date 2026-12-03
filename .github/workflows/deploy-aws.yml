@@ -15,7 +15,8 @@ name: Deploy (AWS)
 # GitHub. The role trusts only release tags (refs/tags/v*).
 #
 # Switches: CI_ENABLED=false or RELEASE_ENABLED=false stops deploys, and nothing
-# runs until the AWS_DEPLOY_ROLE_ARN repository variable is set
+# runs unless the DEPLOY_TARGET repository variable is "aws" (#82; Deploy (GCP)
+# runs when it is "gcp") and AWS_DEPLOY_ROLE_ARN is set
 # (terraform output -raw deploy_role_arn).
 #
 # Roll back: Actions > Deploy (AWS) > Run workflow, and pick the older release
@@ -49,7 +50,8 @@ jobs:
   release:
     if: >-
       ${{ vars.CI_ENABLED != 'false' && vars.RELEASE_ENABLED != 'false' &&
-      vars.AWS_DEPLOY_ROLE_ARN != '' && startsWith(github.ref, 'refs/tags/v') }}
+      vars.DEPLOY_TARGET == 'aws' && vars.AWS_DEPLOY_ROLE_ARN != '' &&
+      startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

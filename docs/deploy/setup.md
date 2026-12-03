@@ -15,9 +15,24 @@ These steps were done once for `echoforge-494507`. Repeat them for a new project
 
    Restore the backend block, set its bucket to `terraform output -raw tf_state_bucket`, and run `terraform init -migrate-state`. Then run `terraform apply -refresh-only -var image_tag=<tag>` to record the outputs the pipeline reads. `terraform plan` should now show no changes other than the image tag.
 
-2. **GitHub connection.** In the console, go to Cloud Build › Repositories (2nd gen) › Create host connection. Pick GitHub, region `us-central1`, and name it `github`. Authorise it and install the Google Cloud Build GitHub App on `Aja-s-Org/EchoForge` only. This is an OAuth grant, so Terraform can't do it.
+2. **GitHub Actions access.** Workload Identity Federation lets the `Deploy (GCP)` workflow sign in without a key. The deploy account can't create the pool, so as a project owner run:
 
-3. **Trigger.** Set `cloudbuild_github_connection = "github"` in `terraform.tfvars` and deploy, either [by hand](./release#manual-deploy) or by releasing. That links the repository and creates the trigger.
+   ```bash
+   terraform apply -var image_tag=<tag> \
+     -target=google_service_account_iam_member.github_release_wif \
+     -target=google_project_iam_member.github_release \
+     -target=google_service_account_iam_member.github_release_act_as_deploy \
+     -target=google_storage_bucket_iam_member.github_release_sources
+   ```
+
+   Then set the repository variables the workflow reads:
+
+   ```bash
+   gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER --body "$(terraform output -raw github_workload_identity_provider)"
+   gh variable set GCP_RELEASE_SERVICE_ACCOUNT --body "$(terraform output -raw github_release_service_account)"
+   ```
+
+3. **Deploy target.** `gh variable set DEPLOY_TARGET --body gcp`, so releases deploy here and not to AWS. See [Deploy target](/contributing/ci-cd#deploy-target).
 
 4. **Images and models.** Create the Artifact Registry repository `echoforge-repo`; it isn't in Terraform. The models bucket already exists after step 1, so the first deploy stages the models before the job uses them.
 

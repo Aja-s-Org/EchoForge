@@ -1,7 +1,6 @@
-gcp_project_id               = "echoforge-494507"
-gcp_region                   = "us-central1"
-app_name                     = "echoforge"
-cloudbuild_github_connection = "github"
+gcp_project_id = "echoforge-494507"
+gcp_region     = "us-central1"
+app_name       = "echoforge"
 
 # Web sessions during the alpha: no bot check yet, so the limits are tighter
 # than the defaults. voice_job_max_concurrent still caps total spend.
