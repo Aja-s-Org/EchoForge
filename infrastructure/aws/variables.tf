@@ -134,7 +134,7 @@ variable "log_retention_days" {
 variable "cors_origins" {
   type        = list(string)
   default     = ["http://localhost:4200"]
-  description = "Browser origins allowed to upload samples to and download results from the samples bucket. Add the CloudFront domain once the web app is hosted (#79)"
+  description = "Extra browser origins allowed to upload samples to and download results from the samples bucket. The CloudFront domain and any web custom domain are added automatically (#79)"
 
   validation {
     condition     = length(var.cors_origins) > 0 && alltrue([for origin in var.cors_origins : can(regex("^https?://[^/*]+$", origin))])
@@ -232,6 +232,40 @@ variable "api_trust_proxy_hops" {
     condition     = var.api_trust_proxy_hops >= 0 && var.api_trust_proxy_hops <= 10
     error_message = "api_trust_proxy_hops must be between 0 and 10"
   }
+}
+
+variable "web_price_class" {
+  type        = string
+  default     = "PriceClass_100"
+  description = "CloudFront edge locations for the web app: PriceClass_100 (North America and Europe, cheapest), PriceClass_200 or PriceClass_All"
+
+  validation {
+    condition     = contains(["PriceClass_100", "PriceClass_200", "PriceClass_All"], var.web_price_class)
+    error_message = "web_price_class must be PriceClass_100, PriceClass_200 or PriceClass_All"
+  }
+}
+
+variable "web_custom_domain" {
+  type        = string
+  default     = ""
+  description = "Optional custom domain for the web app, for example app.example.com. Leave empty to use the *.cloudfront.net domain (#79)"
+
+  validation {
+    condition     = trimspace(var.web_custom_domain) == "" || can(regex("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$", trimspace(var.web_custom_domain)))
+    error_message = "web_custom_domain must be empty or a lowercase DNS name like app.example.com"
+  }
+}
+
+variable "web_certificate_arn" {
+  type        = string
+  default     = ""
+  description = "Existing issued ACM certificate ARN in us-east-1 for web_custom_domain. Leave empty to create and validate a certificate with web_hosted_zone_id"
+}
+
+variable "web_hosted_zone_id" {
+  type        = string
+  default     = ""
+  description = "Route53 hosted zone ID for web_custom_domain. Used to validate a new ACM certificate and to create the alias records; leave empty to manage DNS yourself"
 }
 
 variable "web_session_require_turnstile" {

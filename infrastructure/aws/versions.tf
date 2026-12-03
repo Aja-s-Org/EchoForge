@@ -36,3 +36,18 @@ provider "aws" {
     }
   }
 }
+
+# CloudFront only accepts ACM certificates from us-east-1, wherever the rest of
+# the stack runs (#79). web.tf uses this alias for an optional custom domain.
+provider "aws" {
+  alias  = "us_east_1"
+  region = "us-east-1"
+
+  default_tags {
+    tags = {
+      Project     = "EchoForge"
+      Environment = var.environment
+      ManagedBy   = "Terraform"
+    }
+  }
+}

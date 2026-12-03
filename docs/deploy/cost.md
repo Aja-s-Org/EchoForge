@@ -56,6 +56,19 @@ The AWS deployment (#78/#76) is designed to scale to zero when idle.
 - **DynamoDB**: on-demand jobs/web-sessions tables with 24-hour TTL.
 - **SQS**: clone-jobs and job-events queues; requests are cheap at low volume.
 
+### Web app
+
+- **S3** stores a few MB of static files. There is no versioning or lifecycle
+  churn; each release overwrites or deletes the previous build.
+- **CloudFront** bills per request and per GB transferred. Traffic is tiny for
+  a demo, and `PriceClass_100` keeps the edge locations to North America and
+  Europe; set `web_price_class` if the audience is elsewhere. Cached hashed
+  assets reduce origin reads to near zero.
+- **Invalidations** are free for the first 1,000 paths a month; the release
+  uses one `/*` invalidation.
+- **CloudFront Function** for the SPA fallback is within the free tier at this
+  scale.
+
 ### Idle cost (expected)
 
-With no traffic and no running clone tasks, expected fixed monthly costs are dominated by Secrets Manager (~$1.20/month for 3 secrets) and small S3/ECR/CloudWatch/DynamoDB storage/request minimums. Lambda, Fargate, Function URL, SQS, and Scheduler incur near-zero cost when unused. Verify in AWS Cost Explorer by filtering to tagged `echoforge` resources after deployment. A real idle-cost measurement should be recorded after the first AWS deployment.
+With no traffic and no running clone tasks, expected fixed monthly costs are dominated by Secrets Manager (~$1.20/month for 3 secrets) and small S3/ECR/CloudWatch/DynamoDB storage/request minimums. Lambda, Fargate, Function URL, SQS, and Scheduler incur near-zero cost when unused, and CloudFront and the web bucket are pay-per-use. Verify in AWS Cost Explorer by filtering to tagged `echoforge` resources after deployment. A real idle-cost measurement should be recorded after the first AWS deployment.

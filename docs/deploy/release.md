@@ -67,8 +67,10 @@ On AWS the same release tag starts the GitHub Actions workflow
 instead of Cloud Build. It signs in to AWS as the deploy role through GitHub OIDC, so GitHub holds no AWS keys, and the role only trusts release tags (`refs/tags/v*`).
 
 1. **Images:** builds `backend-api`, `voice-inference` and `voice-inference-gpu` and pushes each to ECR as `echoforge/<image>:<tag>`. The repositories are immutable, so a tag that's already there is skipped rather than rebuilt. Each build reuses the layers of the previous release image.
-2. **Models:** runs [`stage-models-aws.yml`](https://github.com/Aja-s-Org/EchoForge/blob/main/.github/workflows/stage-models-aws.yml), which stages `models.json`'s `bucketPrefix` into the models bucket once and writes a `_STAGED` marker. Later deploys with the same prefix skip it.
-3. **Terraform:** `plan` and `apply` in `infrastructure/aws` with `voice_inference_image_tag=<tag>`. The deploy stops before `apply` if any step failed, or if the plan destroys or replaces anything (see below).
+2. **Web:** builds `dist/apps/web` in its own job and keeps it as a workflow artifact ([Web hosting](./hosting#aws-s3-and-cloudfront)).
+3. **Models:** runs [`stage-models-aws.yml`](https://github.com/Aja-s-Org/EchoForge/blob/main/.github/workflows/stage-models-aws.yml), which stages `models.json`'s `bucketPrefix` into the models bucket once and writes a `_STAGED` marker. Later deploys with the same prefix skip it.
+4. **Terraform:** `plan` and `apply` in `infrastructure/aws` with `voice_inference_image_tag=<tag>`. The deploy stops before `apply` if any step failed, or if the plan destroys or replaces anything (see below).
+5. **Site:** after `apply`, syncs the build to the private S3 bucket and invalidates `/*` on CloudFront.
 
 The run's summary lists the plan's changes. Changes to the deploy role itself (`ci.tf`) are refused by AWS for the role, so apply those as an administrator.
 
@@ -82,7 +84,7 @@ The run's summary lists the plan's changes. Changes to the deploy role itself (`
 
 ### Roll back or redeploy
 
-Actions › **Deploy (AWS)** › **Run workflow**, and pick the older release tag under **Use workflow from**. Its images are already in ECR, so only that tag's Terraform is applied. The run fails if the plan destroys or replaces resources; tick **allow_destroy** only when that's intended.
+Actions › **Deploy (AWS)** › **Run workflow**, and pick the older release tag under **Use workflow from**. Its images are already in ECR, so only that tag's Terraform is applied and its web build uploaded. The run fails if the plan destroys or replaces resources; tick **allow_destroy** only when that's intended.
 
 ### New model files on AWS
 

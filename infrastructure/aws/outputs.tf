@@ -182,3 +182,23 @@ output "api_secret_arns" {
     turnstile_secret_key    = aws_secretsmanager_secret.turnstile_secret_key.arn
   }
 }
+
+output "web_bucket_name" {
+  description = "Private S3 bucket holding dist/apps/web (#79)"
+  value       = aws_s3_bucket.web.id
+}
+
+output "web_distribution_id" {
+  description = "CloudFront distribution serving the web app; used for cache invalidations (#79)"
+  value       = aws_cloudfront_distribution.web.id
+}
+
+output "web_distribution_domain_name" {
+  description = "Default *.cloudfront.net domain of the web app (#79)"
+  value       = aws_cloudfront_distribution.web.domain_name
+}
+
+output "web_url" {
+  description = "Public URL of the web app (#79)"
+  value       = local.web_domain == "" ? "https://${aws_cloudfront_distribution.web.domain_name}" : "https://${local.web_domain}"
+}

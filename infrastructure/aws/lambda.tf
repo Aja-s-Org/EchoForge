@@ -205,6 +205,10 @@ resource "aws_lambda_function_url" "api" {
   function_name      = aws_lambda_function.api.function_name
   authorization_type = "NONE"
 
+  # /api/* is served through CloudFront on the page's own origin (#79), so
+  # same-origin browser calls need no CORS entry here. Adding the distribution
+  # domain would make the Function URL depend on the distribution, which already
+  # depends on the Function URL.
   cors {
     allow_credentials = false
     allow_headers     = ["*"]

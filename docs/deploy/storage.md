@@ -13,6 +13,8 @@ V4 signing on Cloud Run uses the API service account's own `iam.serviceAccounts.
 
 Because the browser uploads straight to the bucket, the bucket's CORS rule lists the web app's origins in `cors_origins`. The default is `http://localhost:4200`, for the [dev server](/components/web-app#run-it); the deployment adds both Firebase Hosting domains. The rule allows `PUT` and `GET` with `Content-Type` and `x-goog-content-length-range`.
 
+On AWS the browser uploads with a multipart `POST`, and Terraform adds the CloudFront domain (and any custom web domain) to the samples bucket's CORS rule automatically; `cors_origins` only holds extra origins such as the dev server. See [Web hosting](./hosting#aws-s3-and-cloudfront).
+
 ## Size limit
 
 `voice_sample_max_bytes` (default `52428800`, 50 MiB) is passed to both the API and the clone job as `VOICE_SAMPLE_MAX_BYTES`. The same number sets the signed range, the API's check before queuing, and the worker's check after download. Set it, and `cors_origins`, in `terraform.tfvars`.
