@@ -17,6 +17,12 @@ export interface VoiceJobLauncher {
   launch(jobId: string, options?: LaunchOptions): Promise<void>;
   /** Stop provider tasks recorded on a stale/expired job, when supported. */
   stopTasks?(job: VoiceJob): Promise<void>;
+  /** True when a previously provisioned GPU has an unallocated ECS GPU resource. */
+  hasWarmGpuCapacity?(): Promise<boolean>;
+  /** State of a dispatched GPU task that has not claimed its job yet. */
+  gpuTaskState?(
+    job: VoiceJob,
+  ): Promise<'pending' | 'running' | 'stopped' | 'unknown' | 'unavailable'>;
 }
 
 export const VOICE_JOB_LAUNCHER = Symbol('VOICE_JOB_LAUNCHER');

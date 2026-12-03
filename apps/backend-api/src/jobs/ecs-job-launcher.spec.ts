@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EcsJobLauncher } from './ecs-job-launcher';
 import { InMemoryJobStore } from './in-memory-job-store';
-import { RunTaskCommand, StopTaskCommand } from '@aws-sdk/client-ecs';
+import {
+  DescribeContainerInstancesCommand,
+  DescribeTasksCommand,
+  ListContainerInstancesCommand,
+  RunTaskCommand,
+  StopTaskCommand,
+} from '@aws-sdk/client-ecs';
 
 const JOB_ID = 'a'.repeat(32);
 const LAUNCH_ID = 'launch-1';
@@ -67,6 +73,98 @@ describe('EcsJobLauncher', () => {
         ecsLaunch: expect.objectContaining({ state: 'ready' }),
       }),
     });
+  });
+
+  it('uses the EC2 GPU capacity provider for GPU tasks', async () => {
+    const send = vi.fn(async (command: unknown) =>
+      command instanceof RunTaskCommand
+        ? { tasks: [{ taskArn: TASK_ARN }], failures: [] }
+        : {},
+    );
+    const launcher = new EcsJobLauncher(
+      makeStore({ id: JOB_ID, status: 'dispatched' }),
+      {
+        client: { send } as never,
+        cluster: 'echoforge',
+        taskDefinition: 'cpu-task',
+        gpuTaskDefinition: 'gpu-task',
+        gpuCapacityProvider: 'echoforge-gpu',
+        subnets: ['subnet-1'],
+        securityGroups: ['sg-1'],
+      },
+    );
+
+    await launcher.launch(JOB_ID, { backend: 'gpu' });
+
+    const input = (send.mock.calls[0][0] as RunTaskCommand).input;
+    expect(input.capacityProviderStrategy).toEqual([
+      { capacityProvider: 'echoforge-gpu', weight: 1 },
+    ]);
+    expect(input.launchType).toBeUndefined();
+  });
+
+  it('detects an already-warm ECS instance with an unallocated GPU', async () => {
+    const send = vi.fn(async (command: unknown) => {
+      if (command instanceof ListContainerInstancesCommand) {
+        return { containerInstanceArns: ['container-instance-arn'] };
+      }
+      if (command instanceof DescribeContainerInstancesCommand) {
+        return {
+          containerInstances: [
+            { remainingResources: [{ name: 'GPU', integerValue: 1 }] },
+          ],
+        };
+      }
+      return {};
+    });
+    const launcher = new EcsJobLauncher(
+      makeStore({ id: JOB_ID, status: 'queued' }),
+      {
+        client: { send } as never,
+        cluster: 'echoforge',
+        taskDefinition: 'cpu-task',
+        gpuTaskDefinition: 'gpu-task',
+        gpuCapacityProvider: 'echoforge-gpu',
+        subnets: ['subnet-1'],
+        securityGroups: ['sg-1'],
+      },
+    );
+
+    await expect(launcher.hasWarmGpuCapacity()).resolves.toBe(true);
+    expect(send.mock.calls.map(([command]) => command)).toEqual([
+      expect.any(ListContainerInstancesCommand),
+      expect.any(DescribeContainerInstancesCommand),
+    ]);
+  });
+
+  it('reports the ECS state of a dispatched GPU task', async () => {
+    const send = vi.fn(async (command: unknown) =>
+      command instanceof DescribeTasksCommand
+        ? { tasks: [{ lastStatus: 'PENDING' }] }
+        : {},
+    );
+    const launcher = new EcsJobLauncher(
+      makeStore({ id: JOB_ID, status: 'dispatched' }),
+      {
+        client: { send } as never,
+        cluster: 'echoforge',
+        taskDefinition: 'cpu-task',
+        gpuTaskDefinition: 'gpu-task',
+        gpuCapacityProvider: 'echoforge-gpu',
+        subnets: ['subnet-1'],
+        securityGroups: ['sg-1'],
+      },
+    );
+
+    await expect(
+      launcher.gpuTaskState({
+        id: JOB_ID,
+        metadata: { ecsLaunch: { taskArns: { '0': TASK_ARN } } },
+      } as never),
+    ).resolves.toBe('pending');
+    expect((send.mock.calls[0][0] as DescribeTasksCommand).input.tasks).toEqual([
+      TASK_ARN,
+    ]);
   });
 
   it('aborts and stops already-started tasks when a later RunTask fails', async () => {

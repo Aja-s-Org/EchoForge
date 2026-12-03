@@ -6,43 +6,44 @@ The old starter configuration (default VPC, one always-on ECS service, port
 
 ## What this creates
 
-| Resource                                                        | Purpose                                                                                                                    |
-| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `aws_s3_bucket.tf_state` (in `bootstrap/`)                      | Terraform state, versioned, encrypted and locked with S3 native locking                                                    |
-| `aws_vpc.main` and two `aws_subnet.public`                      | Dedicated VPC across two AZs, no NAT gateway                                                                               |
-| `aws_vpc_endpoint.s3`, `aws_vpc_endpoint.dynamodb`              | Free gateway endpoints so AWS traffic stays off the internet path                                                          |
-| `aws_security_group.worker`                                     | Clone workers: **no inbound rules**, egress for AWS APIs                                                                   |
-| `aws_ecr_repository.images`                                     | `backend-api`, `voice-inference` and `voice-inference-gpu` repositories                                                    |
-| `aws_ecr_lifecycle_policy.images`                               | Keeps the last 10 `v*` release images, expires untagged layers                                                             |
-| `aws_iam_openid_connect_provider.github`                        | GitHub Actions OIDC, no long-lived AWS keys                                                                                |
-| `aws_iam_role.deploy`                                           | Deploy role limited to this repository's release tags (#80)                                                                |
-| `aws_budgets_budget.monthly`                                    | Account-wide budget with email alerts                                                                                      |
-| `aws_cloudwatch_log_group.this`                                 | API and worker log groups with 14-day retention                                                                            |
-| `aws_s3_bucket.samples`                                         | Uploaded samples and generated audio, deleted after 1 day; CORS for the web origins ([Storage](#storage))                  |
-| `aws_s3_bucket.models`                                          | Model files the clone worker copies at startup (`model_bucket_uri`)                                                        |
-| `aws_dynamodb_table.voice_jobs`                                 | One item per clone job, including split parts; on-demand billing, 24-hour TTL                                              |
-| `aws_dynamodb_table.web_sessions`                               | Browser-tab session records used by the per-IP creation limit; on-demand billing, TTL                                      |
-| `aws_iam_policy.storage_api`, `aws_iam_policy.storage_worker`   | Bucket access for the API (#78) and worker (#76) roles                                                                     |
-| `aws_iam_policy.dynamodb_api`, `aws_iam_policy.dynamodb_worker` | Job-table access for the API and worker                                                                                    |
-| `aws_sqs_queue.clone_jobs` (+ DLQ)                              | Standard queue the API sends new jobs to; at the cap a job is retried after `clone_jobs_retry_seconds` ([Queues](#queues)) |
-| `aws_sqs_queue.job_events` (+ DLQ)                              | FIFO queue for worker progress events, one message group per job                                                           |
-| `aws_iam_policy.queue_api`, `aws_iam_policy.queue_worker`       | Queue access for the API (#78) and worker (#76) roles                                                                      |
-| `aws_scheduler_schedule.sweep`                                  | Runs the job sweep every minute once `sweep_schedule_enabled` is on (#78)                                                  |
-| `aws_ecs_cluster.this`                                          | Fargate cluster for clone workers (#76)                                                                                    |
-| `aws_ecs_task_definition.voice_inference_cpu`                   | CPU clone task, 4 vCPU / 16 GiB, 30 GiB ephemeral storage (#76)                                                            |
-| `aws_iam_role.ecs_task` / `ecs_task_execution`                  | Worker task/execution roles with storage, DynamoDB and queue access (#76)                                                  |
-| `aws_iam_policy.ecs_api`                                        | API permission to RunTask/StopTask clone tasks (#76, #78)                                                                  |
-| `aws_lambda_function.api`                                       | Backend API Lambda (HTTP Function URL + SQS/sweep handlers) (#78)                                                          |
-| `aws_lambda_function_url.api`                                   | HTTPS API origin; direct HTTP requests are rejected, use `web_url` (#79)                                                   |
-| `aws_secretsmanager_secret.*`                                   | Web-session signing key, API keys, Turnstile secret (#78)                                                                  |
-| `aws_iam_role.api_lambda`                                       | API Lambda execution role with least-privilege storage/queue/DynamoDB/ECS/secrets access (#78)                             |
-| `aws_s3_bucket.web`                                             | Private bucket for `dist/apps/web`, readable only by CloudFront through OAC ([Web app](#web-app))                          |
-| `aws_cloudfront_distribution.web`                               | Serves the site, forwards `/api/*` to the Function URL, SPA fallback and security headers (#79)                            |
-| `aws_cloudfront_function.web_spa`                               | Rewrites client-side routes without a file extension to `index.html` (#79)                                                 |
-| `aws_cloudfront_response_headers_policy.web`, `.web_assets`     | `nosniff`, `DENY` framing, referrer policy and a one-year asset cache (#79)                                                |
-| `aws_acm_certificate.web` (optional)                            | Validated `us-east-1` certificate for `web_custom_domain` (#79)                                                            |
-
-Deliberately not here yet: the GPU ECS task configuration (#73).
+| Resource                                                                   | Purpose                                                                                                                    |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `aws_s3_bucket.tf_state` (in `bootstrap/`)                                 | Terraform state, versioned, encrypted and locked with S3 native locking                                                    |
+| `aws_vpc.main` and two `aws_subnet.public`                                 | Dedicated VPC across two AZs, no NAT gateway                                                                               |
+| `aws_vpc_endpoint.s3`, `aws_vpc_endpoint.dynamodb`                         | Free gateway endpoints so AWS traffic stays off the internet path                                                          |
+| `aws_security_group.worker`                                                | Clone workers: **no inbound rules**, egress for AWS APIs                                                                   |
+| `aws_ecr_repository.images`                                                | `backend-api`, `voice-inference` and `voice-inference-gpu` repositories                                                    |
+| `aws_ecr_lifecycle_policy.images`                                          | Keeps the last 10 `v*` release images, expires untagged layers                                                             |
+| `aws_iam_openid_connect_provider.github`                                   | GitHub Actions OIDC, no long-lived AWS keys                                                                                |
+| `aws_iam_role.deploy`                                                      | Deploy role limited to this repository's release tags (#80)                                                                |
+| `aws_budgets_budget.monthly`                                               | Account-wide budget with email alerts                                                                                      |
+| `aws_cloudwatch_log_group.this`                                            | API and worker log groups with 14-day retention                                                                            |
+| `aws_s3_bucket.samples`                                                    | Uploaded samples and generated audio, deleted after 1 day; CORS for the web origins ([Storage](#storage))                  |
+| `aws_s3_bucket.models`                                                     | Model files the clone worker copies at startup (`model_bucket_uri`)                                                        |
+| `aws_dynamodb_table.voice_jobs`                                            | One item per clone job, including split parts; on-demand billing, 24-hour TTL                                              |
+| `aws_dynamodb_table.web_sessions`                                          | Browser-tab session records used by the per-IP creation limit; on-demand billing, TTL                                      |
+| `aws_iam_policy.storage_api`, `aws_iam_policy.storage_worker`              | Bucket access for the API (#78) and worker (#76) roles                                                                     |
+| `aws_iam_policy.dynamodb_api`, `aws_iam_policy.dynamodb_worker`            | Job-table access for the API and worker                                                                                    |
+| `aws_sqs_queue.clone_jobs` (+ DLQ)                                         | Standard queue the API sends new jobs to; at the cap a job is retried after `clone_jobs_retry_seconds` ([Queues](#queues)) |
+| `aws_sqs_queue.job_events` (+ DLQ)                                         | FIFO queue for worker progress events, one message group per job                                                           |
+| `aws_iam_policy.queue_api`, `aws_iam_policy.queue_worker`                  | Queue access for the API (#78) and worker (#76) roles                                                                      |
+| `aws_scheduler_schedule.sweep`                                             | Runs the job sweep every minute once `sweep_schedule_enabled` is on (#78)                                                  |
+| `aws_ecs_cluster.this`                                                     | Fargate cluster for clone workers (#76)                                                                                    |
+| `aws_ecs_task_definition.voice_inference_cpu`                              | CPU clone task, 4 vCPU / 16 GiB, 30 GiB ephemeral storage (#76)                                                            |
+| `aws_ecs_task_definition.voice_inference_gpu`                              | Optional EC2 task reserving one GPU, using the CUDA image (#73)                                                            |
+| `aws_ecs_capacity_provider.gpu`, `aws_autoscaling_group.ecs_gpu`           | Optional scale-from-zero GPU capacity using ordered g4dn/g6/g5 instance choices (#73)                                      |
+| `aws_launch_template.ecs_gpu`, `aws_iam_instance_profile.ecs_gpu_instance` | ECS GPU-optimized AMI and the EC2 container-instance identity (#73)                                                        |
+| `aws_iam_role.ecs_task` / `ecs_task_execution`                             | Worker task/execution roles with storage, DynamoDB and queue access (#76)                                                  |
+| `aws_iam_policy.ecs_api`                                                   | API permission to run/stop clone tasks and inspect GPU capacity (#73, #76, #78)                                            |
+| `aws_lambda_function.api`                                                  | Backend API Lambda (HTTP Function URL + SQS/sweep handlers) (#78)                                                          |
+| `aws_lambda_function_url.api`                                              | HTTPS API origin; direct HTTP requests are rejected, use `web_url` (#79)                                                   |
+| `aws_secretsmanager_secret.*`                                              | Web-session signing key, API keys, Turnstile secret (#78)                                                                  |
+| `aws_iam_role.api_lambda`                                                  | API Lambda execution role with least-privilege storage/queue/DynamoDB/ECS/secrets access (#78)                             |
+| `aws_s3_bucket.web`                                                        | Private bucket for `dist/apps/web`, readable only by CloudFront through OAC ([Web app](#web-app))                          |
+| `aws_cloudfront_distribution.web`                                          | Serves the site, forwards `/api/*` to the Function URL, SPA fallback and security headers (#79)                            |
+| `aws_cloudfront_function.web_spa`                                          | Rewrites client-side routes without a file extension to `index.html` (#79)                                                 |
+| `aws_cloudfront_response_headers_policy.web`, `.web_assets`                | `nosniff`, `DENY` framing, referrer policy and a one-year asset cache (#79)                                                |
+| `aws_acm_certificate.web` (optional)                                       | Validated `us-east-1` certificate for `web_custom_domain` (#79)                                                            |
 
 ## Region
 
@@ -213,7 +214,39 @@ The API launches one Fargate task per clone part with `RunTask`, passing `JOB_ID
 
 The CPU task definition is 4 vCPU / 16 GiB with 30 GiB ephemeral storage and `TORCH_NUM_THREADS=4`, sized for the model copy and CPU inference. The task role has the same scoped storage, DynamoDB and queue permissions as the GCP worker service account. The sweep marks stale/expired jobs failed or requeued and calls `StopTask` for task ARNs recorded in job metadata, because ECS has no task timeout. Model copy vs Mountpoint-for-S3 startup tradeoff is tracked in #81.
 
-Set `voice_inference_image_tag` and `backend_api_image_tag` to pushed `v*` release image tags before applying Terraform (ECR repositories are immutable, so `:latest` is not usable). The API Lambda (#78) is configured with these ECS/queue/DynamoDB/storage env vars by Terraform and has `ecs_api_policy_arn` attached. GPU-routed jobs require `VOICE_CLONE_ECS_GPU_TASK_DEFINITION` from the GPU task configuration (#73); GPU on ECS/Fargate needs a capacity-provider strategy in #73.
+Set `voice_inference_image_tag` and `backend_api_image_tag` to pushed `v*` release image tags before applying Terraform (ECR repositories are immutable, so `:latest` is not usable). The API Lambda (#78) is configured with these ECS/queue/DynamoDB/storage env vars by Terraform and has `ecs_api_policy_arn` attached.
+
+## GPU clones
+
+GPU clones are **off by default** (`voice_gpu_enabled = false`). CPU clones stay
+on Fargate. When enabled, Terraform creates an ECS capacity provider backed by
+an EC2 Auto Scaling group using the ECS-optimized AL2023 GPU AMI. The ASG starts
+at zero; the ordered on-demand choices are `g4dn.xlarge`, `g6.xlarge`, then
+`g5.xlarge`, with the group capped at `voice_gpu_max_instances` (2 by default).
+ECS managed scaling launches capacity for GPU tasks and scales it back in after
+the idle window. The account needs sufficient G/VT vCPU quota in `aws_region`.
+
+The existing release workflow builds `voice-inference-gpu`. The ECS GPU task
+overrides that image's Vertex entrypoint with `python -m voice_inference.worker`,
+reserves one GPU, and runs F5-TTS locally on CUDA. GCP keeps its separate Vertex
+endpoint path.
+
+The API routes jobs to GPU when their CPU estimate exceeds
+`voice_gpu_threshold_seconds` (2,900 seconds by default), or when a warm ECS
+instance has a free GPU. If GPU slots are full or `RunTask` fails, the job is
+changed to CPU immediately. The one-minute sweep checks pending GPU tasks and,
+after `voice_gpu_scaleup_timeout_seconds` (600 seconds), stops a still-pending
+task and queues the job on CPU. The job store's atomic claim ensures that a GPU
+task racing the fallback and a CPU task cannot both run the same job. Fallback
+logs a reason, increments the `gpuFallbackJobs` admin metric, and updates
+`estimatedTime` in subsequent job-status responses.
+
+The startup (`300` seconds) and generation (`0.045` seconds per character)
+defaults are planning estimates, not AWS measurements. See
+[Performance › AWS GPU estimates](../../docs/performance#aws-gpu-estimates).
+Replace them and the threshold with benchmark results before relying on the
+cost break-even point. Setting `voice_gpu_enabled = false` removes the optional
+GPU task and capacity provider; CPU remains available.
 
 ## API Lambda
 

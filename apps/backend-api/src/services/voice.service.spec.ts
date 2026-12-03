@@ -91,6 +91,70 @@ describe('VoiceService', () => {
     expect(voiceInference.clone).not.toHaveBeenCalled();
   });
 
+  it('uses a warm GPU for short clones and stores the CPU fallback estimate', async () => {
+    vi.stubEnv('VOICE_GPU_THRESHOLD_SECONDS', '2900');
+    vi.stubEnv('VOICE_GPU_STARTUP_SECONDS', '300');
+    vi.stubEnv('VOICE_GPU_SECONDS_PER_CHAR', '0.045');
+    vi.stubEnv('VOICE_GPU_TRANSCRIBE_SECONDS', '10');
+    const launcher = { hasWarmGpuCapacity: vi.fn().mockResolvedValue(true) };
+    const service = new VoiceService(
+      storageService,
+      databaseService,
+      new MetricsService(databaseService),
+      { cleanupOldJobs: vi.fn().mockResolvedValue(0) } as unknown as CleanupService,
+      new JobQueueService(queue, store),
+      launcher,
+    );
+
+    try {
+      const response = await service.cloneVoice(request);
+      const job = await store.get(response.jobId);
+
+      expect(launcher.hasWarmGpuCapacity).toHaveBeenCalledOnce();
+      expect(job).toMatchObject({
+        backend: 'gpu',
+        estimatedTime: response.estimatedTime,
+        metadata: {
+          gpuFallback: {
+            estimatedTime: estimateCloneSeconds(request.transcription.length, false),
+          },
+        },
+      });
+      expect(response.estimatedTime).toBe(
+        Math.ceil(10 + request.transcription.length * 0.045),
+      );
+      expect((await service.getJobStatus(response.jobId)).estimatedTime).toBe(
+        response.estimatedTime,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('updates the visible estimate after a queued GPU job is rerouted to CPU', async () => {
+    const job = await store.create({
+      ...request,
+      backend: 'gpu',
+      estimatedTime: 300,
+      metadata: {
+        gpuFallback: { estimatedTime: 800, partTexts: ['Hello'] },
+      },
+    });
+    expect(
+      await store.rerouteQueuedJob({
+        jobId: job.id,
+        estimatedTime: 800,
+        partTexts: ['Hello'],
+        reason: 'GPU slots are full',
+      }),
+    ).toBe(true);
+
+    await expect(voiceService.getJobStatus(job.id)).resolves.toMatchObject({
+      status: 'queued',
+      estimatedTime: 800,
+    });
+  });
+
   it('returns 202 data even when publishing fails and leaves the job for the sweep', async () => {
     queue.failuresRemaining = 1;
 

@@ -10,6 +10,7 @@ const newJob = {
 
 describe('JobDispatcherService', () => {
   const originalCap = process.env['VOICE_JOB_MAX_CONCURRENT'];
+  const originalGpuCap = process.env['VOICE_GPU_MAX_CONCURRENT'];
   let store: InMemoryJobStore;
   let launcher: VoiceJobLauncher;
   let launch: ReturnType<typeof vi.fn>;
@@ -24,6 +25,8 @@ describe('JobDispatcherService', () => {
   afterEach(() => {
     if (originalCap === undefined) delete process.env['VOICE_JOB_MAX_CONCURRENT'];
     else process.env['VOICE_JOB_MAX_CONCURRENT'] = originalCap;
+    if (originalGpuCap === undefined) delete process.env['VOICE_GPU_MAX_CONCURRENT'];
+    else process.env['VOICE_GPU_MAX_CONCURRENT'] = originalGpuCap;
   });
 
   function service(): JobDispatcherService {
@@ -78,5 +81,53 @@ describe('JobDispatcherService', () => {
 
     const next = await store.create(newJob);
     expect(await service().dispatch(next.id)).toBe('dispatched');
+  });
+
+  it('reroutes a GPU job to CPU when all GPU slots are occupied', async () => {
+    process.env['VOICE_GPU_MAX_CONCURRENT'] = '1';
+    launcher = { launch, gpuTaskState: vi.fn() };
+    const activeGpu = await store.create({ ...newJob, backend: 'gpu' });
+    const waitingGpu = await store.create({
+      ...newJob,
+      backend: 'gpu',
+      estimatedTime: 300,
+      metadata: { gpuFallback: { estimatedTime: 800, partTexts: ['Hello'] } },
+    });
+    await store.reserveDispatch({
+      jobId: activeGpu.id,
+      maxConcurrent: 1,
+      maxConcurrentGpu: 1,
+      leaseUntil: new Date(Date.now() + 60_000),
+    });
+
+    expect(await service().dispatch(waitingGpu.id)).toBe('dispatched');
+    expect(launch).toHaveBeenCalledWith(waitingGpu.id, { backend: 'cpu' });
+    expect(await store.get(waitingGpu.id)).toMatchObject({
+      backend: 'cpu',
+      estimatedTime: 800,
+      partTexts: ['Hello'],
+      metadata: { gpuFallback: { used: true, reason: 'GPU slots are full' } },
+    });
+  });
+
+  it('reroutes to CPU immediately when ECS cannot launch a GPU task', async () => {
+    launcher = { launch, gpuTaskState: vi.fn() };
+    launch.mockRejectedValueOnce(new Error('no GPU capacity'));
+    const job = await store.create({
+      ...newJob,
+      backend: 'gpu',
+      estimatedTime: 300,
+      metadata: { gpuFallback: { estimatedTime: 800 } },
+    });
+
+    expect(await service().dispatch(job.id)).toBe('dispatched');
+    expect(launch).toHaveBeenNthCalledWith(1, job.id, { backend: 'gpu' });
+    expect(launch).toHaveBeenNthCalledWith(2, job.id, { backend: 'cpu' });
+    expect(await store.get(job.id)).toMatchObject({
+      backend: 'cpu',
+      estimatedTime: 800,
+      status: 'dispatched',
+      metadata: { gpuFallback: { used: true } },
+    });
   });
 });

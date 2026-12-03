@@ -76,9 +76,14 @@
       }
     },
     "backend": {
-      "description": "Where the clone runs, chosen by the API at submit time (#52): the CPU Cloud Run job, or the Vertex AI GPU endpoint for long texts. Missing means cpu.",
+      "description": "Where the clone runs, chosen by the API at submit time (#52/#73): the CPU worker or the configured GPU path (Vertex AI on GCP, local CUDA ECS task on AWS). Missing means cpu.",
       "type": "string",
       "enum": ["cpu", "gpu"]
+    },
+    "estimatedTime": {
+      "description": "Expected seconds from job start to completion; updated if a GPU job falls back to CPU (#73).",
+      "type": "number",
+      "minimum": 0
     },
     "partTexts": {
       "description": "A long text split at sentence boundaries by the API (#52). Task i of the execution clones partTexts[i]; missing means one task clones the whole transcription.",

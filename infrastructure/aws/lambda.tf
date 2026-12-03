@@ -181,7 +181,7 @@ resource "aws_lambda_function" "api" {
   architectures = ["x86_64"]
 
   environment {
-    variables = merge(local.api_env, {
+    variables = merge(local.api_env, local.api_gpu_env, {
       WEB_SESSION_SIGNING_KEY_SECRET_ARN = aws_secretsmanager_secret.web_session_signing_key.arn
       ECHOFORGE_API_KEYS_SECRET_ARN      = aws_secretsmanager_secret.api_keys.arn
       TURNSTILE_SECRET_KEY_SECRET_ARN    = aws_secretsmanager_secret.turnstile_secret_key.arn
@@ -190,6 +190,7 @@ resource "aws_lambda_function" "api" {
   }
 
   depends_on = [
+    aws_ecs_cluster_capacity_providers.this,
     aws_cloudwatch_log_group.api_lambda,
     aws_iam_role_policy_attachment.api_lambda_logs,
     aws_iam_role_policy_attachment.api_lambda_storage,

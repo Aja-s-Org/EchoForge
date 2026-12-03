@@ -19,12 +19,12 @@
 
 At Cloud Run job list prices (4 vCPU × $0.000018 + 16 GiB × $0.000002 per second, about $0.37 an hour, before the free tier):
 
-| Clone | Cost |
-|---|---:|
+| Clone                        |        Cost |
+| ---------------------------- | ----------: |
 | Short (about 200 characters) | about $0.05 |
-| 900 characters, split in 2 | $0.22 |
-| 2500 characters, split in 4 | $0.58 |
-| 5000 characters, split in 4 | $1.07 |
+| 900 characters, split in 2   |       $0.22 |
+| 2500 characters, split in 4  |       $0.58 |
+| 5000 characters, split in 4  |       $1.07 |
 
 The measurements behind these are on [Performance](/performance/).
 
@@ -55,6 +55,24 @@ The AWS deployment (#78/#76) is designed to scale to zero when idle.
 - **S3**: ~3 GB models bucket plus samples/results with 1-day lifecycle.
 - **DynamoDB**: on-demand jobs/web-sessions tables with 24-hour TTL.
 - **SQS**: clone-jobs and job-events queues; requests are cheap at low volume.
+
+### Optional GPU clones (#73)
+
+The GPU capacity provider and ASG have a minimum and initial desired capacity
+of zero. While no clone is running there is no EC2 instance charge. A running
+`g4dn.xlarge` is about `$0.526/hour` on demand (price varies by region); the
+`g6.xlarge` and `g5.xlarge` alternatives are more expensive per hour. Model
+copy and the ECS managed-scaling idle tail add fixed cost to a cold clone, so
+GPU is only selected above the configured CPU estimate threshold or when an
+instance is already warm. Spot is not used.
+
+The current planning estimates put GPU generation near `$0.0066 per 1,000
+characters`, versus `$0.123` for Fargate CPU, but a cold GPU task also pays for
+instance start/model copy and roughly 15 minutes of scale-in tail. The default
+2,900-second CPU threshold is therefore provisional. See
+[Performance › AWS GPU estimates](/performance/#aws-gpu-estimates); actual
+per-length AWS benchmark results are still required before choosing a final
+threshold.
 
 ### Web app
 

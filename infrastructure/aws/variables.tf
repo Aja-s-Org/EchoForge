@@ -223,6 +223,102 @@ variable "voice_sample_max_bytes" {
   }
 }
 
+variable "voice_gpu_enabled" {
+  type        = bool
+  default     = false
+  description = "Create an ECS GPU capacity provider and enable cost-based GPU routing (#73). GPU remains off unless explicitly enabled."
+}
+
+variable "voice_gpu_threshold_seconds" {
+  type        = number
+  default     = 2900
+  description = "Route clones whose single-task CPU estimate exceeds this to the GPU. Initial cost-based estimate; tune after AWS benchmarks (#73)."
+
+  validation {
+    condition     = var.voice_gpu_threshold_seconds > 0
+    error_message = "voice_gpu_threshold_seconds must be positive"
+  }
+}
+
+variable "voice_gpu_startup_seconds" {
+  type        = number
+  default     = 300
+  description = "Estimated cold GPU startup and setup time; replace with benchmark results (#73)."
+
+  validation {
+    condition     = var.voice_gpu_startup_seconds > 0
+    error_message = "voice_gpu_startup_seconds must be positive"
+  }
+}
+
+variable "voice_gpu_seconds_per_char" {
+  type        = number
+  default     = 0.045
+  description = "Estimated F5-TTS generation seconds per character on the T4; replace with AWS benchmark results (#73)."
+
+  validation {
+    condition     = var.voice_gpu_seconds_per_char > 0
+    error_message = "voice_gpu_seconds_per_char must be positive"
+  }
+}
+
+variable "voice_gpu_transcribe_seconds" {
+  type        = number
+  default     = 10
+  description = "Estimated extra GPU transcription time when no sampleTranscript is supplied (#73)."
+
+  validation {
+    condition     = var.voice_gpu_transcribe_seconds > 0
+    error_message = "voice_gpu_transcribe_seconds must be positive"
+  }
+}
+
+variable "voice_gpu_max_concurrent" {
+  type        = number
+  default     = 1
+  description = "Maximum concurrent GPU clones. Each ECS GPU task reserves one physical GPU (#73)."
+
+  validation {
+    condition     = var.voice_gpu_max_concurrent >= 1 && floor(var.voice_gpu_max_concurrent) == var.voice_gpu_max_concurrent
+    error_message = "voice_gpu_max_concurrent must be a positive whole number"
+  }
+}
+
+variable "voice_gpu_scaleup_timeout_seconds" {
+  type        = number
+  default     = 600
+  description = "Seconds an ECS GPU task may remain pending before the sweep stops it and retries the job on CPU (#73)."
+
+  validation {
+    condition     = var.voice_gpu_scaleup_timeout_seconds >= 60 && var.voice_gpu_scaleup_timeout_seconds <= 900
+    error_message = "voice_gpu_scaleup_timeout_seconds must be from 60 through 900"
+  }
+}
+
+variable "voice_gpu_instance_types" {
+  type        = list(string)
+  default     = ["g4dn.xlarge", "g6.xlarge", "g5.xlarge"]
+  description = "Ordered on-demand GPU instance fallbacks for the ECS ASG (#73)."
+
+  validation {
+    condition = length(var.voice_gpu_instance_types) > 0 && length(distinct(var.voice_gpu_instance_types)) == length(var.voice_gpu_instance_types) && alltrue([
+      for instance_type in var.voice_gpu_instance_types : contains(["g4dn.xlarge", "g6.xlarge", "g5.xlarge"], instance_type)
+    ])
+    error_message = "voice_gpu_instance_types must be a non-empty, duplicate-free list of g4dn.xlarge, g6.xlarge, and/or g5.xlarge"
+  }
+}
+
+variable "voice_gpu_max_instances" {
+  type        = number
+  default     = 2
+  description = "Maximum EC2 GPU instances in the ECS capacity provider; each listed type uses 4 G/VT vCPUs (#73)."
+
+  validation {
+    condition     = var.voice_gpu_max_instances >= 1 && var.voice_gpu_max_instances <= 8 && floor(var.voice_gpu_max_instances) == var.voice_gpu_max_instances
+    error_message = "voice_gpu_max_instances must be a whole number from 1 through 8"
+  }
+}
+
 variable "api_trust_proxy_hops" {
   type        = number
   default     = 1
@@ -309,4 +405,3 @@ variable "web_session_max_creates_per_ip_per_hour" {
   default     = 20
   description = "Web sessions that may be created per IP per hour"
 }
-

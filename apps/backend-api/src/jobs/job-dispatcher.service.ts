@@ -4,6 +4,7 @@ import {
   DEFAULT_VOICE_GPU_MAX_CONCURRENT,
   DEFAULT_VOICE_JOB_MAX_CONCURRENT,
   JobStore,
+  VoiceJob,
   jobTaskCount,
 } from './job-store';
 import { JOB_STORE } from './job-store.factory';
@@ -35,7 +36,17 @@ export class JobDispatcherService {
       now,
     });
 
-    if (reservation.outcome !== 'reserved') return reservation.outcome;
+    if (reservation.outcome !== 'reserved') {
+      if (
+        reservation.outcome === 'at-cap' &&
+        reservation.job?.backend === 'gpu' &&
+        this.supportsGpuCpuFallback &&
+        (await this.fallbackGpuJob(reservation.job, 'GPU slots are full'))
+      ) {
+        return this.dispatch(jobId);
+      }
+      return reservation.outcome;
+    }
 
     try {
       const taskCount = reservation.job ? jobTaskCount(reservation.job) : 1;
@@ -51,8 +62,54 @@ export class JobDispatcherService {
       } catch (releaseError) {
         this.logger.error(`Could not release dispatch for ${jobId}: ${errorMessage(releaseError)}`);
       }
+      if (reservation.job?.backend === 'gpu' && this.supportsGpuCpuFallback) {
+        const job = await this.store.get(jobId);
+        if (
+          job &&
+          (await this.fallbackGpuJob(job, `GPU launch failed: ${errorMessage(error)}`))
+        ) {
+          return this.dispatch(jobId);
+        }
+      }
       return 'launch-failed';
     }
+  }
+
+  private get supportsGpuCpuFallback(): boolean {
+    // GCP's Vertex endpoint is a different execution path; this fallback is
+    // for the AWS ECS capacity-provider worker only.
+    return this.launcher.gpuTaskState !== undefined;
+  }
+
+  private async fallbackGpuJob(job: VoiceJob, reason: string): Promise<boolean> {
+    const config = job.metadata?.['gpuFallback'];
+    if (
+      typeof config !== 'object' ||
+      config === null ||
+      Array.isArray(config)
+    ) {
+      this.logger.error(`GPU fallback is unavailable for job ${job.id}`);
+      return false;
+    }
+    const fallback = config as Record<string, unknown>;
+    const estimatedTime = fallback['estimatedTime'];
+    if (typeof estimatedTime !== 'number' || !Number.isFinite(estimatedTime)) {
+      this.logger.error(`GPU fallback estimate is missing for job ${job.id}`);
+      return false;
+    }
+    const partTexts = Array.isArray(fallback['partTexts'])
+      ? fallback['partTexts'].filter((item): item is string => typeof item === 'string')
+      : undefined;
+    const rerouted = await this.store.rerouteQueuedJob({
+      jobId: job.id,
+      estimatedTime,
+      ...(partTexts ? { partTexts } : {}),
+      reason,
+    });
+    if (rerouted) {
+      this.logger.warn(`Falling back GPU job ${job.id} to CPU: ${reason}`);
+    }
+    return rerouted;
   }
 
   get maxConcurrent(): number {
@@ -71,7 +128,13 @@ export class JobDispatcherService {
 
   private get leaseMs(): number {
     const value = Number(process.env['VOICE_JOB_LEASE_MS']);
-    return Number.isFinite(value) && value > 0 ? value : DEFAULT_JOB_LEASE_MS;
+    const configured = Number.isFinite(value) && value > 0 ? value : DEFAULT_JOB_LEASE_MS;
+    const gpuScaleup = Number(process.env['VOICE_GPU_SCALEUP_TIMEOUT_SECONDS']);
+    const gpuLease =
+      Number.isFinite(gpuScaleup) && gpuScaleup > 0
+        ? gpuScaleup * 1000
+        : DEFAULT_JOB_LEASE_MS;
+    return Math.max(configured, gpuLease);
   }
 }
 

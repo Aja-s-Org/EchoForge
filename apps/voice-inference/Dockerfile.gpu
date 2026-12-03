@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
-# GPU image for the Vertex AI endpoint that runs long clones (#52). Same code
-# as the CPU job image, but PyTorch comes from PyPI with its CUDA libraries and
-# the entrypoint is the Vertex prediction server. Build it in Cloud Build with
-# apps/voice-inference/scripts/build-gpu-image.sh: the CUDA wheels make the
-# image several GB, too much to push over a slow upstream.
+# CUDA image for the Vertex AI endpoint (#52) and ECS GPU tasks (#73). It keeps
+# the Vertex server as the default command; the ECS GPU task definition
+# overrides it with `python -m voice_inference.worker` to run a local clone.
+# Build it with apps/voice-inference/scripts/build-gpu-image.sh: the CUDA wheels
+# make the image several GB, too much to push over a slow upstream.
 
 FROM docker.io/python:3.12-slim-bookworm
 

@@ -376,6 +376,43 @@ export class FirestoreJobStore implements JobStore {
     });
   }
 
+  async rerouteQueuedJob(input: {
+    jobId: string;
+    estimatedTime: number;
+    partTexts?: string[];
+    reason: string;
+  }): Promise<boolean> {
+    const ref = this.collection.doc(input.jobId);
+    return this.firestore.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(ref);
+      if (!snapshot.exists) return false;
+      const job = this.deserializeDocument(snapshot);
+      if (job.status !== 'queued' || job.backend !== 'gpu') return false;
+
+      const previousFallback = job.metadata?.['gpuFallback'];
+      const fallback =
+        typeof previousFallback === 'object' &&
+        previousFallback !== null &&
+        !Array.isArray(previousFallback)
+          ? (previousFallback as Record<string, unknown>)
+          : {};
+      transaction.update(
+        ref,
+        this.serializePatch({
+          backend: 'cpu',
+          estimatedTime: input.estimatedTime,
+          partTexts: input.partTexts,
+          metadata: {
+            ...(job.metadata ?? {}),
+            gpuFallback: { ...fallback, reason: input.reason, used: true },
+          },
+          updatedAt: new Date(),
+        }),
+      );
+      return true;
+    });
+  }
+
   async applyEvent(event: JobEvent): Promise<EventApplication> {
     const ref = this.collection.doc(event.jobId);
     return this.firestore.runTransaction(async (transaction) => {

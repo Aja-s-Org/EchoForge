@@ -95,6 +95,30 @@ data "aws_iam_policy_document" "ecs_api" {
   }
 
   statement {
+    sid       = "ListGpuCapacityInstances"
+    actions   = ["ecs:ListContainerInstances"]
+    resources = [aws_ecs_cluster.this.arn]
+  }
+
+  statement {
+    sid = "DescribeGpuCapacityAndTasks"
+    actions = [
+      "ecs:DescribeContainerInstances",
+      "ecs:DescribeTasks",
+    ]
+    resources = [
+      "arn:${data.aws_partition.current.partition}:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:container-instance/${aws_ecs_cluster.this.name}/*",
+      "arn:${data.aws_partition.current.partition}:ecs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:task/${aws_ecs_cluster.this.name}/*",
+    ]
+
+    condition {
+      test     = "ArnEquals"
+      variable = "ecs:cluster"
+      values   = [aws_ecs_cluster.this.arn]
+    }
+  }
+
+  statement {
     sid     = "PassTaskRoles"
     actions = ["iam:PassRole"]
     resources = [
@@ -141,6 +165,7 @@ resource "aws_ecs_task_definition" "voice_inference_cpu" {
       # ECR repositories are immutable; release workflow (#80) pushes v* tags.
       image     = "${aws_ecr_repository.images["voice-inference"].repository_url}:${var.voice_inference_image_tag}"
       essential = true
+      command   = ["python", "-m", "voice_inference.worker"]
 
       environment = [
         { name = "CLOUD_PROVIDER", value = "aws" },

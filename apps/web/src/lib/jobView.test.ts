@@ -23,6 +23,19 @@ describe('describeJob', () => {
     expect(view.bars).toEqual([{ fraction: 0.25, label: 'Generating' }]);
   });
 
+  it('prefers a newer server estimate after a GPU job falls back to CPU', () => {
+    const view = describeJob(
+      {
+        ...base,
+        status: 'generating',
+        startedAt: '2026-12-01T10:00:00.000Z',
+        estimatedTime: 1200,
+      },
+      { estimatedTime: 600, now: Date.parse('2026-12-01T10:02:00.000Z') },
+    );
+    expect(view.hint).toBe('about 18 min left');
+  });
+
   it('shows one bar per part for a split clone', () => {
     const view = describeJob({
       ...base,
