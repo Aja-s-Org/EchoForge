@@ -1,3 +1,13 @@
+## 0.1.0-alpha.10 (2026-12-03)
+
+### 🚀 Features
+
+- **ci:** pick the release's cloud with the DEPLOY_TARGET variable ([#82](https://github.com/Aja-s-Org/EchoForge/pull/82))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.9 (2026-12-03)
 
 ### 🚀 Features
