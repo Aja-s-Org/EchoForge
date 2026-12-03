@@ -1,3 +1,13 @@
+## 0.1.0-alpha.15 (2026-12-03)
+
+### 🚀 Features
+
+- **aws:** run long clones on ECS GPU with CPU fallback ([#73](https://github.com/Aja-s-Org/EchoForge/pull/73), [#99](https://github.com/Aja-s-Org/EchoForge/pull/99), [#100](https://github.com/Aja-s-Org/EchoForge/issues/100))
+
+### ❤️ Thank You
+
+- Aja Sharma
+
 ## 0.1.0-alpha.14 (2026-12-03)
 
 ### 🩹 Fixes
