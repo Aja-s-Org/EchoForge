@@ -1,3 +1,17 @@
+## 0.1.0-alpha.12 (2026-12-03)
+
+### 🚀 Features
+
+- **aws:** host the web app on S3 and CloudFront ([#79](https://github.com/Aja-s-Org/EchoForge/pull/79))
+
+### 🩹 Fixes
+
+- **aws:** fetch the Turnstile secret again when it was missing at cold start ([ae6b61a](https://github.com/Aja-s-Org/EchoForge/commit/ae6b61a))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.11 (2026-12-03)
 
 ### 🩹 Fixes
