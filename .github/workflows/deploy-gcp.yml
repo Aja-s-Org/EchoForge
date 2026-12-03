@@ -72,12 +72,14 @@ jobs:
       # the next step polls its status and links the logs instead of streaming.
       - name: start the build
         id: build
+        env:
+          TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
         run: |
           build_id="$(gcloud builds submit . --async --format='value(id)' \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --config cloudbuild.yaml \
             --service-account "projects/$GCP_PROJECT_ID/serviceAccounts/echoforge-deploy-sa@$GCP_PROJECT_ID.iam.gserviceaccount.com" \
             --gcs-source-staging-dir "gs://$GCP_PROJECT_ID-build-sources/source" \
-            --substitutions "_IMAGE_TAG=$TAG")"
+            --substitutions "_IMAGE_TAG=$TAG,_TURNSTILE_SITE_KEY=$TURNSTILE_SITE_KEY")"
           [ -n "$build_id" ] || { echo "No build ID returned" >&2; exit 1; }
           echo "id=$build_id" >> "$GITHUB_OUTPUT"
           url="https://console.cloud.google.com/cloud-build/builds;region=$GCP_REGION/$build_id?project=$GCP_PROJECT_ID"

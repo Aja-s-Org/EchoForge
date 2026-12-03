@@ -1,6 +1,19 @@
-import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+} from 'react';
 import { ApiError } from '../api/errors';
-import { ACCEPT_ATTRIBUTE, audioDuration, sampleContentType, sampleProblem } from '../lib/audio';
+import { TurnstileError } from '../api/turnstile';
+import {
+  ACCEPT_ATTRIBUTE,
+  audioDuration,
+  sampleContentType,
+  sampleProblem,
+} from '../lib/audio';
 import { formatClock, formatCount } from '../lib/format';
 import { useServices } from '../state/AppContext';
 import { titleFromScript } from '../state/jobStore';
@@ -30,13 +43,15 @@ interface ChosenFile {
 
 function sampleNote(duration: number | undefined): string | undefined {
   if (duration === undefined) return undefined;
-  if (duration < 5) return 'Under 5 seconds. A longer clip (5 to 30 s) clones more reliably.';
+  if (duration < 5)
+    return 'Under 5 seconds. A longer clip (5 to 30 s) clones more reliably.';
   if (duration > 30) return 'Only about the first 12 seconds are used.';
   return undefined;
 }
 
 /** Explains an API refusal in the words of the form. */
 export function submitError(error: unknown): string {
+  if (error instanceof TurnstileError) return error.message;
   if (!(error instanceof ApiError)) {
     return 'Could not reach EchoForge. Check your connection and try again.';
   }
@@ -46,8 +61,10 @@ export function submitError(error: unknown): string {
       : '';
     return `${error.message}${wait}`;
   }
-  if (error.status === 503) return 'Cloning is unavailable right now. Try again in a few minutes.';
-  if (error.status >= 500) return 'EchoForge hit a problem. Try again in a moment.';
+  if (error.status === 503)
+    return 'Cloning is unavailable right now. Try again in a few minutes.';
+  if (error.status >= 500)
+    return 'EchoForge hit a problem. Try again in a moment.';
   return error.message;
 }
 
@@ -59,7 +76,12 @@ export function UploadPanel({
   onStarted: (jobId: string) => void;
 }) {
   const { api, jobs } = useServices();
-  const ids = { script: useId(), lang: useId(), file: useId(), status: useId() };
+  const ids = {
+    script: useId(),
+    lang: useId(),
+    file: useId(),
+    status: useId(),
+  };
   const fileInput = useRef<HTMLInputElement>(null);
   const [chosen, setChosen] = useState<ChosenFile>();
   const [fileError, setFileError] = useState<string>();
@@ -74,7 +96,9 @@ export function UploadPanel({
     setScript(draft.script);
     setLanguage(draft.language);
     setError(undefined);
-    document.getElementById('clone-title')?.scrollIntoView?.({ behavior: 'smooth' });
+    document
+      .getElementById('clone-title')
+      ?.scrollIntoView?.({ behavior: 'smooth' });
   }, [draft]);
 
   const pick = async (file: File | undefined) => {
@@ -89,7 +113,9 @@ export function UploadPanel({
     setFileError(undefined);
     setChosen({ file });
     const duration = await audioDuration(file);
-    setChosen((current) => (current?.file === file ? { file, duration } : current));
+    setChosen((current) =>
+      current?.file === file ? { file, duration } : current
+    );
   };
 
   const onDrop = (event: DragEvent) => {
@@ -141,22 +167,34 @@ export function UploadPanel({
 
   const note = sampleNote(chosen?.duration);
   const buttonLabel =
-    phase === 'uploading' ? 'Uploading voice…' : phase === 'queuing' ? 'Starting…' : 'Start cloning';
+    phase === 'uploading'
+      ? 'Uploading voice…'
+      : phase === 'queuing'
+        ? 'Starting…'
+        : 'Start cloning';
 
   return (
     <section aria-labelledby="clone-title" className="stack-24">
       <div className="stack-8">
-        <h1 id="clone-title" className="page-title">Clone a voice</h1>
+        <h1 id="clone-title" className="page-title">
+          Clone a voice
+        </h1>
         <p className="lede">
-          Upload a short recording of the voice, then type what it should say. Long scripts are
-          split into parts and generated side by side.
+          Upload a short recording of the voice, then type what it should say.
+          Long scripts are split into parts and generated side by side.
         </p>
       </div>
 
-      <form className="panel clone-form" onSubmit={submit} aria-describedby={ids.status}>
+      <form
+        className="panel clone-form"
+        onSubmit={submit}
+        aria-describedby={ids.status}
+      >
         <div className="clone-step clone-step-voice">
           <div className="step-heading">
-            <span className="step-badge" aria-hidden="true">1</span>
+            <span className="step-badge" aria-hidden="true">
+              1
+            </span>
             <h2 className="step-title">Reference voice</h2>
           </div>
 
@@ -182,22 +220,38 @@ export function UploadPanel({
             />
             {dragging ? (
               <>
-                <div className="dropzone-icon is-live"><UploadIcon size={28} strokeWidth={1.8} /></div>
+                <div className="dropzone-icon is-live">
+                  <UploadIcon size={28} strokeWidth={1.8} />
+                </div>
                 <p className="dropzone-title">Release to use this recording</p>
               </>
             ) : chosen ? (
               <>
-                <div className="dropzone-icon"><NoteIcon size={26} /></div>
+                <div className="dropzone-icon">
+                  <NoteIcon size={26} />
+                </div>
                 <div className="stack-4 center">
-                  <p className="dropzone-title file-name" title={chosen.file.name}>{chosen.file.name}</p>
+                  <p
+                    className="dropzone-title file-name"
+                    title={chosen.file.name}
+                  >
+                    {chosen.file.name}
+                  </p>
                   <p className="dropzone-hint mono">
-                    {chosen.duration !== undefined ? formatClock(chosen.duration) : '…'} ·{' '}
-                    {(chosen.file.size / 1024 / 1024).toFixed(1)} MB
+                    {chosen.duration !== undefined
+                      ? formatClock(chosen.duration)
+                      : '…'}{' '}
+                    · {(chosen.file.size / 1024 / 1024).toFixed(1)} MB
                   </p>
                 </div>
                 {note && <p className="field-note warn">{note}</p>}
                 <div className="row-8">
-                  <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => fileInput.current?.click()}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={busy}
+                    onClick={() => fileInput.current?.click()}
+                  >
                     Choose another
                   </button>
                   <button
@@ -216,27 +270,41 @@ export function UploadPanel({
               </>
             ) : (
               <>
-                <div className="dropzone-icon"><UploadIcon size={28} strokeWidth={1.8} /></div>
+                <div className="dropzone-icon">
+                  <UploadIcon size={28} strokeWidth={1.8} />
+                </div>
                 <div className="stack-4 center">
                   <p className="dropzone-title">Drop an audio file here</p>
-                  <p className="dropzone-hint">WAV, MP3, FLAC or OGG · one speaker · 5 to 30 seconds</p>
+                  <p className="dropzone-hint">
+                    WAV, MP3, FLAC or OGG · one speaker · 5 to 30 seconds
+                  </p>
                 </div>
-                <button type="button" className="btn btn-primary" onClick={() => fileInput.current?.click()}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => fileInput.current?.click()}
+                >
                   <NoteIcon size={18} />
                   Choose audio file
                 </button>
               </>
             )}
             {fileError && (
-              <p className="field-note error" role="alert">{fileError}</p>
+              <p className="field-note error" role="alert">
+                {fileError}
+              </p>
             )}
           </div>
         </div>
 
         <div className="clone-step clone-step-script">
           <div className="step-heading">
-            <span className="step-badge" aria-hidden="true">2</span>
-            <label htmlFor={ids.script} className="step-title">What should it say?</label>
+            <span className="step-badge" aria-hidden="true">
+              2
+            </span>
+            <label htmlFor={ids.script} className="step-title">
+              What should it say?
+            </label>
           </div>
           <textarea
             id={ids.script}
@@ -249,7 +317,9 @@ export function UploadPanel({
           />
           <div className="row-between">
             <div className="row-12">
-              <label htmlFor={ids.lang} className="muted small">Language</label>
+              <label htmlFor={ids.lang} className="muted small">
+                Language
+              </label>
               <select
                 id={ids.lang}
                 className="select"
@@ -258,16 +328,23 @@ export function UploadPanel({
                 onChange={(event) => setLanguage(event.target.value)}
               >
                 {LANGUAGES.map((option) => (
-                  <option key={option.code} value={option.code}>{option.label}</option>
+                  <option key={option.code} value={option.code}>
+                    {option.label}
+                  </option>
                 ))}
               </select>
             </div>
             <span className={`mono small ${tooLong ? 'text-red' : 'subtle'}`}>
-              {formatCount(script.length)} / {formatCount(MAX_SCRIPT_CHARS)} characters
+              {formatCount(script.length)} / {formatCount(MAX_SCRIPT_CHARS)}{' '}
+              characters
             </span>
           </div>
           <div className="row-between submit-row">
-            <p id={ids.status} className={`form-status${error ? ' is-error' : ''}`} role="status">
+            <p
+              id={ids.status}
+              className={`form-status${error ? ' is-error' : ''}`}
+              role="status"
+            >
               {error ? (
                 <>
                   <AlertIcon size={16} />
@@ -282,7 +359,12 @@ export function UploadPanel({
                 </>
               )}
             </p>
-            <button type="submit" className="btn btn-primary btn-lg" disabled={!ready} aria-busy={busy}>
+            <button
+              type="submit"
+              className="btn btn-primary btn-lg"
+              disabled={!ready}
+              aria-busy={busy}
+            >
               {busy && <span className="spinner" aria-hidden="true" />}
               {buttonLabel}
             </button>

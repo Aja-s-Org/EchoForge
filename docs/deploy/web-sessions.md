@@ -36,16 +36,28 @@ Cloud Run reads `latest` when a new revision starts, so redeploy (or release) to
 
 Terraform owns the secret but never its value, so a release can't drop it. To turn Turnstile on:
 
-1. Add the value once:
+1. In Cloudflare, create a Turnstile widget in Managed mode. Its hostnames are the web app's domains (the CloudFront domain on AWS, the Firebase domain on GCP, any custom domain) plus `localhost` for testing.
+2. Add the secret key once.
+   - AWS:
 
-   ```bash
-   printf '<secret>' | gcloud secrets versions add <app_name>-turnstile-secret-key --data-file=-
-   ```
+     ```bash
+     aws secretsmanager put-secret-value --region us-west-2 \
+       --secret-id <app_name>/turnstile-secret-key --secret-string file://turnstile.txt
+     ```
 
-2. Set `turnstile_enabled = true`.
-3. Remove any `web_session_require_turnstile = false` line.
+     A running API picks the value up within five minutes.
+   - GCP:
 
-Until then, with `web_session_require_turnstile = true` (the default), the deployed API refuses to create web sessions (`503`) rather than skip the bot check.
+     ```bash
+     printf '<secret>' | gcloud secrets versions add <app_name>-turnstile-secret-key --data-file=-
+     ```
+
+     Then set `turnstile_enabled = true` and remove any `web_session_require_turnstile = false` line.
+3. Set the public site key as a repository variable, so release builds of the web app render the widget: `gh variable set TURNSTILE_SITE_KEY --body <site-key>`. The next release picks it up. Without it the web app sends no token, and the deployed API refuses every new web session.
+
+For local development, put `VITE_TURNSTILE_SITE_KEY=<site-key>` in `apps/web/.env.local`, or leave it unset when the local API doesn't require Turnstile.
+
+Until the secret is added, with `web_session_require_turnstile = true` (the default), the deployed API refuses to create web sessions (`503`) rather than skip the bot check.
 
 The alpha ran (until #62) with `web_session_require_turnstile = false` and tighter limits in `terraform.tfvars`: 1 active job per tab and 5 new sessions per IP per hour. Sessions were then issued without a bot check, and the per-IP and per-session limits plus `voice_job_max_concurrent` bounded the queue and the spend.
 

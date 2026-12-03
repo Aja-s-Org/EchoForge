@@ -18,6 +18,9 @@ substitutions:
   _REGISTRY: us-central1-docker.pkg.dev/echoforge-494507/echoforge-repo
   # The release tag. Deploy (GCP) and the manual deploy both set it.
   _IMAGE_TAG: ''
+  # Public Turnstile site key for the web app (#62). Deploy (GCP) sets it from
+  # the TURNSTILE_SITE_KEY repository variable; empty builds without the widget.
+  _TURNSTILE_SITE_KEY: ''
 
 options:
   machineType: E2_HIGHCPU_8
@@ -63,6 +66,7 @@ steps:
     env:
       - HUSKY=0
       - PIP_BREAK_SYSTEM_PACKAGES=1
+      - VITE_TURNSTILE_SITE_KEY=$_TURNSTILE_SITE_KEY
 
   - id: image-backend-api
     name: gcr.io/cloud-builders/docker
