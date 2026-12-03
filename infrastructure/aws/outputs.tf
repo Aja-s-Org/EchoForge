@@ -159,7 +159,7 @@ output "api_function_name" {
 }
 
 output "api_function_url" {
-  description = "Public Function URL for the backend API (#78)"
+  description = "Lambda Function URL origin; direct HTTP requests are rejected by CloudFront origin verification. Use web_url for API clients (#79)"
   value       = aws_lambda_function_url.api.function_url
 }
 

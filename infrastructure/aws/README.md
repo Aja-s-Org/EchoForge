@@ -33,7 +33,7 @@ The old starter configuration (default VPC, one always-on ECS service, port
 | `aws_iam_role.ecs_task` / `ecs_task_execution`                  | Worker task/execution roles with storage, DynamoDB and queue access (#76)                                                  |
 | `aws_iam_policy.ecs_api`                                        | API permission to RunTask/StopTask clone tasks (#76, #78)                                                                  |
 | `aws_lambda_function.api`                                       | Backend API Lambda (HTTP Function URL + SQS/sweep handlers) (#78)                                                          |
-| `aws_lambda_function_url.api`                                   | Public HTTPS Function URL for the API (#78)                                                                                |
+| `aws_lambda_function_url.api`                                   | HTTPS API origin; direct HTTP requests are rejected, use `web_url` (#79)                                                   |
 | `aws_secretsmanager_secret.*`                                   | Web-session signing key, API keys, Turnstile secret (#78)                                                                  |
 | `aws_iam_role.api_lambda`                                       | API Lambda execution role with least-privilege storage/queue/DynamoDB/ECS/secrets access (#78)                             |
 | `aws_s3_bucket.web`                                             | Private bucket for `dist/apps/web`, readable only by CloudFront through OAC ([Web app](#web-app))                          |
@@ -221,7 +221,7 @@ The backend API runs as a single Node.js Lambda behind a Function URL (HTTPS, sc
 
 Secrets are managed in Secrets Manager: `web-session-signing-key` and `api-keys` have Terraform-managed initial versions (sensitive outputs/state, like GCP), and `turnstile-secret-key` is created empty for out-of-band rotation. To turn on Turnstile, add a version with `aws secretsmanager put-secret-value --secret-id echoforge/turnstile-secret-key --secret-string file://turnstile.txt` (a file keeps the key out of shell history); the API reads it on its next cold start, with no Terraform change. With `web_session_require_turnstile=true` (default), web sessions are refused until configured.
 
-Key Terraform vars: `backend_api_image_tag` (required, immutable ECR tag), `api_lambda_timeout_seconds` (<= `clone_jobs_retry_seconds`), `api_lambda_memory_mb`, `api_trust_proxy_hops` (`2` in `terraform.tfvars` because CloudFront is in front; `1` for a direct Function URL), `voice_sample_max_bytes`, and web-session limit vars. Outputs: `api_function_url`, `api_function_name`, `service_api_key` (sensitive), `api_secret_arns`, `web_bucket_name`, `web_distribution_id`, `web_distribution_domain_name`, `web_url`.
+Key Terraform vars: `backend_api_image_tag` (required, immutable ECR tag), `api_lambda_timeout_seconds` (<= `clone_jobs_retry_seconds`), `api_lambda_memory_mb`, `api_trust_proxy_hops` (`2` in `terraform.tfvars` because CloudFront is in front; `1` for a direct Function URL), `voice_sample_max_bytes`, and web-session limit vars. Outputs: `api_function_url` (origin only; direct HTTP requests are rejected), `api_function_name`, `service_api_key` (sensitive), `api_secret_arns`, `web_bucket_name`, `web_distribution_id`, `web_distribution_domain_name`, `web_url` (use this as the API base URL for clients).
 
 ## Web app
 
@@ -268,7 +268,7 @@ find dist/apps/web/assets -type f | sed 's#^dist/apps/web/##' | sort -u > "$CUR"
 aws s3 sync dist/apps/web/assets "s3://$BUCKET/assets" \
   --cache-control "public, max-age=31536000, immutable"
 aws s3 sync dist/apps/web "s3://$BUCKET" --delete \
-  --exclude "assets/*" --cache-control "no-cache"
+  --exclude "assets/*" --exclude "$MANIFEST" --cache-control "no-cache"
 KEEP="$(mktemp)"
 cat "$OLD" "$CUR" | sort -u > "$KEEP"
 aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "assets/" \

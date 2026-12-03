@@ -314,6 +314,7 @@ jobs:
           # after assets so a fresh page load only sees chunks that exist.
           aws s3 sync dist/apps/web "s3://$bucket" --delete \
             --exclude "assets/*" \
+            --exclude "$manifest_key" \
             --cache-control "no-cache"
 
           keep_assets="$(mktemp)"
