@@ -3,6 +3,8 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import serverlessExpress from '@codegenie/serverless-express';
 import type { Callback, Context, Handler } from 'aws-lambda';
+
+const noCallback: Callback = () => undefined;
 import { AppModule } from './app/app.module';
 import { getTrustProxyHops } from './config/trust-proxy.config';
 import { JobDispatcherService } from './jobs/job-dispatcher.service';
@@ -85,11 +87,10 @@ function isHttpEvent(event: unknown): boolean {
   );
 }
 
-export async function handler(
-  event: unknown,
-  context: Context,
-  callback: Callback,
-): Promise<unknown> {
+// Two parameters only: the Node.js 24 Lambda runtime refuses to load a handler
+// declared with a third (callback) parameter. serverless-express resolves its
+// promise in its default PROMISE mode and never calls the callback.
+export async function handler(event: unknown, context: Context): Promise<unknown> {
   runtime ??= createRuntime().catch((error) => {
     runtime = undefined;
     throw error;
@@ -101,7 +102,7 @@ export async function handler(
   }
 
   if (isHttpEvent(event)) {
-    return http(event, context, callback);
+    return http(event, context, noCallback);
   }
 
   throw new Error('Unsupported Lambda event');
