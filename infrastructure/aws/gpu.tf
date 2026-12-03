@@ -88,9 +88,11 @@ resource "aws_launch_template" "ecs_gpu" {
   )
 
   metadata_options {
-    http_endpoint               = "enabled"
-    http_tokens                 = "required"
-    http_put_response_hop_limit = 2
+    http_endpoint = "enabled"
+    http_tokens   = "required"
+    # Bridge-mode containers share the host network. Keep the hop limit at 1
+    # so they cannot reach IMDS and read the container-instance role credentials.
+    http_put_response_hop_limit = 1
   }
 
   tag_specifications {
