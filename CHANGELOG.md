@@ -1,3 +1,15 @@
+## 0.1.0-alpha.14 (2026-12-03)
+
+### 🩹 Fixes
+
+- **aws:** harden CloudFront web deploy and origin access ([#79](https://github.com/Aja-s-Org/EchoForge/pull/79))
+- **aws:** harden CloudFront origin check ([#79](https://github.com/Aja-s-Org/EchoForge/pull/79))
+- **aws:** prune assets from release manifests ([#79](https://github.com/Aja-s-Org/EchoForge/pull/79))
+
+### ❤️ Thank You
+
+- Aja
+
 ## Unreleased
 
 ### ⚠️ Breaking changes
