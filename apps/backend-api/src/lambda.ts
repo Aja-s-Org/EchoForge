@@ -1,3 +1,4 @@
+import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import serverlessExpress from '@codegenie/serverless-express';
@@ -12,39 +13,63 @@ import { isSqsEvent, isSweepEvent, QueueEventHandler } from './jobs/queue-event-
 /**
  * Lambda handler for AWS (#75/#78): SQS clone-jobs/job-events, EventBridge
  * sweep, and HTTP requests via Function URL / API Gateway HTTP API.
- * The Nest app is created once per execution environment and reused.
+ * A single Nest app is created once per execution environment and reused.
  */
-let httpServer: Promise<Handler> | undefined;
-let queueHandler: Promise<QueueEventHandler> | undefined;
+let runtime: Promise<{ http: Handler; queue: QueueEventHandler }> | undefined;
+let secretsLoaded: Promise<void> | undefined;
 
-async function createHttpServer(): Promise<Handler> {
+async function loadSecretsFromManager(): Promise<void> {
+  const secretEnvVars = [
+    ['WEB_SESSION_SIGNING_KEY_SECRET_ARN', 'WEB_SESSION_SIGNING_KEY', true],
+    ['ECHOFORGE_API_KEYS_SECRET_ARN', 'ECHOFORGE_API_KEYS', true],
+    ['TURNSTILE_SECRET_KEY_SECRET_ARN', 'TURNSTILE_SECRET_KEY', false],
+  ] as const;
+
+  const targets = secretEnvVars.filter(([arnEnv]) => process.env[arnEnv]);
+  if (targets.length === 0) return;
+
+  const client = new SecretsManagerClient({});
+  await Promise.all(
+    targets.map(async ([arnEnv, valueEnv, required]) => {
+      const secretId = process.env[arnEnv]!;
+      try {
+        const response = await client.send(new GetSecretValueCommand({ SecretId: secretId }));
+        process.env[valueEnv] = response.SecretString ?? '';
+      } catch (error) {
+        if (required) throw error;
+        // Turnstile secret may be unset before first out-of-band version.
+        process.env[valueEnv] = process.env[valueEnv] ?? '';
+      }
+    }),
+  );
+}
+
+async function createRuntime(): Promise<{ http: Handler; queue: QueueEventHandler }> {
+  secretsLoaded ??= loadSecretsFromManager().catch((error) => {
+    secretsLoaded = undefined;
+    throw error;
+  });
+  await secretsLoaded;
+
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: ['error', 'warn', 'log'],
   });
   app.set('trust proxy', getTrustProxyHops());
   app.setGlobalPrefix('api');
   await app.init();
-  return serverlessExpress({ app: app.getHttpAdapter().getInstance() });
-}
 
-async function createQueueHandler(): Promise<QueueEventHandler> {
-  // Reuse the HTTP app's container when it exists; otherwise boot a standalone
-  // context for queue-only invocations.
-  if (httpServer) {
-    const server = (await httpServer) as unknown as { app?: NestExpressApplication };
-    // serverless-express does not expose the Nest app; boot a dedicated context.
-  }
-  const app = await NestFactory.createApplicationContext(AppModule, {
-    logger: ['error', 'warn', 'log'],
-  });
   const dispatcher = app.get(JobDispatcherService);
   const events = app.get(JobEventsService);
   const sweep = app.get(JobSweepService);
-  return new QueueEventHandler({
-    dispatch: (jobId) => dispatcher.dispatch(jobId),
-    handleEvent: (event) => events.handle(event),
-    sweep: () => sweep.run(),
-  });
+
+  return {
+    http: serverlessExpress({ app: app.getHttpAdapter().getInstance() }),
+    queue: new QueueEventHandler({
+      dispatch: (jobId) => dispatcher.dispatch(jobId),
+      handleEvent: (event) => events.handle(event),
+      sweep: () => sweep.run(),
+    }),
+  };
 }
 
 function isHttpEvent(event: unknown): boolean {
@@ -65,20 +90,18 @@ export async function handler(
   context: Context,
   callback: Callback,
 ): Promise<unknown> {
+  runtime ??= createRuntime().catch((error) => {
+    runtime = undefined;
+    throw error;
+  });
+  const { http, queue } = await runtime;
+
   if (isSqsEvent(event) || isSweepEvent(event)) {
-    queueHandler ??= createQueueHandler().catch((error) => {
-      queueHandler = undefined;
-      throw error;
-    });
-    return (await queueHandler).handle(event);
+    return queue.handle(event);
   }
 
   if (isHttpEvent(event)) {
-    httpServer ??= createHttpServer().catch((error) => {
-      httpServer = undefined;
-      throw error;
-    });
-    return (await httpServer)(event, context, callback);
+    return http(event, context, callback);
   }
 
   throw new Error('Unsupported Lambda event');

@@ -56,6 +56,6 @@ The AWS deployment (#78/#76) is designed to scale to zero when idle.
 - **DynamoDB**: on-demand jobs/web-sessions tables with 24-hour TTL.
 - **SQS**: clone-jobs and job-events queues; requests are cheap at low volume.
 
-### Idle cost (measured/expected)
+### Idle cost (expected)
 
-With no traffic and no running clone tasks, expected fixed monthly costs are dominated by Secrets Manager (~$1.20/month for 3 secrets) and small S3/ECR/CloudWatch/DynamoDB storage/request minimums. Lambda, Fargate, Function URL, SQS, and Scheduler incur near-zero cost when unused. Verify in AWS Cost Explorer by filtering to tagged `echoforge` resources after deployment.
+With no traffic and no running clone tasks, expected fixed monthly costs are dominated by Secrets Manager (~$1.20/month for 3 secrets) and small S3/ECR/CloudWatch/DynamoDB storage/request minimums. Lambda, Fargate, Function URL, SQS, and Scheduler incur near-zero cost when unused. Verify in AWS Cost Explorer by filtering to tagged `echoforge` resources after deployment. A real idle-cost measurement should be recorded after the first AWS deployment.

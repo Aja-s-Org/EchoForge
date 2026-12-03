@@ -214,7 +214,7 @@ The backend API runs as a single Node.js Lambda behind a Function URL (HTTPS, sc
 
 Secrets are managed in Secrets Manager: `web-session-signing-key` and `api-keys` have Terraform-managed initial versions (sensitive outputs/state, like GCP), and `turnstile-secret-key` is created empty for out-of-band rotation. `TURNSTILE_SECRET_KEY` can also be supplied via `turnstile_secret_key` tfvar; with `web_session_require_turnstile=true` (default), web sessions are refused until configured.
 
-Key Terraform vars: `backend_api_image_tag` (required, immutable ECR tag), `api_lambda_timeout_seconds` (<= `clone_jobs_retry_seconds`), `api_lambda_memory_mb`, `api_trust_proxy_hops` (default 2 for CloudFront -> Function URL path), `voice_sample_max_bytes`, and web-session limit vars. Outputs: `api_function_url`, `api_function_name`, `service_api_key` (sensitive), `api_secret_arns`.
+Key Terraform vars: `backend_api_image_tag` (required, immutable ECR tag), `api_lambda_timeout_seconds` (<= `clone_jobs_retry_seconds`), `api_lambda_memory_mb`, `api_trust_proxy_hops` (default 1 for direct Function URL; set 2 when CloudFront #79 is added), `voice_sample_max_bytes`, and web-session limit vars. Outputs: `api_function_url`, `api_function_name`, `service_api_key` (sensitive), `api_secret_arns`.
 
 ## Teardown
 

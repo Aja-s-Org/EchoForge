@@ -225,8 +225,8 @@ variable "voice_sample_max_bytes" {
 
 variable "api_trust_proxy_hops" {
   type        = number
-  default     = 2
-  description = "Trusted proxy hops for X-Forwarded-For. 2 for CloudFront -> Function URL path (#79); adjust if the front door changes."
+  default     = 1
+  description = "Trusted proxy hops for X-Forwarded-For. 1 for direct Function URL; set to 2 when CloudFront (#79) is in front."
 
   validation {
     condition     = var.api_trust_proxy_hops >= 0 && var.api_trust_proxy_hops <= 10
