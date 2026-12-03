@@ -1,15 +1,59 @@
 # Web hosting
 
-The [web app](/components/web-app) is served by Firebase Hosting at `https://<project>.web.app` (`terraform output web_url`).
+The [web app](/components/web-app) is static files. Both deployments serve the
+same `dist/apps/web` build and forward `/api/**` to the API on the same origin,
+so the page and the API share one origin and browser API calls need no CORS.
+
+## Google Cloud (Firebase Hosting)
+
+The web app is served by Firebase Hosting at `https://<project>.web.app`
+(`terraform output web_url`).
 
 - `hosting.tf` enables the Firebase APIs, adds Firebase to the project and creates the default Hosting site.
 - The release build's `deploy-web` step uploads `dist/apps/web` with `firebase deploy`, after `terraform apply`.
-- `firebase.json` at the repository root rewrites `/api/**` to the `echoforge-api` Cloud Run service. The page and the API share one origin, so API calls need no CORS.
+- `firebase.json` at the repository root rewrites `/api/**` to the `echoforge-api` Cloud Run service.
 
-## Settings that follow from the rewrite
+### Settings that follow from the rewrite
 
 - **`api_trust_proxy_hops = 2`.** The rewrite adds a proxy in front of Cloud Run. Without this, every visitor would share the Firebase proxy's address for the per-IP session limit. A caller going straight to the `run.app` URL can then put one made-up address in `X-Forwarded-For`; Turnstile (#62) is the real defence against that.
 - **`cors_origins` lists both Hosting domains**, because the browser uploads samples straight to the bucket.
+
+## AWS (S3 and CloudFront)
+
+`web.tf` creates a private S3 bucket for `dist/apps/web` and serves it through
+CloudFront with Origin Access Control. `terraform output web_url` is the
+CloudFront domain, or the custom domain when `web_custom_domain` is set.
+
+- **`/api/*`** is an ordered CloudFront behaviour to the API Function URL. It
+  forwards every method and header except `Host`, and disables caching.
+- **`/assets/*`** is cached for a year and marked immutable, because Vite
+  hashes those file names.
+- **Everything else** (`index.html`) is fetched from S3 on each request. A
+  CloudFront Function rewrites paths without a file extension to `index.html`,
+  so client routes fall back to the app without turning API 403/404 responses
+  into HTML.
+- **Security headers** come from a CloudFront response headers policy:
+  `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
+  `Referrer-Policy: strict-origin-when-cross-origin`.
+- The release workflow builds the app, runs `aws s3 sync` after `terraform apply`,
+  and then invalidates `/*`.
+
+### Settings that follow from the CloudFront hop
+
+- **`api_trust_proxy_hops = 2`.** CloudFront and the Function URL add two
+  proxies in front of the Lambda. A caller going straight to the Function URL
+  can still put one made-up address in `X-Forwarded-For`; Turnstile (#62) is
+  the real defence against that. This is set in `terraform.tfvars`.
+- **`cors_origins`** only needs extra origins such as the dev server. Terraform
+  adds the CloudFront domain and any custom web domain to the samples bucket's
+  CORS rule automatically, because uploads go straight to S3.
+
+### Custom domain
+
+Set `web_custom_domain` and either an issued `web_certificate_arn` in
+`us-east-1` or a `web_hosted_zone_id` so Terraform can create and validate the
+certificate and the alias records. See
+[AWS › Web app](https://github.com/Aja-s-Org/EchoForge/blob/main/infrastructure/aws/README.md#web-app).
 
 ## Redeploy only the site
 
@@ -17,5 +61,22 @@ From a checkout of a release tag:
 
 ```bash
 npx nx build web
+```
+
+On Google Cloud:
+
+```bash
 npx firebase-tools deploy --only hosting --project <project>
+```
+
+On AWS:
+
+```bash
+BUCKET="$(terraform -chdir=infrastructure/aws output -raw web_bucket_name)"
+DIST="$(terraform -chdir=infrastructure/aws output -raw web_distribution_id)"
+aws s3 sync dist/apps/web/assets "s3://$BUCKET/assets" --delete \
+  --cache-control "public, max-age=31536000, immutable"
+aws s3 sync dist/apps/web "s3://$BUCKET" --delete \
+  --exclude "assets/*" --cache-control "no-cache"
+aws cloudfront create-invalidation --distribution-id "$DIST" --paths '/*'
 ```

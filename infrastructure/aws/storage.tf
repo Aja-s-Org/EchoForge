@@ -144,12 +144,13 @@ resource "aws_s3_bucket_lifecycle_configuration" "models" {
 }
 
 # Browsers upload with a multipart POST form and download results with a plain
-# GET, both straight to the bucket.
+# GET, both straight to the bucket. The CloudFront domain (and any custom web
+# domain) is the page's origin, so add it to cors_origins (#79).
 resource "aws_s3_bucket_cors_configuration" "samples" {
   bucket = aws_s3_bucket.samples.id
 
   cors_rule {
-    allowed_origins = var.cors_origins
+    allowed_origins = distinct(concat(var.cors_origins, local.web_viewer_origins))
     allowed_methods = ["POST", "GET"]
     allowed_headers = ["Content-Type"]
     max_age_seconds = 3600

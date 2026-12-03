@@ -18,7 +18,7 @@ The old starter configuration (default VPC, one always-on ECS service, port
 | `aws_iam_role.deploy` | Deploy role limited to this repository's release tags (#80) |
 | `aws_budgets_budget.monthly` | Account-wide budget with email alerts |
 | `aws_cloudwatch_log_group.this` | API and worker log groups with 14-day retention |
-| `aws_s3_bucket.samples` | Uploaded samples and generated audio, deleted after 1 day; CORS for `cors_origins` ([Storage](#storage)) |
+| `aws_s3_bucket.samples` | Uploaded samples and generated audio, deleted after 1 day; CORS for the web origins ([Storage](#storage)) |
 | `aws_s3_bucket.models` | Model files the clone worker copies at startup (`model_bucket_uri`) |
 | `aws_dynamodb_table.voice_jobs` | One item per clone job, including split parts; on-demand billing, 24-hour TTL |
 | `aws_dynamodb_table.web_sessions` | Browser-tab session records used by the per-IP creation limit; on-demand billing, TTL |
@@ -36,9 +36,13 @@ The old starter configuration (default VPC, one always-on ECS service, port
 | `aws_lambda_function_url.api` | Public HTTPS Function URL for the API (#78) |
 | `aws_secretsmanager_secret.*` | Web-session signing key, API keys, Turnstile secret (#78) |
 | `aws_iam_role.api_lambda` | API Lambda execution role with least-privilege storage/queue/DynamoDB/ECS/secrets access (#78) |
+| `aws_s3_bucket.web` | Private bucket for `dist/apps/web`, readable only by CloudFront through OAC ([Web app](#web-app)) |
+| `aws_cloudfront_distribution.web` | Serves the site, forwards `/api/*` to the Function URL, SPA fallback and security headers (#79) |
+| `aws_cloudfront_function.web_spa` | Rewrites client-side routes without a file extension to `index.html` (#79) |
+| `aws_cloudfront_response_headers_policy.web`, `.web_assets` | `nosniff`, `DENY` framing, referrer policy and a one-year asset cache (#79) |
+| `aws_acm_certificate.web` (optional) | Validated `us-east-1` certificate for `web_custom_domain` (#79) |
 
-Deliberately not here yet: the GPU ECS task configuration (#73),
-CloudFront (#79), and the release workflow (#80).
+Deliberately not here yet: the GPU ECS task configuration (#73).
 
 ## Region
 
@@ -142,8 +146,10 @@ with a 15-minute presigned GET. The API only signs.
 - **Retention:** everything in the samples bucket (`uploads/`, `voice_samples/`,
   `voice_results/`) expires after 1 day. S3 applies lifecycle rules
   asynchronously, so an object can outlive that by up to about a day.
-- **CORS:** `cors_origins` lists the browser origins (default
-  `http://localhost:4200`). Add the CloudFront domain once #79 hosts the web app.
+- **CORS:** `cors_origins` lists extra browser origins (default
+  `http://localhost:4200`, for the dev server). The CloudFront domain and any
+  custom web domain are added automatically, because the browser uploads
+  straight to this bucket from the page (#79).
 - **Access:** both buckets block public access, are encrypted (SSE-S3) and
   refuse plain HTTP. The API and worker roles get `storage_policy_arns`.
 - **Models:** stage the pinned files once, with your admin profile:
@@ -215,7 +221,55 @@ The backend API runs as a single Node.js Lambda behind a Function URL (HTTPS, sc
 
 Secrets are managed in Secrets Manager: `web-session-signing-key` and `api-keys` have Terraform-managed initial versions (sensitive outputs/state, like GCP), and `turnstile-secret-key` is created empty for out-of-band rotation. To turn on Turnstile, add a version with `aws secretsmanager put-secret-value --secret-id echoforge/turnstile-secret-key --secret-string file://turnstile.txt` (a file keeps the key out of shell history); the API reads it on its next cold start, with no Terraform change. With `web_session_require_turnstile=true` (default), web sessions are refused until configured.
 
-Key Terraform vars: `backend_api_image_tag` (required, immutable ECR tag), `api_lambda_timeout_seconds` (<= `clone_jobs_retry_seconds`), `api_lambda_memory_mb`, `api_trust_proxy_hops` (default 1 for direct Function URL; set 2 when CloudFront #79 is added), `voice_sample_max_bytes`, and web-session limit vars. Outputs: `api_function_url`, `api_function_name`, `service_api_key` (sensitive), `api_secret_arns`.
+Key Terraform vars: `backend_api_image_tag` (required, immutable ECR tag), `api_lambda_timeout_seconds` (<= `clone_jobs_retry_seconds`), `api_lambda_memory_mb`, `api_trust_proxy_hops` (`2` in `terraform.tfvars` because CloudFront is in front; `1` for a direct Function URL), `voice_sample_max_bytes`, and web-session limit vars. Outputs: `api_function_url`, `api_function_name`, `service_api_key` (sensitive), `api_secret_arns`, `web_bucket_name`, `web_distribution_id`, `web_distribution_domain_name`, `web_url`.
+
+## Web app
+
+The web build (`dist/apps/web`) is uploaded to `web_bucket_name`, a private S3
+bucket that only the CloudFront distribution can read through Origin Access
+Control. `web_url` is either the `*.cloudfront.net` domain or
+`https://<web_custom_domain>`.
+
+- The default behaviour serves `index.html` from S3 and is not cached. A
+  CloudFront Function rewrites any path without a file extension to
+  `/index.html`, so client routes work without a distribution-wide error
+  response that would also rewrite API errors.
+- `/assets/*` is cached for a year with an immutable `Cache-Control`, because
+  Vite hashes those files.
+- `/api/*` goes to the API Function URL with caching disabled and the
+  `Managed-AllViewerExceptHostHeader` origin request policy, so the page and the
+  API share one origin.
+- A response headers policy adds `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`
+  and `Cache-Control: no-cache` for the HTML, matching `firebase.json`.
+
+The release workflow builds the app, syncs it after `terraform apply`, and
+invalidates `/*`. To upload only a site build:
+
+```bash
+BUCKET="$(terraform -chdir=infrastructure/aws output -raw web_bucket_name)"
+DIST="$(terraform -chdir=infrastructure/aws output -raw web_distribution_id)"
+aws s3 sync dist/apps/web/assets "s3://$BUCKET/assets" --delete \
+  --cache-control "public, max-age=31536000, immutable"
+aws s3 sync dist/apps/web "s3://$BUCKET" --delete \
+  --exclude "assets/*" --cache-control "no-cache"
+aws cloudfront create-invalidation --distribution-id "$DIST" --paths '/*'
+```
+
+### Custom domain
+
+Leave `web_custom_domain` empty to use the CloudFront domain. To use your own:
+
+1. Set `web_custom_domain = "app.example.com"`.
+2. Either set `web_certificate_arn` to an **issued** ACM certificate in
+   **us-east-1**, or set `web_hosted_zone_id` and let Terraform create and
+   DNS-validate the certificate. The zone must hold the domain's DNS.
+3. If `web_hosted_zone_id` is set, Terraform also creates the A and AAAA alias
+   records. Otherwise, point a CNAME at
+   `terraform output -raw web_distribution_domain_name`.
+
+`web_price_class` defaults to `PriceClass_100` (North America and Europe); use
+`PriceClass_200` or `PriceClass_All` for other regions.
 
 ## Teardown
 

@@ -32,7 +32,7 @@ Response:
 - It lasts `WEB_SESSION_TTL_SECONDS`, 12 hours by default.
 - `maxExp` is fixed when the session is created, `WEB_SESSION_MAX_AGE_SECONDS` later (7 days by default).
 
-Per-IP limits read the client address from `X-Forwarded-For`, skipping the `TRUST_PROXY_HOPS` proxies nearest the API: 1 for Cloud Run alone, 2 behind a Firebase Hosting rewrite.
+Per-IP limits read the client address from `X-Forwarded-For`, skipping the `TRUST_PROXY_HOPS` proxies nearest the API: 1 for Cloud Run alone, 2 behind a Firebase Hosting rewrite or CloudFront -> Function URL.
 
 ## 2. Refresh the token
 

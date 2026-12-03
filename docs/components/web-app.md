@@ -11,11 +11,11 @@ npx nx test web
 npx nx build web          # → dist/apps/web
 ```
 
-Port 4200 is the origin the samples bucket's CORS rule allows by default (`cors_origins` in `infrastructure/gcp/variables.tf`), because the browser uploads samples straight to storage.
+Port 4200 is the origin the samples bucket's CORS rule allows by default (`cors_origins`, `http://localhost:4200`, in both deployments), because the browser uploads samples straight to storage.
 
 ## How it works
 
-- **Only relative `/api` paths.** The dev server proxies them. In production the static host forwards them to the API: a [Firebase Hosting rewrite](/deploy/hosting) on Google Cloud, or a CloudFront behaviour on AWS (not set up yet). The browser never holds an API key.
+- **Only relative `/api` paths.** The dev server proxies them. In production the static host forwards them to the API: a [Firebase Hosting rewrite](/deploy/hosting) on Google Cloud, or a CloudFront `/api/*` behaviour on AWS. The browser never holds an API key.
 - **A session per tab.** The first API call creates a [web session](/api/web-sessions). The token is kept in sessionStorage under `echoforge.session`, refreshed a minute before it expires, and refreshed once more if a call returns `401`. If the refresh is refused, a new session starts, and jobs from the old one show as "No longer available".
 - **A job list per tab.** Jobs this tab started are kept in sessionStorage under `echoforge.jobs`: ID, title, voice file name, script, language and estimate. A reload keeps them, closing the tab clears them, and a new tab starts empty.
 - **Upload.** `POST /voice/request-upload`, then a direct `PUT` (GCS) or multipart `POST` (S3) to storage with exactly the signed headers or fields, then `POST /voice/clone`. Files are checked first against the API's rules: WAV, MP3, FLAC or OGG, at most 50 MB.
@@ -25,6 +25,5 @@ Port 4200 is the origin the samples bucket's CORS rule allows by default (`cors_
 
 ## Not done yet
 
-- Hosting on AWS (CloudFront).
 - Cloudflare Turnstile (#62). The client already sends a `turnstileToken` when given one.
 - Recording from the microphone, which the wireframes show. Browsers record WebM/Opus, which the API doesn't accept yet.

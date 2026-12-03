@@ -7,8 +7,10 @@ name: Deploy (AWS)
 #   1. builds and pushes the backend-api, voice-inference and voice-inference-gpu
 #      images to ECR, tagged with the release (skipped for a tag already in ECR:
 #      the repositories are immutable);
-#   2. stages model files when models.json points at a new bucket prefix;
-#   3. runs terraform plan and apply in infrastructure/aws with the image tags.
+#   2. builds the web app (dist/apps/web) for the S3 upload after apply;
+#   3. stages model files when models.json points at a new bucket prefix;
+#   4. runs terraform plan and apply in infrastructure/aws with the image tags,
+#      then syncs the web build to S3 and invalidates CloudFront (#79).
 # Any failure stops before apply, so the previous release keeps running.
 #
 # AWS access is the deploy role through GitHub OIDC; no AWS keys are stored in
@@ -21,7 +23,7 @@ name: Deploy (AWS)
 #
 # Roll back: Actions > Deploy (AWS) > Run workflow, and pick the older release
 # tag under "Use workflow from". Its images already exist, so only its
-# Terraform is applied.
+# Terraform is applied and its web build uploaded.
 on:
   push:
     tags:
@@ -162,15 +164,44 @@ jobs:
           cache-from: ${{ steps.previous.outputs.ref && format('type=registry,ref={0}', steps.previous.outputs.ref) || '' }}
           cache-to: type=inline
 
+  web:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .github/workflows/.node-version
+          cache: 'npm'
+      - name: install
+        env:
+          HUSKY: 0
+        run: npm ci --no-audit --no-fund
+      - name: build web
+        env:
+          HUSKY: 0
+        run: npx nx build web --skip-nx-cache
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: dist/apps/web
+          if-no-files-found: error
+          retention-days: 1
+
   models:
     needs: release
     uses: ./.github/workflows/stage-models-aws.yml
     secrets: inherit
 
   deploy:
-    needs: [release, images, models]
+    needs: [release, images, web, models]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A first apply may wait for a new CloudFront distribution and, if a custom
+    # domain is configured, ACM DNS validation.
+    timeout-minutes: 60
     env:
       TAG: ${{ needs.release.outputs.tag }}
       TF_IN_AUTOMATION: 'true'
@@ -182,6 +213,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: dist/apps/web
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
@@ -240,4 +275,25 @@ jobs:
       - name: terraform apply
         if: ${{ !startsWith(env.PLAN_SUMMARY, 'No changes') }}
         run: terraform apply -no-color tfplan
-      # Web hosting (#79) adds the site upload here, after the apply.
+      # The build lives at the workspace root, not in infrastructure/aws.
+      - name: upload web app
+        working-directory: ${{ github.workspace }}
+        run: |
+          test -f dist/apps/web/index.html
+          test -d dist/apps/web/assets
+          bucket="$(terraform -chdir=infrastructure/aws output -raw web_bucket_name)"
+          distribution="$(terraform -chdir=infrastructure/aws output -raw web_distribution_id)"
+
+          # Vite hashes /assets/*, so they can be cached forever; deleting
+          # before upload also removes files from older releases.
+          aws s3 sync dist/apps/web/assets "s3://$bucket/assets" --delete \
+            --cache-control "public, max-age=31536000, immutable"
+
+          # index.html and other unhashed files must be revalidated. Excluding
+          # assets keeps the first sync's objects out of --delete.
+          aws s3 sync dist/apps/web "s3://$bucket" --delete \
+            --exclude "assets/*" \
+            --cache-control "no-cache"
+
+          aws cloudfront create-invalidation \
+            --distribution-id "$distribution" --paths '/*'
