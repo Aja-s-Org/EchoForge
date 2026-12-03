@@ -46,12 +46,12 @@ The API reads plain environment variables. It uses no cloud-specific secret SDK:
 | `DYNAMODB_TABLE`                                                                       | `echoforge-voice-jobs`                                                         | DynamoDB jobs table                                                                                                                               |
 | `DYNAMODB_WEB_SESSIONS_TABLE`                                                          | `echoforge-web-sessions`                                                       | DynamoDB web-session table                                                                                                                        |
 | `DYNAMODB_ENDPOINT`                                                                    | none                                                                           | DynamoDB Local only, for example `http://127.0.0.1:8000`                                                                                          |
-| `VOICE_JOB_LAUNCHER`                                                                   | `gcp` when `CLOUD_PROVIDER=gcp`, `ecs` when `CLOUD_PROVIDER=aws`, else `local` | `local` runs inference in-process through `VOICE_INFERENCE_URL`; `ecs` launches Fargate clone tasks                                               |
+| `VOICE_JOB_LAUNCHER`                                                                   | `gcp` when `CLOUD_PROVIDER=gcp`, `ecs` when `CLOUD_PROVIDER=aws`, else `local` | `local` runs inference in-process through `VOICE_INFERENCE_URL`; `ecs` launches CPU Fargate or optional EC2 GPU tasks                             |
 | `CLONE_JOBS_TOPIC`                                                                     | none                                                                           | Pub/Sub topic that jobs are queued on                                                                                                             |
 | `CLONE_JOBS_QUEUE_URL`                                                                 | none                                                                           | SQS queue that jobs are queued on when `CLOUD_PROVIDER=aws` (`terraform output job_queue_urls`). Unset `CLOUD_PROVIDER` keeps the in-memory queue |
 | `GCP_PROJECT_ID`, `GCP_REGION`, `VOICE_CLONE_JOB_NAME`                                 | none                                                                           | Where the Cloud Run clone job lives                                                                                                               |
 | `ECS_CLUSTER`, `VOICE_CLONE_ECS_TASK_DEFINITION`, `ECS_SUBNETS`, `ECS_SECURITY_GROUPS` | none                                                                           | Required when `VOICE_JOB_LAUNCHER=ecs`                                                                                                            |
-| `VOICE_CLONE_ECS_GPU_TASK_DEFINITION`                                                  | none                                                                           | Optional GPU task definition for GPU-routed ECS clones (#73)                                                                                      |
+| `VOICE_CLONE_ECS_GPU_TASK_DEFINITION`, `ECS_GPU_CAPACITY_PROVIDER`                     | none                                                                           | Optional GPU task definition and EC2 capacity provider when `voice_gpu_enabled = true` (#73)                                                      |
 | `VOICE_JOB_MAX_CONCURRENT`                                                             | `4`                                                                            | Clone tasks running at once, across everyone                                                                                                      |
 | `VOICE_JOB_LEASE_MS`                                                                   | `600000` (10 min)                                                              | How long a dispatched job may go without a heartbeat                                                                                              |
 | `VOICE_JOB_DEADLINE_SECONDS`                                                           | none                                                                           | Time limit for one clone. Sets the text-length limit; unset means no limit                                                                        |
@@ -61,20 +61,26 @@ The API reads plain environment variables. It uses no cloud-specific secret SDK:
 
 The defaults are the measured CPU rates from [Performance](/performance/).
 
-| Variable                         | Default | Notes                                                                    |
-| -------------------------------- | ------- | ------------------------------------------------------------------------ |
-| `VOICE_CLONE_STARTUP_SECONDS`    | `210`   | Fixed cost to start a clone                                              |
-| `VOICE_CLONE_SECONDS_PER_CHAR`   | `1.9`   | Generation time per character                                            |
-| `VOICE_CLONE_TRANSCRIBE_SECONDS` | `40`    | Added when there's no `sampleTranscript`                                 |
-| `VOICE_SPLIT_THRESHOLD_SECONDS`  | `1800`  | Clones expected to take longer are split                                 |
-| `VOICE_SPLIT_TARGET_SECONDS`     | `1200`  | Aim for parts of about this long                                         |
-| `VOICE_SPLIT_MAX_PARTS`          | `4`     | `1` turns splitting off                                                  |
-| `VOICE_SPLIT_ASSEMBLE_SECONDS`   | `30`    | Time to join the parts                                                   |
-| `VOICE_GPU_THRESHOLD_SECONDS`    | none    | Clones expected to take longer go to the GPU. Unset means no GPU routing |
-| `VOICE_GPU_STARTUP_SECONDS`      | `600`   |                                                                          |
-| `VOICE_GPU_SECONDS_PER_CHAR`     | `0.05`  |                                                                          |
-| `VOICE_GPU_TRANSCRIBE_SECONDS`   | `10`    |                                                                          |
-| `VOICE_GPU_MAX_CONCURRENT`       | `1`     | GPU clones running at once                                               |
+| Variable                            | Default | Notes                                                                                                                                 |
+| ----------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `VOICE_CLONE_STARTUP_SECONDS`       | `210`   | Fixed cost to start a clone                                                                                                           |
+| `VOICE_CLONE_SECONDS_PER_CHAR`      | `1.9`   | Generation time per character                                                                                                         |
+| `VOICE_CLONE_TRANSCRIBE_SECONDS`    | `40`    | Added when there's no `sampleTranscript`                                                                                              |
+| `VOICE_SPLIT_THRESHOLD_SECONDS`     | `1800`  | Clones expected to take longer are split                                                                                              |
+| `VOICE_SPLIT_TARGET_SECONDS`        | `1200`  | Aim for parts of about this long                                                                                                      |
+| `VOICE_SPLIT_MAX_PARTS`             | `4`     | `1` turns splitting off                                                                                                               |
+| `VOICE_SPLIT_ASSEMBLE_SECONDS`      | `30`    | Time to join the parts                                                                                                                |
+| `VOICE_GPU_THRESHOLD_SECONDS`       | none    | Clones expected to take longer go to the GPU. Unset means no GPU routing                                                              |
+| `VOICE_GPU_STARTUP_SECONDS`         | `600`   |                                                                                                                                       |
+| `VOICE_GPU_SECONDS_PER_CHAR`        | `0.05`  |                                                                                                                                       |
+| `VOICE_GPU_TRANSCRIBE_SECONDS`      | `10`    |                                                                                                                                       |
+| `VOICE_GPU_MAX_CONCURRENT`          | `1`     | GPU clones running at once                                                                                                            |
+| `VOICE_GPU_SCALEUP_TIMEOUT_SECONDS` | unset   | Required for AWS GPU; set from a cold-start benchmark before enabling GPU. Pending/unclaimed tasks fall back after this timeout (#73) |
+
+AWS supplies the GPU time-model values from the `voice_gpu_*` Terraform
+variables only when `voice_gpu_enabled = true`; otherwise GPU routing is off.
+The AWS defaults are provisional until the [GPU benchmarks](/performance/#aws-gpu-estimates)
+are run. GCP continues to use its existing Vertex AI configuration.
 
 ## Legacy
 

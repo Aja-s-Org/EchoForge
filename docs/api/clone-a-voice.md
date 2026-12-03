@@ -58,7 +58,8 @@ if (!upload.ok) throw new Error(`Upload failed: ${upload.status}`);
 
 ```js [AWS (POST form)]
 const form = new FormData();
-for (const [key, value] of Object.entries(uploadFields)) form.append(key, value);
+for (const [key, value] of Object.entries(uploadFields))
+  form.append(key, value);
 form.append('file', audioFile);
 const upload = await fetch(uploadUrl, { method: 'POST', body: form });
 if (!upload.ok) throw new Error(`Upload failed: ${upload.status}`);
@@ -81,23 +82,23 @@ Only go on to step 3 if the upload succeeded.
 }
 ```
 
-| Field | Required | Notes |
-|---|---|---|
-| `voiceSampleFile` | yes | The `fileName` from step 1 |
-| `transcription` | yes | The text to say. Up to 5000 characters, and less on a deployment with a time limit (see below) |
-| `language` | no | `en` (default) or `zh` |
-| `speed` | no | `0.5` to `2.0`, default `1.0` |
-| `sampleTranscript` | no | What the sample says. Only useful for samples of about 12 seconds or less |
+| Field              | Required | Notes                                                                                          |
+| ------------------ | -------- | ---------------------------------------------------------------------------------------------- |
+| `voiceSampleFile`  | yes      | The `fileName` from step 1                                                                     |
+| `transcription`    | yes      | The text to say. Up to 5000 characters, and less on a deployment with a time limit (see below) |
+| `language`         | no       | `en` (default) or `zh`                                                                         |
+| `speed`            | no       | `0.5` to `2.0`, default `1.0`                                                                  |
+| `sampleTranscript` | no       | What the sample says. Only useful for samples of about 12 seconds or less                      |
 
 Before queuing, the API checks the text and the stored object:
 
-| Problem | Status |
-|---|---|
-| Text longer than the deployment can clone before the job's time limit. The message gives the limit | `400` |
-| Object missing or empty | `422` |
-| Object larger than `VOICE_SAMPLE_MAX_BYTES` | `413` |
-| Stored content type not allowed | `422` |
-| With a web token, a sample uploaded by another session | `404` |
+| Problem                                                                                            | Status |
+| -------------------------------------------------------------------------------------------------- | ------ |
+| Text longer than the deployment can clone before the job's time limit. The message gives the limit | `400`  |
+| Object missing or empty                                                                            | `422`  |
+| Object larger than `VOICE_SAMPLE_MAX_BYTES`                                                        | `413`  |
+| Stored content type not allowed                                                                    | `422`  |
+| With a web token, a sample uploaded by another session                                             | `404`  |
 
 On Google Cloud the text limit comes from the measured generation rate and `VOICE_JOB_DEADLINE_SECONDS`. It is lower without a `sampleTranscript`, because Whisper then transcribes the sample first. Local runs have no deadline, so only the 5000-character limit applies.
 
@@ -111,7 +112,7 @@ Response, `202 Accepted`:
 }
 ```
 
-`estimatedTime` is the expected number of seconds from when the job starts to the result: a fixed start-up cost plus the measured rate per character (`VOICE_CLONE_STARTUP_SECONDS`, `VOICE_CLONE_SECONDS_PER_CHAR`, and `VOICE_CLONE_TRANSCRIBE_SECONDS` without a `sampleTranscript`). It doesn't count time spent queued behind other clones.
+`estimatedTime` is the expected number of seconds from when the job starts to the result: a fixed start-up cost plus the configured rate per character. It doesn't count time spent queued behind other clones. If a GPU job falls back to CPU, the next `GET /voice/jobs/{jobId}` includes the updated, longer estimate.
 
 ::: tip The 12-second rule
 F5-TTS uses only about the first 12 seconds of the reference. If a longer sample comes with a `sampleTranscript`, the worker drops the transcript with a warning in its log and transcribes the clipped audio instead. The API response doesn't say so. Long samples without a transcript work normally.
@@ -129,6 +130,7 @@ Poll every few seconds. A finished job carries a signed download link:
 {
   "jobId": "414620dcabed6c687c360e54940dd1f4",
   "status": "completed",
+  "estimatedTime": 312,
   "progress": { "stage": "completed" },
   "downloadUrl": "https://...",
   "expiresAt": "2026-11-29T12:20:00.000Z",
@@ -174,10 +176,16 @@ const ticket = await (
 ).json();
 
 if (ticket.method === 'PUT') {
-  await fetch(ticket.uploadUrl, { method: 'PUT', headers: ticket.uploadHeaders, body: audioFile });
+  await fetch(ticket.uploadUrl, {
+    method: 'PUT',
+    headers: ticket.uploadHeaders,
+    body: audioFile,
+  });
 } else {
   const form = new FormData();
-  Object.entries(ticket.uploadFields).forEach(([key, value]) => form.append(key, value));
+  Object.entries(ticket.uploadFields).forEach(([key, value]) =>
+    form.append(key, value)
+  );
   form.append('file', audioFile);
   await fetch(ticket.uploadUrl, { method: 'POST', body: form });
 }
@@ -186,14 +194,19 @@ const { jobId } = await (
   await fetch('/api/voice/clone', {
     method: 'POST',
     headers: { ...auth, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ voiceSampleFile: ticket.fileName, transcription: 'Hello' }),
+    body: JSON.stringify({
+      voiceSampleFile: ticket.fileName,
+      transcription: 'Hello',
+    }),
   })
 ).json();
 
 let job;
 do {
   await new Promise((resolve) => setTimeout(resolve, 3000));
-  job = await (await fetch(`/api/voice/jobs/${jobId}`, { headers: auth })).json();
+  job = await (
+    await fetch(`/api/voice/jobs/${jobId}`, { headers: auth })
+  ).json();
 } while (job.status !== 'completed' && job.status !== 'failed');
 ```
 

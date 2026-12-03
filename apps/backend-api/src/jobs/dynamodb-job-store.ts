@@ -855,6 +855,62 @@ export class DynamoDBJobStore implements JobStore {
     }
   }
 
+  async rerouteQueuedJob(input: {
+    jobId: string;
+    estimatedTime: number;
+    partTexts?: string[];
+    reason: string;
+  }): Promise<boolean> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const record = await this.getJobRecord(input.jobId);
+      if (!record || record.job.status !== 'queued' || record.job.backend !== 'gpu') {
+        return false;
+      }
+
+      const previousFallback = record.job.metadata?.['gpuFallback'];
+      const metadata =
+        typeof previousFallback === 'object' &&
+        previousFallback !== null &&
+        !Array.isArray(previousFallback)
+          ? (previousFallback as Record<string, unknown>)
+          : {};
+      const patch: Partial<VoiceJob> = {
+        backend: 'cpu',
+        estimatedTime: input.estimatedTime,
+        partTexts: input.partTexts,
+        metadata: {
+          ...(record.job.metadata ?? {}),
+          gpuFallback: { ...metadata, reason: input.reason, used: true },
+        },
+        updatedAt: new Date(),
+      };
+      const update = this.jobUpdate(record, patch);
+      try {
+        await this.client.send(
+          new UpdateCommand({
+            TableName: this.tableName,
+            Key: { id: input.jobId },
+            UpdateExpression: update.expression,
+            ConditionExpression: this.jobCondition(record, '#status = :queued'),
+            ExpressionAttributeNames: {
+              ...update.names,
+              '#status': 'status',
+            },
+            ExpressionAttributeValues: {
+              ...update.values,
+              ':queued': 'queued',
+            },
+          }),
+        );
+        return true;
+      } catch (error) {
+        if (this.isConflict(error)) continue;
+        throw error;
+      }
+    }
+    return false;
+  }
+
   async applyEvent(event: JobEvent): Promise<EventApplication> {
     for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
       const record = await this.getJobRecord(event.jobId);

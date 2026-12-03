@@ -31,7 +31,7 @@ class Settings:
     max_sample_bytes: int
     max_text_chars: int
     port: int
-    # "cpu" for the Cloud Run job; "cuda" for the Vertex AI GPU endpoint (#52).
+    # "cpu" for CPU workers; "cuda" for Vertex AI or ECS GPU workers (#52/#73).
     device: str = "cpu"
 
     @classmethod

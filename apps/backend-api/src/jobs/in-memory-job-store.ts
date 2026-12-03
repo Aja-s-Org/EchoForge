@@ -257,6 +257,36 @@ export class InMemoryJobStore implements JobStore {
     );
   }
 
+  async rerouteQueuedJob(input: {
+    jobId: string;
+    estimatedTime: number;
+    partTexts?: string[];
+    reason: string;
+  }): Promise<boolean> {
+    const job = this.jobs.get(input.jobId);
+    if (!job || job.status !== 'queued' || job.backend !== 'gpu') return false;
+    this.jobs.set(
+      input.jobId,
+      applyPatch(job, {
+        backend: 'cpu',
+        estimatedTime: input.estimatedTime,
+        partTexts: input.partTexts,
+        metadata: {
+          ...(job.metadata ?? {}),
+          gpuFallback: {
+            ...(isRecord(job.metadata?.['gpuFallback'])
+              ? job.metadata?.['gpuFallback']
+              : {}),
+            reason: input.reason,
+            used: true,
+          },
+        },
+        updatedAt: new Date(),
+      }),
+    );
+    return true;
+  }
+
   async applyEvent(event: JobEvent): Promise<EventApplication> {
     const job = this.jobs.get(event.jobId);
     if (!job) return { outcome: 'not-found' };
@@ -399,4 +429,8 @@ function applyPatch(job: VoiceJob, patch: Partial<VoiceJob>): VoiceJob {
     else next[key] = value instanceof Date ? new Date(value) : value;
   }
   return next as unknown as VoiceJob;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

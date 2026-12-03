@@ -1,9 +1,10 @@
-"""Cloud Run job entrypoint: one voice clone per execution.
+"""Cloud Run / ECS job entrypoint: one voice clone per task.
 
     python -m voice_inference.worker
 
-``JOB_ID`` comes from the execution override and ``CLOUD_RUN_EXECUTION`` from
-the Cloud Run environment. The job claims its document before loading models;
+``JOB_ID`` comes from the execution override; Cloud Run or ECS provides the
+execution identity and optional part index. The job claims its document before
+loading models;
 a lost claim publishes nothing and exits successfully so Cloud Run does not
 retry a job that another execution already owns.
 """
@@ -321,7 +322,7 @@ def _execute_claimed_job(
         ]
         _set_stage(emitter, "running")
 
-        if current.get("backend") == "gpu":
+        if current.get("backend") == "gpu" and os.environ.get("CLOUD_PROVIDER") != "aws":
             output_file = _run_on_gpu(job_id, current, emitter, gpu_client, deadline)
             if guard.owner is not None:
                 # The deadline has reported the timeout; leave it at that.

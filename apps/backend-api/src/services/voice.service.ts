@@ -1,4 +1,6 @@
 import {
+  Inject,
+  Optional,
   BadRequestException,
   Injectable,
   Logger,
@@ -23,6 +25,7 @@ import { DatabaseService, DatabaseVoiceCloningJob } from './database.service';
 import { MetricsService } from './metrics.service';
 import { CleanupService } from './cleanup.service';
 import { JobQueueService } from '../jobs/job-queue.service';
+import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from '../jobs/job-launcher';
 import {
   NewVoiceJob,
   VoiceJob,
@@ -52,6 +55,7 @@ export interface CloneVoiceResponse {
 export interface JobStatusResponse {
   jobId: string;
   status: VoiceJobStatus;
+  estimatedTime?: number;
   /** For a split clone, current/total count finished parts (#52). */
   progress?: { stage: string; current?: number; total?: number };
   /** For a split clone: each part's own stage and progress, in part order. */
@@ -83,7 +87,10 @@ export class VoiceService {
     private readonly databaseService: DatabaseService,
     private readonly metricsService: MetricsService,
     private readonly cleanupService: CleanupService,
-    private readonly queue: JobQueueService
+    private readonly queue: JobQueueService,
+    @Optional()
+    @Inject(VOICE_JOB_LAUNCHER)
+    private readonly launcher?: VoiceJobLauncher,
   ) {}
 
   async cloneVoice(
@@ -110,7 +117,30 @@ export class VoiceService {
     // is switched on (#52). Reject texts the chosen route cannot finish before
     // the deadline instead of queuing them to fail hours later (#35).
     const hasSampleTranscript = Boolean(request.sampleTranscript?.trim());
-    const route = routeClone(request.transcription.length, hasSampleTranscript);
+    const coldRoute = routeClone(request.transcription.length, hasSampleTranscript);
+    let route = coldRoute;
+    let warmGpu = false;
+    // Length-routed GPU jobs need no capacity probe; checking ECS is only useful
+    // when the CPU estimate would otherwise keep a short clone on Fargate.
+    if (coldRoute.backend === 'cpu' && this.launcher?.hasWarmGpuCapacity) {
+      try {
+        warmGpu = await this.launcher.hasWarmGpuCapacity();
+      } catch (error) {
+        this.logger.warn(
+          `Could not inspect warm GPU capacity; using the configured length threshold: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+    if (warmGpu) {
+      route = routeClone(
+        request.transcription.length,
+        hasSampleTranscript,
+        process.env,
+        true,
+      );
+    }
     if (route.maxChars !== undefined && request.transcription.length > route.maxChars) {
       throw new BadRequestException(
         `transcription is ${request.transcription.length} characters; the most this ` +
@@ -145,6 +175,19 @@ export class VoiceService {
     const partTexts =
       route.parts > 1 ? splitText(request.transcription, route.parts) : undefined;
 
+    const cpuFallbackCandidate =
+      route.backend === 'gpu'
+        ? routeClone(request.transcription.length, hasSampleTranscript, {
+            ...process.env,
+            VOICE_GPU_THRESHOLD_SECONDS: '',
+          })
+        : undefined;
+    const cpuFallbackRoute =
+      cpuFallbackCandidate &&
+      (cpuFallbackCandidate.maxChars === undefined ||
+        request.transcription.length <= cpuFallbackCandidate.maxChars)
+        ? cpuFallbackCandidate
+        : undefined;
     const newJob = {
       voiceSampleFile: request.voiceSampleFile,
       transcription: request.transcription,
@@ -152,9 +195,22 @@ export class VoiceService {
       language: request.language || 'en',
       speed: request.speed || 1.0,
       status: 'queued' as const,
+      estimatedTime: route.estimatedSeconds,
       ...(webSessionId ? { webSessionId } : {}),
       ...(route.backend === 'gpu' ? { backend: 'gpu' as const } : {}),
       ...(partTexts && partTexts.length > 1 ? { partTexts } : {}),
+      ...(cpuFallbackRoute
+        ? {
+            metadata: {
+              gpuFallback: {
+                estimatedTime: cpuFallbackRoute.estimatedSeconds,
+                ...(cpuFallbackRoute.parts > 1
+                  ? { partTexts: splitText(request.transcription, cpuFallbackRoute.parts) }
+                  : {}),
+              },
+            },
+          }
+        : {}),
     };
     const job = webSessionId
       ? await this.createWebSessionJob(newJob, webSessionId)
@@ -230,6 +286,7 @@ export class VoiceService {
     return {
       jobId: job.id,
       status: job.status,
+      ...(job.estimatedTime !== undefined ? { estimatedTime: job.estimatedTime } : {}),
       progress: job.progress,
       ...(job.partTexts ? { parts: partProgress(job.partTexts.length, job.parts) } : {}),
       ...(download ?? {}),

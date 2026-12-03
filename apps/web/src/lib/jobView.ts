@@ -52,8 +52,9 @@ export function failureReason(error: string | undefined): string {
 }
 
 function remaining(status: JobStatusResponse, estimatedTime: number | undefined, now: number) {
-  if (!estimatedTime || !status.startedAt) return undefined;
-  const left = Date.parse(status.startedAt) + estimatedTime * 1000 - now;
+  const currentEstimate = status.estimatedTime ?? estimatedTime;
+  if (!currentEstimate || !status.startedAt) return undefined;
+  const left = Date.parse(status.startedAt) + currentEstimate * 1000 - now;
   return left > 0 ? `${formatApprox(left / 1000)} left` : 'finishing up';
 }
 

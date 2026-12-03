@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
+  DescribeContainerInstancesCommand,
+  DescribeTasksCommand,
   ECSClient,
+  ListContainerInstancesCommand,
   RunTaskCommand,
   StopTaskCommand,
   type RunTaskCommandInput,
@@ -17,6 +20,7 @@ export interface EcsJobLauncherOptions {
   cluster?: string;
   taskDefinition?: string;
   gpuTaskDefinition?: string;
+  gpuCapacityProvider?: string;
   containerName?: string;
   subnets?: string[];
   securityGroups?: string[];
@@ -35,9 +39,13 @@ export class EcsJobLauncher implements VoiceJobLauncher {
   private readonly cluster: string;
   private readonly taskDefinition: string;
   private readonly gpuTaskDefinition?: string;
+  private readonly gpuCapacityProvider?: string;
   private readonly containerName: string;
   private readonly subnets: string[];
   private readonly securityGroups: string[];
+  private warmGpuCapacityCached = false;
+  private warmGpuCapacityExpiresAt = 0;
+  private warmGpuCapacityCheck?: Promise<boolean>;
 
   constructor(
     private readonly store: JobStore,
@@ -59,6 +67,11 @@ export class EcsJobLauncher implements VoiceJobLauncher {
     this.gpuTaskDefinition = (
       options.gpuTaskDefinition ??
       process.env['VOICE_CLONE_ECS_GPU_TASK_DEFINITION'] ??
+      ''
+    ).trim() || undefined;
+    this.gpuCapacityProvider = (
+      options.gpuCapacityProvider ??
+      process.env['ECS_GPU_CAPACITY_PROVIDER'] ??
       ''
     ).trim() || undefined;
     this.containerName = (
@@ -91,6 +104,9 @@ export class EcsJobLauncher implements VoiceJobLauncher {
       throw new Error(
         'GPU job requires VOICE_CLONE_ECS_GPU_TASK_DEFINITION from the GPU task configuration (#73)',
       );
+    }
+    if (backend === 'gpu' && !this.gpuCapacityProvider) {
+      throw new Error('GPU job requires ECS_GPU_CAPACITY_PROVIDER (#73)');
     }
 
     const launchId = randomUUID();
@@ -153,6 +169,95 @@ export class EcsJobLauncher implements VoiceJobLauncher {
     await this.stopTaskArns(taskArns);
   }
 
+  async hasWarmGpuCapacity(): Promise<boolean> {
+    if (!this.cluster || !this.gpuTaskDefinition || !this.gpuCapacityProvider) return false;
+    if (Date.now() < this.warmGpuCapacityExpiresAt) return this.warmGpuCapacityCached;
+    if (this.warmGpuCapacityCheck) return this.warmGpuCapacityCheck;
+
+    this.warmGpuCapacityCheck = this.readWarmGpuCapacity();
+    try {
+      const available = await this.warmGpuCapacityCheck;
+      this.warmGpuCapacityCached = available;
+      this.warmGpuCapacityExpiresAt = Date.now() + 5_000;
+      return available;
+    } finally {
+      this.warmGpuCapacityCheck = undefined;
+    }
+  }
+
+  private async readWarmGpuCapacity(): Promise<boolean> {
+    const containerInstances: string[] = [];
+    let nextToken: string | undefined;
+    do {
+      const response = await this.client.send(
+        new ListContainerInstancesCommand({
+          cluster: this.cluster,
+          status: 'ACTIVE',
+          nextToken,
+        }),
+      );
+      containerInstances.push(...(response.containerInstanceArns ?? []));
+      nextToken = response.nextToken;
+    } while (nextToken);
+    for (let offset = 0; offset < containerInstances.length; offset += 100) {
+      const response = await this.client.send(
+        new DescribeContainerInstancesCommand({
+          cluster: this.cluster,
+          containerInstances: containerInstances.slice(offset, offset + 100),
+        }),
+      );
+      if (
+        (response.containerInstances ?? []).some((instance) =>
+          (instance.remainingResources ?? []).some(
+            (resource) =>
+              resource.name === 'GPU' &&
+              (resource.stringSetValue?.length ?? resource.integerValue ?? 0) > 0,
+          ),
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async gpuTaskState(
+    job: VoiceJob,
+  ): Promise<'pending' | 'running' | 'stopped' | 'unknown' | 'unavailable'> {
+    const launch = job.metadata?.[LAUNCH_METADATA_KEY];
+    if (!isRecord(launch) || !isRecord(launch['taskArns'])) return 'unknown';
+    const taskArns = Object.values(launch['taskArns']).filter(
+      (value): value is string => typeof value === 'string' && value.length > 0,
+    );
+    if (taskArns.length === 0) return 'unknown';
+    try {
+      const response = await this.client.send(
+        new DescribeTasksCommand({ cluster: this.cluster, tasks: taskArns }),
+      );
+      if ((response.failures ?? []).length > 0) return 'stopped';
+      const tasks = response.tasks ?? [];
+      if (tasks.length === 0) return 'stopped';
+      if (tasks.some((task) => task.lastStatus === 'RUNNING')) return 'running';
+      if (tasks.every((task) => task.lastStatus === 'STOPPED')) return 'stopped';
+      if (
+        tasks.some(
+          (task) =>
+            task.lastStatus === 'PENDING' ||
+            task.lastStatus === 'PROVISIONING' ||
+            task.lastStatus === 'ACTIVATING',
+        )
+      ) {
+        return 'pending';
+      }
+      return 'unknown';
+    } catch (error) {
+      this.logger.warn(
+        `Could not inspect pending GPU task for ${job.id}: ${errorMessage(error)}`,
+      );
+      return 'unavailable';
+    }
+  }
+
   private runTaskInput(input: {
     jobId: string;
     launchId: string;
@@ -164,17 +269,25 @@ export class EcsJobLauncher implements VoiceJobLauncher {
       cluster: this.cluster,
       taskDefinition: input.taskDefinition,
       count: 1,
-      // #73: GPU jobs will need an EC2 capacity-provider strategy; Fargate has no GPUs.
-      launchType: 'FARGATE',
-      platformVersion: 'LATEST',
+      ...(input.backend === 'gpu'
+        ? {
+            capacityProviderStrategy: [
+              { capacityProvider: this.gpuCapacityProvider ?? '', weight: 1 },
+            ],
+          }
+        : { launchType: 'FARGATE' as const, platformVersion: 'LATEST' }),
       startedBy: input.launchId,
-      networkConfiguration: {
-        awsvpcConfiguration: {
-          subnets: this.subnets,
-          securityGroups: this.securityGroups,
-          assignPublicIp: 'ENABLED',
-        },
-      },
+      ...(input.backend === 'cpu'
+        ? {
+            networkConfiguration: {
+              awsvpcConfiguration: {
+                subnets: this.subnets,
+                securityGroups: this.securityGroups,
+                assignPublicIp: 'ENABLED' as const,
+              },
+            },
+          }
+        : {}),
       overrides: {
         containerOverrides: [
           {

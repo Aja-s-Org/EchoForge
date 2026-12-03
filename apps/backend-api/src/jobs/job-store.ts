@@ -36,8 +36,8 @@ export interface VoiceJobProgress {
 }
 
 /**
- * Where a clone runs (#52): the CPU Cloud Run job, or the Vertex AI GPU
- * endpoint for texts whose CPU estimate is over the GPU threshold.
+ * Where a clone runs (#52/#73): the CPU worker or the configured GPU path
+ * (Vertex AI on GCP, or a local CUDA ECS task on AWS).
  */
 export type VoiceJobBackend = 'cpu' | 'gpu';
 
@@ -68,8 +68,8 @@ export const WEB_SESSIONS_COLLECTION = 'web-sessions';
  */
 export const DEFAULT_VOICE_JOB_MAX_CONCURRENT = 4;
 /**
- * GPU jobs at once. Vertex autoscales on utilisation, not queued requests, so
- * a second clone would share the one L4 instead of starting a node (#52).
+ * GPU jobs at once. The AWS task reserves one physical GPU, and GCP's Vertex
+ * endpoint is provisioned for one concurrent clone by default (#52/#73).
  */
 export const DEFAULT_VOICE_GPU_MAX_CONCURRENT = 1;
 
@@ -115,6 +115,8 @@ export interface VoiceJob {
   progress?: VoiceJobProgress;
   /** Missing means cpu. */
   backend?: VoiceJobBackend;
+  /** Best current estimate, including a GPU-to-CPU fallback adjustment (#73). */
+  estimatedTime?: number;
   /** The text split into parts, one Cloud Run task each (#52). */
   partTexts?: string[];
   /** Per-part progress keyed by part index, written from part events. */
@@ -154,6 +156,7 @@ export type NewVoiceJob = Pick<VoiceJob, 'voiceSampleFile' | 'transcription'> &
       | 'status'
       | 'progress'
       | 'backend'
+      | 'estimatedTime'
       | 'partTexts'
       | 'metadata'
       | 'webSessionId'
@@ -288,6 +291,13 @@ export interface JobStore {
   }): Promise<DispatchReservation>;
   /** Undo a dispatch after the launcher failed. */
   releaseDispatch(jobId: string): Promise<void>;
+  /** Change a still-queued GPU job to CPU after capacity/fallback decisions. */
+  rerouteQueuedJob(input: {
+    jobId: string;
+    estimatedTime: number;
+    partTexts?: string[];
+    reason: string;
+  }): Promise<boolean>;
   /** Apply one ordered worker event, ignoring stale/foreign/terminal events. */
   applyEvent(event: JobEvent): Promise<EventApplication>;
   findSweepCandidates(cutoffs: SweepCutoffs): Promise<SweepCandidates>;
@@ -539,6 +549,7 @@ export function makeVoiceJob(
     status: input.status ?? 'queued',
     progress: input.progress ? { ...input.progress } : undefined,
     backend: input.backend,
+    estimatedTime: input.estimatedTime,
     partTexts: input.partTexts ? [...input.partTexts] : undefined,
     metadata: input.metadata ? { ...input.metadata } : undefined,
     webSessionId: input.webSessionId,

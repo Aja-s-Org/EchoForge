@@ -143,6 +143,16 @@ output "voice_clone_task_definition_family" {
   value       = aws_ecs_task_definition.voice_inference_cpu.family
 }
 
+output "voice_clone_gpu_task_definition_arn" {
+  description = "GPU clone task definition ARN; null when voice_gpu_enabled is false (#73)"
+  value       = var.voice_gpu_enabled ? aws_ecs_task_definition.voice_inference_gpu[0].arn : null
+}
+
+output "voice_gpu_capacity_provider_name" {
+  description = "ECS managed-scaling GPU capacity provider; null when voice_gpu_enabled is false (#73)"
+  value       = var.voice_gpu_enabled ? aws_ecs_capacity_provider.gpu[0].name : null
+}
+
 output "voice_clone_container_name" {
   description = "Container name overridden by the API when launching clone tasks (#76)"
   value       = "voice-inference"

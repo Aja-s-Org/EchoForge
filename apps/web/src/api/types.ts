@@ -54,6 +54,8 @@ export interface JobPart extends JobProgress {
 export interface JobStatusResponse {
   jobId: string;
   status: JobStatus;
+  /** Current estimate may increase when a GPU task falls back to CPU (#73). */
+  estimatedTime?: number;
   progress?: JobProgress;
   parts?: JobPart[];
   downloadUrl?: string;

@@ -83,6 +83,7 @@ describe('InternalController', () => {
       requeuedExpired: 2,
       republishedQueued: 3,
       freedTerminalSlots: 4,
+      gpuFallbacks: 0,
     };
     run.mockResolvedValue(summary);
 

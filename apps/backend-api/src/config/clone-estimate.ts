@@ -72,10 +72,9 @@ export function maxCloneChars(
 }
 
 /*
- * GPU routing (#52). Long clones run on a Vertex AI L4 endpoint that scales to
- * zero, so its fixed cost includes the scale-up from zero. The defaults are
- * placeholders until the measurements in #52 replace them; Terraform passes
- * the values for GCP.
+ * GPU routing (#52/#73). GCP uses a Vertex endpoint; AWS runs the worker task
+ * directly on an ECS GPU capacity provider. The values stay configurable so
+ * each deployment can set them from its own benchmarks.
  */
 
 /** Fixed GPU time: job start, endpoint scale-up from zero, reference prep, upload. */
@@ -195,7 +194,7 @@ export function getGpuTimeModel(
  * Where a clone runs, from its single-task CPU estimate:
  *
  * 1. the GPU, when GPU routing is switched on (Terraform's voice_gpu_enabled)
- *    and the estimate is over its threshold;
+ *    and the estimate is over its threshold, or a warm GPU has a free slot;
  * 2. otherwise split across CPU tasks, when the estimate is over the split
  *    threshold;
  * 3. otherwise one CPU task.
@@ -208,16 +207,18 @@ export function routeClone(
   chars: number,
   hasSampleTranscript: boolean,
   env: NodeJS.ProcessEnv = process.env,
+  preferWarmGpu = false,
 ): CloneRoute {
   const cpu = getCloneTimeModel(env);
   const cpuEstimate = estimateCloneSeconds(chars, hasSampleTranscript, cpu);
   const gpu = getGpuTimeModel(env);
-  if (gpu !== undefined && cpuEstimate > gpu.thresholdSeconds) {
+  if (gpu !== undefined && (preferWarmGpu || cpuEstimate > gpu.thresholdSeconds)) {
+    const model = preferWarmGpu ? { ...gpu, startupSeconds: 0 } : gpu;
     return {
       backend: 'gpu',
-      model: gpu,
-      estimatedSeconds: estimateCloneSeconds(chars, hasSampleTranscript, gpu),
-      maxChars: maxCloneChars(hasSampleTranscript, gpu),
+      model,
+      estimatedSeconds: estimateCloneSeconds(chars, hasSampleTranscript, model),
+      maxChars: maxCloneChars(hasSampleTranscript, model),
       parts: 1,
     };
   }

@@ -8,6 +8,7 @@ export interface VoiceCloningMetrics {
   activeJobs: number;
   completedJobs: number;
   failedJobs: number;
+  gpuFallbackJobs: number;
   
   // Performance metrics
   averageProcessingTimeMs: number;
@@ -64,6 +65,15 @@ export class MetricsService {
       const activeJobs = allJobs.filter(job => isRunningStatus(job.status));
       const completedJobs = allJobs.filter(job => job.status === 'completed');
       const failedJobs = allJobs.filter(job => job.status === 'failed');
+      const gpuFallbackJobs = allJobs.filter((job) => {
+        const fallback = job.metadata?.['gpuFallback'];
+        return (
+          typeof fallback === 'object' &&
+          fallback !== null &&
+          !Array.isArray(fallback) &&
+          (fallback as Record<string, unknown>)['used'] === true
+        );
+      }).length;
       
       // Calculate processing times from completed jobs
       const processingTimes = completedJobs
@@ -104,6 +114,7 @@ export class MetricsService {
         activeJobs: activeJobs.length,
         completedJobs: completedJobs.length,
         failedJobs: failedJobs.length,
+        gpuFallbackJobs,
         averageProcessingTimeMs,
         p95ProcessingTimeMs,
         p99ProcessingTimeMs,
@@ -145,6 +156,7 @@ export class MetricsService {
         activeJobs: 0,
         completedJobs: 0,
         failedJobs: 0,
+        gpuFallbackJobs: 0,
         averageProcessingTimeMs: 0,
         p95ProcessingTimeMs: 0,
         p99ProcessingTimeMs: 0,
@@ -300,6 +312,7 @@ export class MetricsService {
         activeJobs: 0,
         completedJobs: 0,
         failedJobs: 0,
+        gpuFallbackJobs: 0,
         averageProcessingTimeMs: 0,
         p95ProcessingTimeMs: 0,
         p99ProcessingTimeMs: 0,
@@ -326,6 +339,9 @@ export class MetricsService {
       ),
       failedJobs: Math.round(
         historicalMetrics.reduce((sum, m) => sum + m.failedJobs, 0) / historicalMetrics.length
+      ),
+      gpuFallbackJobs: Math.round(
+        historicalMetrics.reduce((sum, m) => sum + m.gpuFallbackJobs, 0) / historicalMetrics.length
       ),
       averageProcessingTimeMs:
         historicalMetrics.reduce((sum, m) => sum + m.averageProcessingTimeMs, 0) / historicalMetrics.length,

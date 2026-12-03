@@ -730,6 +730,44 @@ def test_gpu_job_clones_on_the_endpoint_without_loading_models(
     assert 590 < gpu.time_left[0] <= 600
 
 
+def test_aws_gpu_job_runs_the_worker_engine_on_its_local_cuda_device(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = gpu_job(fake_store, worker_job)
+    monkeypatch.setenv("CLOUD_PROVIDER", "aws")
+    engine = FakeEngine()
+
+    def factory() -> FakeEngine:
+        engine.load()
+        return engine
+
+    endpoint = FakeGpuClient()
+    code = run(
+        fake_store,
+        fake_publisher,
+        fake_samples,
+        worker_settings,
+        factory,
+        gpu_client=endpoint,
+    )
+
+    assert code == 0
+    assert endpoint.instances == []
+    assert engine.requests[0].text == job["transcription"]
+    assert fake_samples.uploads[-1][0].startswith(f"voice_results/{job['id']}-")
+    assert [event["type"] for event in fake_publisher.events] == [
+        "running",
+        "generating",
+        "uploading",
+        "completed",
+    ]
+
+
 def test_gpu_job_without_scale_up_skips_provisioning(
     fake_store: FakeStore,
     fake_publisher: FakePublisher,
