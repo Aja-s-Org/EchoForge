@@ -12,6 +12,7 @@ import { CleanupService } from '../services/cleanup.service';
 import { ErrorHandlerService } from '../services/error-handler.service';
 import { VoiceInferenceService } from '../services/voice-inference.service';
 import { AuthMiddleware } from '../middleware/auth.middleware';
+import { CloudFrontOriginMiddleware } from '../middleware/cloudfront-origin.middleware';
 import { InternalAuthGuard } from '../auth/internal-auth.guard';
 import { WebSessionService } from '../auth/web-session.service';
 import { WebApiKeyGuard } from '../auth/web-api-key.guard';
@@ -108,6 +109,13 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
 })
 export class AppModule {
   configure(consumer: MiddlewareConsumer) {
+    // When CloudFront is in front of the Function URL (#79 follow-up), reject
+    // HTTP requests missing the secret origin header. Not configured in local
+    // dev, so no-op there.
+    consumer
+      .apply(CloudFrontOriginMiddleware)
+      .forRoutes({ path: '*path', method: RequestMethod.ALL });
+
     // Internal Pub/Sub and Scheduler routes are deliberately not listed here;
     // they authenticate with Google-signed OIDC tokens instead of API keys.
     consumer

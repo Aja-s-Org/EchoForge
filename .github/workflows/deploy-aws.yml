@@ -287,16 +287,33 @@ jobs:
           bucket="$(terraform -chdir=infrastructure/aws output -raw web_bucket_name)"
           distribution="$(terraform -chdir=infrastructure/aws output -raw web_distribution_id)"
 
-          # Vite hashes /assets/*, so they can be cached forever; deleting
-          # before upload also removes files from older releases.
-          aws s3 sync dist/apps/web/assets "s3://$bucket/assets" --delete \
+          # Vite hashes /assets/*, so they can be cached forever. Upload new
+          # assets before index.html so the live page never points at missing
+          # chunks. Keep the previous release's assets for open tabs, but prune
+          # anything older than the current or previous release.
+          previous_assets="$(mktemp)"
+          aws s3api list-objects-v2 --bucket "$bucket" --prefix "assets/" \
+            --query 'Contents[].Key' --output text | tr '\t' '\n' | sed '/^$/d; /^None$/d' > "$previous_assets" || true
+
+          aws s3 sync dist/apps/web/assets "s3://$bucket/assets" \
             --cache-control "public, max-age=31536000, immutable"
 
-          # index.html and other unhashed files must be revalidated. Excluding
-          # assets keeps the first sync's objects out of --delete.
+          # index.html and other unhashed files must be revalidated. Upload them
+          # after assets so a fresh page load only sees chunks that exist.
           aws s3 sync dist/apps/web "s3://$bucket" --delete \
             --exclude "assets/*" \
             --cache-control "no-cache"
+
+          current_assets="$(mktemp)"
+          find dist/apps/web/assets -type f | sed 's#^dist/apps/web/##' | sort > "$current_assets"
+          sort -u "$previous_assets" -o "$previous_assets"
+          while IFS= read -r key; do
+            [ -n "$key" ] || continue
+            if ! grep -Fqx "$key" "$current_assets" && ! grep -Fqx "$key" "$previous_assets"; then
+              aws s3 rm "s3://$bucket/$key"
+            fi
+          done < <(aws s3api list-objects-v2 --bucket "$bucket" --prefix "assets/" \
+            --query 'Contents[].Key' --output text | tr '\t' '\n' | sed '/^$/d; /^None$/d')
 
           aws cloudfront create-invalidation \
             --distribution-id "$distribution" --paths '/*'

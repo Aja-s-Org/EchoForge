@@ -6,41 +6,41 @@ The old starter configuration (default VPC, one always-on ECS service, port
 
 ## What this creates
 
-| Resource | Purpose |
-|---|---|
-| `aws_s3_bucket.tf_state` (in `bootstrap/`) | Terraform state, versioned, encrypted and locked with S3 native locking |
-| `aws_vpc.main` and two `aws_subnet.public` | Dedicated VPC across two AZs, no NAT gateway |
-| `aws_vpc_endpoint.s3`, `aws_vpc_endpoint.dynamodb` | Free gateway endpoints so AWS traffic stays off the internet path |
-| `aws_security_group.worker` | Clone workers: **no inbound rules**, egress for AWS APIs |
-| `aws_ecr_repository.images` | `backend-api`, `voice-inference` and `voice-inference-gpu` repositories |
-| `aws_ecr_lifecycle_policy.images` | Keeps the last 10 `v*` release images, expires untagged layers |
-| `aws_iam_openid_connect_provider.github` | GitHub Actions OIDC, no long-lived AWS keys |
-| `aws_iam_role.deploy` | Deploy role limited to this repository's release tags (#80) |
-| `aws_budgets_budget.monthly` | Account-wide budget with email alerts |
-| `aws_cloudwatch_log_group.this` | API and worker log groups with 14-day retention |
-| `aws_s3_bucket.samples` | Uploaded samples and generated audio, deleted after 1 day; CORS for the web origins ([Storage](#storage)) |
-| `aws_s3_bucket.models` | Model files the clone worker copies at startup (`model_bucket_uri`) |
-| `aws_dynamodb_table.voice_jobs` | One item per clone job, including split parts; on-demand billing, 24-hour TTL |
-| `aws_dynamodb_table.web_sessions` | Browser-tab session records used by the per-IP creation limit; on-demand billing, TTL |
-| `aws_iam_policy.storage_api`, `aws_iam_policy.storage_worker` | Bucket access for the API (#78) and worker (#76) roles |
-| `aws_iam_policy.dynamodb_api`, `aws_iam_policy.dynamodb_worker` | Job-table access for the API and worker |
-| `aws_sqs_queue.clone_jobs` (+ DLQ) | Standard queue the API sends new jobs to; at the cap a job is retried after `clone_jobs_retry_seconds` ([Queues](#queues)) |
-| `aws_sqs_queue.job_events` (+ DLQ) | FIFO queue for worker progress events, one message group per job |
-| `aws_iam_policy.queue_api`, `aws_iam_policy.queue_worker` | Queue access for the API (#78) and worker (#76) roles |
-| `aws_scheduler_schedule.sweep` | Runs the job sweep every minute once `sweep_schedule_enabled` is on (#78) |
-| `aws_ecs_cluster.this` | Fargate cluster for clone workers (#76) |
-| `aws_ecs_task_definition.voice_inference_cpu` | CPU clone task, 4 vCPU / 16 GiB, 30 GiB ephemeral storage (#76) |
-| `aws_iam_role.ecs_task` / `ecs_task_execution` | Worker task/execution roles with storage, DynamoDB and queue access (#76) |
-| `aws_iam_policy.ecs_api` | API permission to RunTask/StopTask clone tasks (#76, #78) |
-| `aws_lambda_function.api` | Backend API Lambda (HTTP Function URL + SQS/sweep handlers) (#78) |
-| `aws_lambda_function_url.api` | Public HTTPS Function URL for the API (#78) |
-| `aws_secretsmanager_secret.*` | Web-session signing key, API keys, Turnstile secret (#78) |
-| `aws_iam_role.api_lambda` | API Lambda execution role with least-privilege storage/queue/DynamoDB/ECS/secrets access (#78) |
-| `aws_s3_bucket.web` | Private bucket for `dist/apps/web`, readable only by CloudFront through OAC ([Web app](#web-app)) |
-| `aws_cloudfront_distribution.web` | Serves the site, forwards `/api/*` to the Function URL, SPA fallback and security headers (#79) |
-| `aws_cloudfront_function.web_spa` | Rewrites client-side routes without a file extension to `index.html` (#79) |
-| `aws_cloudfront_response_headers_policy.web`, `.web_assets` | `nosniff`, `DENY` framing, referrer policy and a one-year asset cache (#79) |
-| `aws_acm_certificate.web` (optional) | Validated `us-east-1` certificate for `web_custom_domain` (#79) |
+| Resource                                                        | Purpose                                                                                                                    |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `aws_s3_bucket.tf_state` (in `bootstrap/`)                      | Terraform state, versioned, encrypted and locked with S3 native locking                                                    |
+| `aws_vpc.main` and two `aws_subnet.public`                      | Dedicated VPC across two AZs, no NAT gateway                                                                               |
+| `aws_vpc_endpoint.s3`, `aws_vpc_endpoint.dynamodb`              | Free gateway endpoints so AWS traffic stays off the internet path                                                          |
+| `aws_security_group.worker`                                     | Clone workers: **no inbound rules**, egress for AWS APIs                                                                   |
+| `aws_ecr_repository.images`                                     | `backend-api`, `voice-inference` and `voice-inference-gpu` repositories                                                    |
+| `aws_ecr_lifecycle_policy.images`                               | Keeps the last 10 `v*` release images, expires untagged layers                                                             |
+| `aws_iam_openid_connect_provider.github`                        | GitHub Actions OIDC, no long-lived AWS keys                                                                                |
+| `aws_iam_role.deploy`                                           | Deploy role limited to this repository's release tags (#80)                                                                |
+| `aws_budgets_budget.monthly`                                    | Account-wide budget with email alerts                                                                                      |
+| `aws_cloudwatch_log_group.this`                                 | API and worker log groups with 14-day retention                                                                            |
+| `aws_s3_bucket.samples`                                         | Uploaded samples and generated audio, deleted after 1 day; CORS for the web origins ([Storage](#storage))                  |
+| `aws_s3_bucket.models`                                          | Model files the clone worker copies at startup (`model_bucket_uri`)                                                        |
+| `aws_dynamodb_table.voice_jobs`                                 | One item per clone job, including split parts; on-demand billing, 24-hour TTL                                              |
+| `aws_dynamodb_table.web_sessions`                               | Browser-tab session records used by the per-IP creation limit; on-demand billing, TTL                                      |
+| `aws_iam_policy.storage_api`, `aws_iam_policy.storage_worker`   | Bucket access for the API (#78) and worker (#76) roles                                                                     |
+| `aws_iam_policy.dynamodb_api`, `aws_iam_policy.dynamodb_worker` | Job-table access for the API and worker                                                                                    |
+| `aws_sqs_queue.clone_jobs` (+ DLQ)                              | Standard queue the API sends new jobs to; at the cap a job is retried after `clone_jobs_retry_seconds` ([Queues](#queues)) |
+| `aws_sqs_queue.job_events` (+ DLQ)                              | FIFO queue for worker progress events, one message group per job                                                           |
+| `aws_iam_policy.queue_api`, `aws_iam_policy.queue_worker`       | Queue access for the API (#78) and worker (#76) roles                                                                      |
+| `aws_scheduler_schedule.sweep`                                  | Runs the job sweep every minute once `sweep_schedule_enabled` is on (#78)                                                  |
+| `aws_ecs_cluster.this`                                          | Fargate cluster for clone workers (#76)                                                                                    |
+| `aws_ecs_task_definition.voice_inference_cpu`                   | CPU clone task, 4 vCPU / 16 GiB, 30 GiB ephemeral storage (#76)                                                            |
+| `aws_iam_role.ecs_task` / `ecs_task_execution`                  | Worker task/execution roles with storage, DynamoDB and queue access (#76)                                                  |
+| `aws_iam_policy.ecs_api`                                        | API permission to RunTask/StopTask clone tasks (#76, #78)                                                                  |
+| `aws_lambda_function.api`                                       | Backend API Lambda (HTTP Function URL + SQS/sweep handlers) (#78)                                                          |
+| `aws_lambda_function_url.api`                                   | Public HTTPS Function URL for the API (#78)                                                                                |
+| `aws_secretsmanager_secret.*`                                   | Web-session signing key, API keys, Turnstile secret (#78)                                                                  |
+| `aws_iam_role.api_lambda`                                       | API Lambda execution role with least-privilege storage/queue/DynamoDB/ECS/secrets access (#78)                             |
+| `aws_s3_bucket.web`                                             | Private bucket for `dist/apps/web`, readable only by CloudFront through OAC ([Web app](#web-app))                          |
+| `aws_cloudfront_distribution.web`                               | Serves the site, forwards `/api/*` to the Function URL, SPA fallback and security headers (#79)                            |
+| `aws_cloudfront_function.web_spa`                               | Rewrites client-side routes without a file extension to `index.html` (#79)                                                 |
+| `aws_cloudfront_response_headers_policy.web`, `.web_assets`     | `nosniff`, `DENY` framing, referrer policy and a one-year asset cache (#79)                                                |
+| `aws_acm_certificate.web` (optional)                            | Validated `us-east-1` certificate for `web_custom_domain` (#79)                                                            |
 
 Deliberately not here yet: the GPU ECS task configuration (#73).
 
@@ -238,21 +238,39 @@ Control. `web_url` is either the `*.cloudfront.net` domain or
   Vite hashes those files.
 - `/api/*` goes to the API Function URL with caching disabled and the
   `Managed-AllViewerExceptHostHeader` origin request policy, so the page and the
-  API share one origin.
-- A response headers policy adds `X-Content-Type-Options: nosniff`,
-  `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`
-  and `Cache-Control: no-cache` for the HTML, matching `firebase.json`.
+  API share one origin. CloudFront injects a secret `x-cloudfront-origin-verify`
+  header; the API rejects HTTP requests missing it, so direct Function URL calls
+  cannot spoof client IPs. Use the CloudFront/web URL for API-key clients.
+- Response headers policies add HSTS, `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY` and `Referrer-Policy: strict-origin-when-cross-origin`
+  to web responses, `Cache-Control: no-cache` for HTML, and `nosniff` plus
+  `Cache-Control: no-store` for `/api/*`, matching `firebase.json`'s intent.
 
-The release workflow builds the app, syncs it after `terraform apply`, and
-invalidates `/*`. To upload only a site build:
+The release workflow builds the app, uploads assets, uploads HTML/unhashed
+files, prunes assets older than the current or previous release, and
+invalidates `/*`. It does not delete live assets before the new HTML is in
+place. To upload only a site build:
 
 ```bash
 BUCKET="$(terraform -chdir=infrastructure/aws output -raw web_bucket_name)"
 DIST="$(terraform -chdir=infrastructure/aws output -raw web_distribution_id)"
-aws s3 sync dist/apps/web/assets "s3://$BUCKET/assets" --delete \
+PREV="$(mktemp)"
+aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "assets/" \
+  --query 'Contents[].Key' --output text | tr '\t' '\n' | sed '/^$/d; /^None$/d' > "$PREV" || true
+aws s3 sync dist/apps/web/assets "s3://$BUCKET/assets" \
   --cache-control "public, max-age=31536000, immutable"
 aws s3 sync dist/apps/web "s3://$BUCKET" --delete \
   --exclude "assets/*" --cache-control "no-cache"
+CUR="$(mktemp)"
+find dist/apps/web/assets -type f | sed 's#^dist/apps/web/##' | sort > "$CUR"
+sort -u "$PREV" -o "$PREV"
+while IFS= read -r key; do
+  [ -n "$key" ] || continue
+  grep -Fqx "$key" "$CUR" && continue
+  grep -Fqx "$key" "$PREV" && continue
+  aws s3 rm "s3://$BUCKET/$key"
+done < <(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "assets/" \
+  --query 'Contents[].Key' --output text | tr '\t' '\n' | sed '/^$/d; /^None$/d')
 aws cloudfront create-invalidation --distribution-id "$DIST" --paths '/*'
 ```
 

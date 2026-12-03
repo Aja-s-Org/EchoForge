@@ -12,11 +12,11 @@ A browser page never receives the `sk_…` API key. Each tab creates its own ses
 
 The token is checked with Cloudflare Turnstile's `siteverify` before anything is issued. A failed check returns `403`.
 
-| Setting | Effect |
-|---|---|
-| `TURNSTILE_SECRET_KEY` unset | Verification is skipped, with a warning at startup. For local development only |
+| Setting                              | Effect                                                                                                                                                                                              |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TURNSTILE_SECRET_KEY` unset         | Verification is skipped, with a warning at startup. For local development only                                                                                                                      |
 | `WEB_SESSION_REQUIRE_TURNSTILE=true` | A missing Turnstile secret makes this route return `503` instead of skipping the check. This is the Terraform default; the Google Cloud alpha set it to `false` and relied on the rate limits alone |
-| `WEB_SESSION_SIGNING_KEY` unset | Every `/api/web/*` route returns `503`. Other routes keep working |
+| `WEB_SESSION_SIGNING_KEY` unset      | Every `/api/web/*` route returns `503`. Other routes keep working                                                                                                                                   |
 
 Response:
 
@@ -32,7 +32,7 @@ Response:
 - It lasts `WEB_SESSION_TTL_SECONDS`, 12 hours by default.
 - `maxExp` is fixed when the session is created, `WEB_SESSION_MAX_AGE_SECONDS` later (7 days by default).
 
-Per-IP limits read the client address from `X-Forwarded-For`, skipping the `TRUST_PROXY_HOPS` proxies nearest the API: 1 for Cloud Run alone, 2 behind a Firebase Hosting rewrite or CloudFront -> Function URL.
+Per-IP limits read the client address from `X-Forwarded-For`, skipping the `TRUST_PROXY_HOPS` proxies nearest the API: 1 for Cloud Run alone, 2 behind a Firebase Hosting rewrite or CloudFront -> Function URL. On AWS, CloudFront also injects a secret origin header and the API rejects HTTP requests without it, so direct Function URL calls cannot spoof `X-Forwarded-For`. Use the CloudFront/web URL for API-key clients.
 
 ## 2. Refresh the token
 
@@ -73,10 +73,10 @@ Every other authenticated route (admin, internal, metrics, `clone-with-upload`) 
 
 Going over a limit returns `429` with a `Retry-After` header.
 
-| Variable | Default | Applies to |
-|---|---:|---|
-| `WEB_SESSION_MAX_ACTIVE_JOBS` | 2 | Queued or running jobs per session |
-| `WEB_SESSION_MAX_CLONES_PER_HOUR` | 10 | Clone requests per session in one hour |
-| `WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR` | 20 | Sessions created per client IP in one hour |
+| Variable                                  | Default | Applies to                                 |
+| ----------------------------------------- | ------: | ------------------------------------------ |
+| `WEB_SESSION_MAX_ACTIVE_JOBS`             |       2 | Queued or running jobs per session         |
+| `WEB_SESSION_MAX_CLONES_PER_HOUR`         |      10 | Clone requests per session in one hour     |
+| `WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR` |      20 | Sessions created per client IP in one hour |
 
 Both per-session clone limits are checked in the same store transaction that creates the job, so parallel requests from one tab can't slip past them. `VOICE_JOB_MAX_CONCURRENT` still caps clone tasks across all sessions.

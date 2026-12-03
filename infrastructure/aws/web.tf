@@ -34,6 +34,14 @@ locals {
   ))
 }
 
+# CloudFront injects this header on every /api/* request to the Function URL.
+# The API rejects HTTP requests missing it, so direct Function URL calls cannot
+# spoof X-Forwarded-For to bypass per-IP web-session limits (#79 follow-up).
+resource "random_password" "cloudfront_origin_secret" {
+  length  = 64
+  special = false
+}
+
 resource "aws_s3_bucket" "web" {
   bucket_prefix = "${var.app_name}-web-"
 
@@ -149,6 +157,13 @@ resource "aws_cloudfront_response_headers_policy" "web" {
       referrer_policy = "strict-origin-when-cross-origin"
       override        = true
     }
+
+    strict_transport_security {
+      access_control_max_age_sec = 31536000
+      include_subdomains         = true
+      preload                    = false
+      override                   = true
+    }
   }
 
   # Every other path is index.html, which must be revalidated on each visit so
@@ -181,6 +196,13 @@ resource "aws_cloudfront_response_headers_policy" "web_assets" {
     referrer_policy {
       referrer_policy = "strict-origin-when-cross-origin"
       override        = true
+    }
+
+    strict_transport_security {
+      access_control_max_age_sec = 31536000
+      include_subdomains         = true
+      preload                    = false
+      override                   = true
     }
   }
 
@@ -224,6 +246,34 @@ data "aws_cloudfront_cache_policy" "disabled" {
 
 data "aws_cloudfront_origin_request_policy" "all_viewer_except_host" {
   name = "Managed-AllViewerExceptHostHeader"
+}
+
+# The API behaviour does not serve browser-rendered content; apply nosniff and
+# no-store so CloudFront never caches API responses at the edge.
+resource "aws_cloudfront_response_headers_policy" "api" {
+  name    = "${var.app_name}-api-security"
+  comment = "Security headers for EchoForge API responses via CloudFront (#79 follow-up)"
+
+  security_headers_config {
+    content_type_options {
+      override = true
+    }
+
+    strict_transport_security {
+      access_control_max_age_sec = 31536000
+      include_subdomains         = true
+      preload                    = false
+      override                   = true
+    }
+  }
+
+  custom_headers_config {
+    items {
+      header   = "Cache-Control"
+      value    = "no-store"
+      override = true
+    }
+  }
 }
 
 # Client-side routes are hash-based, so the server only ever sees "/". This
@@ -275,6 +325,11 @@ resource "aws_cloudfront_distribution" "web" {
       # default API Lambda timeout.
       origin_read_timeout = 60
     }
+
+    custom_header {
+      name  = "x-cloudfront-origin-verify"
+      value = random_password.cloudfront_origin_secret.result
+    }
   }
 
   # index.html and any other unhashed files are revalidated every time, like
@@ -309,7 +364,8 @@ resource "aws_cloudfront_distribution" "web" {
 
   # The API shares the viewer's origin, so the browser needs no CORS. Forward
   # everything except Host (the Function URL needs its own host) and never
-  # cache a response.
+  # cache a response. CloudFront adds a secret origin header; the API rejects
+  # requests without it so direct Function URL calls cannot spoof client IPs.
   ordered_cache_behavior {
     path_pattern           = "/api/*"
     target_origin_id       = "api"
@@ -319,7 +375,8 @@ resource "aws_cloudfront_distribution" "web" {
     cache_policy_id        = data.aws_cloudfront_cache_policy.disabled.id
     compress               = true
 
-    origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
+    origin_request_policy_id   = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
+    response_headers_policy_id = aws_cloudfront_response_headers_policy.api.id
   }
 
   restrictions {
