@@ -38,7 +38,11 @@ describe('CloudFrontOriginMiddleware', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(status).toHaveBeenCalledWith(403);
-    expect(json).toHaveBeenCalledWith({ status: 'error', message: 'Forbidden' });
+    expect(json).toHaveBeenCalledWith({
+      statusCode: 403,
+      message: 'Forbidden',
+      error: 'Forbidden',
+    });
   });
 
   it('rejects requests with the wrong secret', () => {

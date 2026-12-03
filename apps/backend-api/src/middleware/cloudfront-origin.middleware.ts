@@ -1,4 +1,5 @@
-import { Injectable, Logger, NestMiddleware } from '@nestjs/common';
+import { timingSafeEqual } from 'crypto';
+import { HttpStatus, Injectable, Logger, NestMiddleware } from '@nestjs/common';
 import { NextFunction, Request, Response } from 'express';
 
 export const CLOUDFRONT_ORIGIN_VERIFY_HEADER = 'x-cloudfront-origin-verify';
@@ -25,7 +26,7 @@ export class CloudFrontOriginMiddleware implements NestMiddleware {
 
     const value = req.headers[CLOUDFRONT_ORIGIN_VERIFY_HEADER];
     const actual = Array.isArray(value) ? value[0] : value;
-    if (actual === expected) {
+    if (this.matches(expected, actual)) {
       next();
       return;
     }
@@ -33,9 +34,20 @@ export class CloudFrontOriginMiddleware implements NestMiddleware {
     this.logger.warn(
       `Rejected direct origin request for ${req.method} ${req.path}`,
     );
-    res.status(403).json({
-      status: 'error',
+    res.status(HttpStatus.FORBIDDEN).json({
+      statusCode: HttpStatus.FORBIDDEN,
       message: 'Forbidden',
+      error: 'Forbidden',
     });
+  }
+
+  private matches(expected: string, actual: string | undefined): boolean {
+    if (typeof actual !== 'string') return false;
+    const expectedBuffer = Buffer.from(expected);
+    const actualBuffer = Buffer.from(actual);
+    return (
+      expectedBuffer.length === actualBuffer.length &&
+      timingSafeEqual(expectedBuffer, actualBuffer)
+    );
   }
 }
