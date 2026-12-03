@@ -106,4 +106,38 @@ describe('JobSweepService', () => {
       status: 'queued',
     });
   });
+
+  it('falls back a running GPU task that never claimed the job before the timeout', async () => {
+    vi.stubEnv('VOICE_GPU_SCALEUP_TIMEOUT_SECONDS', '60');
+    const store = new InMemoryJobStore();
+    const queue = new InMemoryCloneJobQueue();
+    const now = new Date();
+    const job = await store.create({
+      ...newJob,
+      backend: 'gpu',
+      estimatedTime: 300,
+      status: 'dispatched',
+      dispatchedAt: new Date(now.getTime() - 120_000),
+      leaseUntil: new Date(now.getTime() - 1_000),
+      metadata: {
+        ecsLaunch: { state: 'ready', taskArns: { '0': 'task-arn' } },
+        gpuFallback: { estimatedTime: 900 },
+      },
+    });
+    const launcher = {
+      launch: vi.fn(),
+      stopTasks: vi.fn().mockResolvedValue(undefined),
+      gpuTaskState: vi.fn().mockResolvedValue('running'),
+    };
+    const sweep = new JobSweepService(store, new JobQueueService(queue, store), launcher);
+
+    const summary = await sweep.run();
+
+    expect(summary.gpuFallbacks).toBe(1);
+    expect(await store.get(job.id)).toMatchObject({
+      backend: 'cpu',
+      estimatedTime: 900,
+      status: 'queued',
+    });
+  });
 });

@@ -34,12 +34,16 @@ Vertex endpoints and models aren't in Terraform, so a [teardown](./teardown) has
 AWS runs the full worker task on an EC2 GPU rather than calling a prediction
 endpoint. CPU remains on Fargate; the optional ECS capacity provider uses the
 ECS-optimized AL2023 GPU AMI and an Auto Scaling group that starts at zero.
-This keeps GCP's Vertex endpoint and routing unchanged.
+The GPU task uses bridge networking and the EC2 host's public egress, avoiding
+a per-task ENI and NAT/interface endpoints. This keeps GCP's Vertex endpoint
+and routing unchanged.
 
 The feature is off by default. To enable it, set `voice_gpu_enabled = true` in
 `infrastructure/aws/terraform.tfvars`, review the GPU quota for `aws_region`,
-and plan/apply the AWS stack with the normal release workflow. The GPU image is
-already built and pushed by `deploy-aws.yml`. The capacity provider tries
+measure cold start and set `voice_gpu_scaleup_timeout_seconds`, then
+plan/apply the AWS stack with the normal release workflow. Terraform rejects
+GPU enablement until that timeout is set. The GPU image is already built and
+pushed by `deploy-aws.yml`. The capacity provider tries
 `g4dn.xlarge`, then `g6.xlarge`, then `g5.xlarge`; set `voice_gpu_max_instances`
 to cap the number of instances. No GPU instance is launched until a GPU task is
 requested.
@@ -56,10 +60,14 @@ Fallback behavior:
 
 - If all GPU slots are occupied, the job is rerouted to CPU instead of waiting.
 - A `RunTask` failure immediately reroutes to CPU.
-- A GPU task that remains pending past `voice_gpu_scaleup_timeout_seconds`
-  (600 seconds) is stopped by the one-minute sweep and rerouted to CPU. The
-  sweep leaves a task that has reached `RUNNING` alone; atomic job claims prevent
-  a CPU retry and a late GPU task from running the same job twice.
+- A GPU task that remains pending or `RUNNING` without claiming the job past
+  `voice_gpu_scaleup_timeout_seconds` is stopped by the one-minute sweep and
+  rerouted to CPU. **This timeout has no default when GPU is enabled:** measure
+  cold instance boot, image pull, model copy and worker claim, then set the
+  Terraform variable before enabling GPU.
+  The API offers this fallback only if the CPU route's length limit accepts the
+  text; otherwise the job stays queued for GPU capacity. Atomic job claims
+  prevent a CPU retry and a late GPU task from running the same job twice.
 - A fallback records its reason, increments `gpuFallbackJobs` in admin metrics,
   and updates the job-status `estimatedTime`.
 

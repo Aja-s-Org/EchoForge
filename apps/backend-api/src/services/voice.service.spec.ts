@@ -131,6 +131,30 @@ describe('VoiceService', () => {
     }
   });
 
+  it('does not offer CPU fallback when the CPU route rejects the text length', async () => {
+    vi.stubEnv('VOICE_JOB_DEADLINE_SECONDS', '600');
+    vi.stubEnv('VOICE_SPLIT_MAX_PARTS', '1');
+    vi.stubEnv('VOICE_CLONE_STARTUP_SECONDS', '100');
+    vi.stubEnv('VOICE_CLONE_TRANSCRIBE_SECONDS', '10');
+    vi.stubEnv('VOICE_GPU_THRESHOLD_SECONDS', '200');
+    vi.stubEnv('VOICE_GPU_STARTUP_SECONDS', '10');
+    vi.stubEnv('VOICE_GPU_SECONDS_PER_CHAR', '0.1');
+    vi.stubEnv('VOICE_GPU_TRANSCRIBE_SECONDS', '1');
+
+    try {
+      const response = await voiceService.cloneVoice({
+        ...request,
+        transcription: 'x'.repeat(400),
+      });
+      const job = await store.get(response.jobId);
+
+      expect(job?.backend).toBe('gpu');
+      expect(job?.metadata?.['gpuFallback']).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('updates the visible estimate after a queued GPU job is rerouted to CPU', async () => {
     const job = await store.create({
       ...request,

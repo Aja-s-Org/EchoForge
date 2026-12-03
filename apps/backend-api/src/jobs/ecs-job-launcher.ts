@@ -43,6 +43,9 @@ export class EcsJobLauncher implements VoiceJobLauncher {
   private readonly containerName: string;
   private readonly subnets: string[];
   private readonly securityGroups: string[];
+  private warmGpuCapacityCached = false;
+  private warmGpuCapacityExpiresAt = 0;
+  private warmGpuCapacityCheck?: Promise<boolean>;
 
   constructor(
     private readonly store: JobStore,
@@ -168,6 +171,21 @@ export class EcsJobLauncher implements VoiceJobLauncher {
 
   async hasWarmGpuCapacity(): Promise<boolean> {
     if (!this.cluster || !this.gpuTaskDefinition || !this.gpuCapacityProvider) return false;
+    if (Date.now() < this.warmGpuCapacityExpiresAt) return this.warmGpuCapacityCached;
+    if (this.warmGpuCapacityCheck) return this.warmGpuCapacityCheck;
+
+    this.warmGpuCapacityCheck = this.readWarmGpuCapacity();
+    try {
+      const available = await this.warmGpuCapacityCheck;
+      this.warmGpuCapacityCached = available;
+      this.warmGpuCapacityExpiresAt = Date.now() + 5_000;
+      return available;
+    } finally {
+      this.warmGpuCapacityCheck = undefined;
+    }
+  }
+
+  private async readWarmGpuCapacity(): Promise<boolean> {
     const containerInstances: string[] = [];
     let nextToken: string | undefined;
     do {
@@ -191,7 +209,9 @@ export class EcsJobLauncher implements VoiceJobLauncher {
       if (
         (response.containerInstances ?? []).some((instance) =>
           (instance.remainingResources ?? []).some(
-            (resource) => resource.name === 'GPU' && (resource.integerValue ?? 0) > 0,
+            (resource) =>
+              resource.name === 'GPU' &&
+              (resource.stringSetValue?.length ?? resource.integerValue ?? 0) > 0,
           ),
         )
       ) {
@@ -257,13 +277,17 @@ export class EcsJobLauncher implements VoiceJobLauncher {
           }
         : { launchType: 'FARGATE' as const, platformVersion: 'LATEST' }),
       startedBy: input.launchId,
-      networkConfiguration: {
-        awsvpcConfiguration: {
-          subnets: this.subnets,
-          securityGroups: this.securityGroups,
-          assignPublicIp: 'ENABLED',
-        },
-      },
+      ...(input.backend === 'cpu'
+        ? {
+            networkConfiguration: {
+              awsvpcConfiguration: {
+                subnets: this.subnets,
+                securityGroups: this.securityGroups,
+                assignPublicIp: 'ENABLED' as const,
+              },
+            },
+          }
+        : {}),
       overrides: {
         containerOverrides: [
           {

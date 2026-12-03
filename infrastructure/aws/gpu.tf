@@ -11,7 +11,11 @@ locals {
     VOICE_GPU_SECONDS_PER_CHAR          = tostring(var.voice_gpu_seconds_per_char)
     VOICE_GPU_TRANSCRIBE_SECONDS        = tostring(var.voice_gpu_transcribe_seconds)
     VOICE_GPU_MAX_CONCURRENT            = tostring(var.voice_gpu_max_concurrent)
-    VOICE_GPU_SCALEUP_TIMEOUT_SECONDS   = tostring(var.voice_gpu_scaleup_timeout_seconds)
+    VOICE_GPU_SCALEUP_TIMEOUT_SECONDS = (
+      var.voice_gpu_scaleup_timeout_seconds == null
+      ? ""
+      : tostring(var.voice_gpu_scaleup_timeout_seconds)
+    )
   } : {}
 }
 
@@ -193,7 +197,7 @@ resource "aws_ecs_task_definition" "voice_inference_gpu" {
   count = var.voice_gpu_enabled ? 1 : 0
 
   family                   = "${var.app_name}-voice-inference-gpu"
-  network_mode             = "awsvpc"
+  network_mode             = "bridge"
   requires_compatibilities = ["EC2"]
   cpu                      = "3072"
   memory                   = "14336"

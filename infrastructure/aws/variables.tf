@@ -286,12 +286,15 @@ variable "voice_gpu_max_concurrent" {
 
 variable "voice_gpu_scaleup_timeout_seconds" {
   type        = number
-  default     = 600
-  description = "Seconds an ECS GPU task may remain pending before the sweep stops it and retries the job on CPU (#73)."
+  default     = null
+  description = "Measured seconds an ECS GPU task may remain unclaimed before CPU fallback. Required when voice_gpu_enabled is true; benchmark a cold start before choosing (#73)."
 
   validation {
-    condition     = var.voice_gpu_scaleup_timeout_seconds >= 60 && var.voice_gpu_scaleup_timeout_seconds <= 900
-    error_message = "voice_gpu_scaleup_timeout_seconds must be from 60 through 900"
+    condition = var.voice_gpu_scaleup_timeout_seconds == null ? !var.voice_gpu_enabled : (
+      var.voice_gpu_scaleup_timeout_seconds >= 60 &&
+      var.voice_gpu_scaleup_timeout_seconds <= 1800
+    )
+    error_message = "When GPU is enabled, voice_gpu_scaleup_timeout_seconds must be set from benchmark results and be between 60 and 1800"
   }
 }
 

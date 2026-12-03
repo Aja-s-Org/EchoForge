@@ -175,12 +175,18 @@ export class VoiceService {
     const partTexts =
       route.parts > 1 ? splitText(request.transcription, route.parts) : undefined;
 
-    const cpuFallbackRoute =
+    const cpuFallbackCandidate =
       route.backend === 'gpu'
         ? routeClone(request.transcription.length, hasSampleTranscript, {
             ...process.env,
             VOICE_GPU_THRESHOLD_SECONDS: '',
           })
+        : undefined;
+    const cpuFallbackRoute =
+      cpuFallbackCandidate &&
+      (cpuFallbackCandidate.maxChars === undefined ||
+        request.transcription.length <= cpuFallbackCandidate.maxChars)
+        ? cpuFallbackCandidate
         : undefined;
     const newJob = {
       voiceSampleFile: request.voiceSampleFile,

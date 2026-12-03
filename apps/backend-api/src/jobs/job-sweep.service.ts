@@ -59,11 +59,13 @@ export class JobSweepService {
         job.backend === 'gpu' && this.launcher?.gpuTaskState
           ? await this.launcher.gpuTaskState(job)
           : undefined;
-      if (gpuState === 'unavailable' || gpuState === 'running') continue;
+      if (gpuState === 'unavailable') continue;
+      const gpuTaskAgeMs = job.dispatchedAt
+        ? now.getTime() - job.dispatchedAt.getTime()
+        : Number.POSITIVE_INFINITY;
       if (
-        gpuState === 'pending' &&
-        job.dispatchedAt &&
-        now.getTime() - job.dispatchedAt.getTime() < this.gpuScaleupTimeoutMs
+        (gpuState === 'pending' || gpuState === 'running') &&
+        gpuTaskAgeMs < this.gpuScaleupTimeoutMs
       ) {
         continue;
       }
@@ -82,6 +84,8 @@ export class JobSweepService {
           const reason =
             gpuState === 'pending'
               ? 'GPU task exceeded the scale-up timeout'
+              : gpuState === 'running'
+                ? 'GPU task did not claim the job before the scale-up timeout'
               : gpuState === 'stopped'
                 ? 'GPU task stopped before it could claim the job'
                 : 'GPU task was not found before the claim';

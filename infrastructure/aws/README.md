@@ -228,25 +228,30 @@ the idle window. The account needs sufficient G/VT vCPU quota in `aws_region`.
 
 The existing release workflow builds `voice-inference-gpu`. The ECS GPU task
 overrides that image's Vertex entrypoint with `python -m voice_inference.worker`,
-reserves one GPU, and runs F5-TTS locally on CUDA. GCP keeps its separate Vertex
-endpoint path.
+reserves one GPU, and runs F5-TTS locally on CUDA. It uses bridge networking
+with no task ENI or per-task public IP; the container shares its EC2 host's
+public egress, so SQS and other AWS APIs work without NAT or paid interface
+endpoints. GCP keeps its separate Vertex endpoint path.
 
 The API routes jobs to GPU when their CPU estimate exceeds
 `voice_gpu_threshold_seconds` (2,900 seconds by default), or when a warm ECS
-instance has a free GPU. If GPU slots are full or `RunTask` fails, the job is
-changed to CPU immediately. The one-minute sweep checks pending GPU tasks and,
-after `voice_gpu_scaleup_timeout_seconds` (600 seconds), stops a still-pending
-task and queues the job on CPU. The job store's atomic claim ensures that a GPU
-task racing the fallback and a CPU task cannot both run the same job. Fallback
-logs a reason, increments the `gpuFallbackJobs` admin metric, and updates
-`estimatedTime` in subsequent job-status responses.
+instance has a free GPU. If GPU slots are full or `RunTask` fails, a
+CPU-eligible job is changed to CPU immediately; text beyond the CPU limit stays
+queued for GPU capacity. The one-minute sweep checks pending or
+running-but-unclaimed GPU tasks and, after `voice_gpu_scaleup_timeout_seconds`,
+stops them and queues CPU-eligible jobs on CPU. The job store's atomic claim
+ensures that a late GPU task and a CPU task cannot both run the same job.
+Fallback logs a reason, increments the `gpuFallbackJobs` admin metric, and
+updates `estimatedTime` in subsequent job-status responses.
 
 The startup (`300` seconds) and generation (`0.045` seconds per character)
 defaults are planning estimates, not AWS measurements. See
 [Performance › AWS GPU estimates](../../docs/performance#aws-gpu-estimates).
 Replace them and the threshold with benchmark results before relying on the
-cost break-even point. Setting `voice_gpu_enabled = false` removes the optional
-GPU task and capacity provider; CPU remains available.
+cost break-even point. `voice_gpu_scaleup_timeout_seconds` has no default when
+GPU is enabled; measure cold boot, image pull, model copy and time to claim, then
+set the variable. Setting `voice_gpu_enabled = false` removes the optional GPU
+task and capacity provider; CPU remains available.
 
 ## API Lambda
 

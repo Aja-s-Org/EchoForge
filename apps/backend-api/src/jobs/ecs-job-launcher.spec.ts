@@ -61,6 +61,12 @@ describe('EcsJobLauncher', () => {
     const runInput = (send.mock.calls[0][0] as RunTaskCommand).input;
     expect(runInput.cluster).toBe('echoforge');
     expect(runInput.count).toBe(1);
+    expect(runInput.networkConfiguration).toMatchObject({
+      awsvpcConfiguration: {
+        assignPublicIp: 'ENABLED',
+        subnets: ['subnet-1'],
+      },
+    });
     expect(runInput.overrides?.containerOverrides?.[0]?.environment).toEqual(
       expect.arrayContaining([
         { name: 'JOB_ID', value: JOB_ID },
@@ -101,6 +107,7 @@ describe('EcsJobLauncher', () => {
       { capacityProvider: 'echoforge-gpu', weight: 1 },
     ]);
     expect(input.launchType).toBeUndefined();
+    expect(input.networkConfiguration).toBeUndefined();
   });
 
   it('detects an already-warm ECS instance with an unallocated GPU', async () => {
@@ -111,7 +118,7 @@ describe('EcsJobLauncher', () => {
       if (command instanceof DescribeContainerInstancesCommand) {
         return {
           containerInstances: [
-            { remainingResources: [{ name: 'GPU', integerValue: 1 }] },
+            { remainingResources: [{ name: 'GPU', stringSetValue: ['GPU-0'] }] },
           ],
         };
       }
@@ -130,6 +137,7 @@ describe('EcsJobLauncher', () => {
       },
     );
 
+    await expect(launcher.hasWarmGpuCapacity()).resolves.toBe(true);
     await expect(launcher.hasWarmGpuCapacity()).resolves.toBe(true);
     expect(send.mock.calls.map(([command]) => command)).toEqual([
       expect.any(ListContainerInstancesCommand),

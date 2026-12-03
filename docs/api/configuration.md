@@ -61,21 +61,21 @@ The API reads plain environment variables. It uses no cloud-specific secret SDK:
 
 The defaults are the measured CPU rates from [Performance](/performance/).
 
-| Variable                            | Default | Notes                                                                         |
-| ----------------------------------- | ------- | ----------------------------------------------------------------------------- |
-| `VOICE_CLONE_STARTUP_SECONDS`       | `210`   | Fixed cost to start a clone                                                   |
-| `VOICE_CLONE_SECONDS_PER_CHAR`      | `1.9`   | Generation time per character                                                 |
-| `VOICE_CLONE_TRANSCRIBE_SECONDS`    | `40`    | Added when there's no `sampleTranscript`                                      |
-| `VOICE_SPLIT_THRESHOLD_SECONDS`     | `1800`  | Clones expected to take longer are split                                      |
-| `VOICE_SPLIT_TARGET_SECONDS`        | `1200`  | Aim for parts of about this long                                              |
-| `VOICE_SPLIT_MAX_PARTS`             | `4`     | `1` turns splitting off                                                       |
-| `VOICE_SPLIT_ASSEMBLE_SECONDS`      | `30`    | Time to join the parts                                                        |
-| `VOICE_GPU_THRESHOLD_SECONDS`       | none    | Clones expected to take longer go to the GPU. Unset means no GPU routing      |
-| `VOICE_GPU_STARTUP_SECONDS`         | `600`   |                                                                               |
-| `VOICE_GPU_SECONDS_PER_CHAR`        | `0.05`  |                                                                               |
-| `VOICE_GPU_TRANSCRIBE_SECONDS`      | `10`    |                                                                               |
-| `VOICE_GPU_MAX_CONCURRENT`          | `1`     | GPU clones running at once                                                    |
-| `VOICE_GPU_SCALEUP_TIMEOUT_SECONDS` | `600`   | Pending ECS GPU tasks are stopped and retried on CPU after this timeout (#73) |
+| Variable                            | Default | Notes                                                                                                                                 |
+| ----------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `VOICE_CLONE_STARTUP_SECONDS`       | `210`   | Fixed cost to start a clone                                                                                                           |
+| `VOICE_CLONE_SECONDS_PER_CHAR`      | `1.9`   | Generation time per character                                                                                                         |
+| `VOICE_CLONE_TRANSCRIBE_SECONDS`    | `40`    | Added when there's no `sampleTranscript`                                                                                              |
+| `VOICE_SPLIT_THRESHOLD_SECONDS`     | `1800`  | Clones expected to take longer are split                                                                                              |
+| `VOICE_SPLIT_TARGET_SECONDS`        | `1200`  | Aim for parts of about this long                                                                                                      |
+| `VOICE_SPLIT_MAX_PARTS`             | `4`     | `1` turns splitting off                                                                                                               |
+| `VOICE_SPLIT_ASSEMBLE_SECONDS`      | `30`    | Time to join the parts                                                                                                                |
+| `VOICE_GPU_THRESHOLD_SECONDS`       | none    | Clones expected to take longer go to the GPU. Unset means no GPU routing                                                              |
+| `VOICE_GPU_STARTUP_SECONDS`         | `600`   |                                                                                                                                       |
+| `VOICE_GPU_SECONDS_PER_CHAR`        | `0.05`  |                                                                                                                                       |
+| `VOICE_GPU_TRANSCRIBE_SECONDS`      | `10`    |                                                                                                                                       |
+| `VOICE_GPU_MAX_CONCURRENT`          | `1`     | GPU clones running at once                                                                                                            |
+| `VOICE_GPU_SCALEUP_TIMEOUT_SECONDS` | unset   | Required for AWS GPU; set from a cold-start benchmark before enabling GPU. Pending/unclaimed tasks fall back after this timeout (#73) |
 
 AWS supplies the GPU time-model values from the `voice_gpu_*` Terraform
 variables only when `voice_gpu_enabled = true`; otherwise GPU routing is off.
