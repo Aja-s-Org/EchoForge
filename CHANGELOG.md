@@ -1,3 +1,13 @@
+## 0.1.0-alpha.11 (2026-12-03)
+
+### 🩹 Fixes
+
+- **aws:** load the API handler on Node.js 24 and let task definitions be replaced ([415c9bb](https://github.com/Aja-s-Org/EchoForge/commit/415c9bb))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.10 (2026-12-03)
 
 ### 🚀 Features
