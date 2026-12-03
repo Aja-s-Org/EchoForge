@@ -254,23 +254,32 @@ place. To upload only a site build:
 ```bash
 BUCKET="$(terraform -chdir=infrastructure/aws output -raw web_bucket_name)"
 DIST="$(terraform -chdir=infrastructure/aws output -raw web_distribution_id)"
-PREV="$(mktemp)"
-aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "assets/" \
-  --query 'Contents[].Key' --output text | tr '\t' '\n' | sed '/^$/d; /^None$/d' > "$PREV" || true
+OLD="$(mktemp)"
+MANIFEST="assets-manifest.txt"
+EXISTING="$(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "$MANIFEST" \
+  --query "Contents[?Key=='$MANIFEST'].Key | [0]" --output text)"
+if [ "$EXISTING" != "None" ]; then
+  aws s3 cp "s3://$BUCKET/$MANIFEST" "$OLD"
+else
+  : > "$OLD"
+fi
+CUR="$(mktemp)"
+find dist/apps/web/assets -type f | sed 's#^dist/apps/web/##' | sort -u > "$CUR"
 aws s3 sync dist/apps/web/assets "s3://$BUCKET/assets" \
   --cache-control "public, max-age=31536000, immutable"
 aws s3 sync dist/apps/web "s3://$BUCKET" --delete \
   --exclude "assets/*" --cache-control "no-cache"
-CUR="$(mktemp)"
-find dist/apps/web/assets -type f | sed 's#^dist/apps/web/##' | sort > "$CUR"
-sort -u "$PREV" -o "$PREV"
-while IFS= read -r key; do
-  [ -n "$key" ] || continue
-  grep -Fqx "$key" "$CUR" && continue
-  grep -Fqx "$key" "$PREV" && continue
-  aws s3 rm "s3://$BUCKET/$key"
-done < <(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "assets/" \
-  --query 'Contents[].Key' --output text | tr '\t' '\n' | sed '/^$/d; /^None$/d')
+KEEP="$(mktemp)"
+cat "$OLD" "$CUR" | sort -u > "$KEEP"
+aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "assets/" \
+  --query 'Contents[].Key' --output text | tr '\t' '\n' | sed '/^$/d; /^None$/d' | sort -u |
+  while IFS= read -r key; do
+    [ -n "$key" ] || continue
+    if ! grep -Fqx "$key" "$KEEP"; then
+      aws s3 rm "s3://$BUCKET/$key"
+    fi
+  done
+aws s3 cp "$CUR" "s3://$BUCKET/$MANIFEST" --cache-control "no-cache"
 aws cloudfront create-invalidation --distribution-id "$DIST" --paths '/*'
 ```
 
