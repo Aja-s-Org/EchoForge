@@ -1,3 +1,13 @@
+## 0.1.0-alpha.13 (2026-12-03)
+
+### 🚀 Features
+
+- **web:** send a Cloudflare Turnstile token with new web sessions ([#62](https://github.com/Aja-s-Org/EchoForge/pull/62))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.12 (2026-12-03)
 
 ### 🚀 Features
