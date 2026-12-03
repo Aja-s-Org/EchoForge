@@ -1,3 +1,26 @@
+## 0.1.0-alpha.9 (2026-12-03)
+
+### 🚀 Features
+
+- **aws:** replace starter with queue-ready foundation ([#72](https://github.com/Aja-s-Org/EchoForge/pull/72))
+- **aws:** S3 samples and models buckets, and S3 support in the worker ([#77](https://github.com/Aja-s-Org/EchoForge/pull/77), [#78](https://github.com/Aja-s-Org/EchoForge/issues/78), [#76](https://github.com/Aja-s-Org/EchoForge/issues/76))
+- **aws:** SQS job queues, ordered job events and the sweep schedule ([#75](https://github.com/Aja-s-Org/EchoForge/pull/75), [#78](https://github.com/Aja-s-Org/EchoForge/issues/78))
+- **aws:** atomic DynamoDB job store for API and worker ([#74](https://github.com/Aja-s-Org/EchoForge/pull/74))
+- **aws:** launch ECS clone workers for voice jobs ([#76](https://github.com/Aja-s-Org/EchoForge/pull/76))
+- **aws:** release workflow that builds images, stages models and applies Terraform ([#80](https://github.com/Aja-s-Org/EchoForge/pull/80))
+- **aws:** run backend-api on Lambda with Secrets Manager ([#78](https://github.com/Aja-s-Org/EchoForge/pull/78))
+
+### 🩹 Fixes
+
+- **aws:** harden deploy role and keep budget email out of repo ([#72](https://github.com/Aja-s-Org/EchoForge/pull/72))
+- **aws:** deny deploy-role self-escalation without boundary on role ([#72](https://github.com/Aja-s-Org/EchoForge/pull/72))
+- **aws:** address #76 review feedback ([#76](https://github.com/Aja-s-Org/EchoForge/issues/76), [#81](https://github.com/Aja-s-Org/EchoForge/issues/81), [#73](https://github.com/Aja-s-Org/EchoForge/issues/73))
+- **aws:** address #78 review feedback ([#78](https://github.com/Aja-s-Org/EchoForge/issues/78))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.8 (2026-12-01)
 
 ### 🚀 Features
