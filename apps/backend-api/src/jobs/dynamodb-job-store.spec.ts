@@ -469,7 +469,8 @@ describe.skipIf(!endpoint)('DynamoDBJobStore (DynamoDB Local)', () => {
       store.claimPart(job.id, 'execution-1', 1),
       store.claimPart(job.id, 'execution-1', 1),
     ]);
-    expect(claimResults).toEqual([true, false]);
+    // The two claims race, so either may win; exactly one must.
+    expect(claimResults.filter(Boolean)).toHaveLength(1);
     expect(await store.claimPart(job.id, 'execution-2', 0)).toBe(false);
     expect(await store.claimPart(job.id, 'execution-1', 0)).toBe(true);
     expect(await store.claimPart(job.id, 'execution-1', 2)).toBe(true);
