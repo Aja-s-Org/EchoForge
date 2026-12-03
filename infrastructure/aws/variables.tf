@@ -240,13 +240,6 @@ variable "web_session_require_turnstile" {
   description = "When true, POST /api/web/session returns 503 unless Turnstile is configured"
 }
 
-variable "turnstile_secret_key" {
-  type        = string
-  default     = ""
-  sensitive   = true
-  description = "Cloudflare Turnstile secret key. Leave empty until configured; when web_session_require_turnstile is true the API refuses web sessions."
-}
-
 variable "web_session_ttl_seconds" {
   type        = number
   default     = 43200
