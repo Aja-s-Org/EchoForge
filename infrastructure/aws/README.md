@@ -115,7 +115,8 @@ release tag. It pushes images as `<repository-url>:<release-tag>`, stages new
 model files, and applies this configuration with
 `voice_inference_image_tag=<release-tag>`. It stays off until the
 `AWS_DEPLOY_ROLE_ARN` repository variable is set to
-`terraform output -raw deploy_role_arn`. See
+`terraform output -raw deploy_role_arn` and `DEPLOY_TARGET` is `aws` (#82;
+`gcp` sends releases to Google Cloud instead). See
 [Release and deploy](../../docs/deploy/release.md#aws).
 
 Changes to the deploy role itself (`ci.tf`) can't be applied by the workflow:

@@ -5,16 +5,16 @@ Nothing large is built or uploaded from a local machine. A merge to `main` deplo
 <a class="diagram" href="/EchoForge/diagrams/release-pipeline.drawio.svg" target="_blank" title="Open full size"><img src="/diagrams/release-pipeline.drawio.svg" alt="Release pipeline: a merge to main runs Build & Test Main, which tags a release; the tag starts Cloud Build, which builds images, stages models, runs Terraform and deploys the web app"></a>
 
 1. The release job in `.github/workflows/build-test-common.yml` runs `nx release` on the alpha track, as the `echoforge-bot` GitHub App. It tags `vX.Y.Z-alpha.N` when the merged commits include a `feat` or `fix`. Other merges (docs, chores) create no tag and deploy nothing. How versions are chosen is on [Releases](/contributing/releases).
-2. The tag push starts the Cloud Build trigger `echoforge-release-deploy`, which runs [`cloudbuild.yaml`](https://github.com/Aja-s-Org/EchoForge/blob/main/cloudbuild.yaml) as `echoforge-deploy-sa`:
+2. With `DEPLOY_TARGET=gcp` ([Deploy target](/contributing/ci-cd#deploy-target)), the tag push starts the `Deploy (GCP)` workflow. It signs in to Google Cloud through Workload Identity Federation as `echoforge-github-release`, uploads the tag's checkout and runs [`cloudbuild.yaml`](https://github.com/Aja-s-Org/EchoForge/blob/main/cloudbuild.yaml) as `echoforge-deploy-sa`:
    - builds `backend-api` and `voice-inference` and pushes both, tagged with the release, the commit SHA and `latest` (the voice-inference build reuses the previous image's layers);
    - stages the model files if `models.json`'s `bucketPrefix` is new ([below](#new-model-files));
    - runs `terraform plan` and `apply` with `-var image_tag=<release>`;
    - deploys the web app to Firebase Hosting.
-3. The trigger reports a check on the tagged commit. A failed build, staging step or plan stops before `apply`, so the previous release keeps running.
+3. The workflow waits for the build and fails with it, linking the build's logs. A failed build, staging step or plan stops before `apply`, so the previous release keeps running.
 
 Changing the job's image only affects new executions; clones already running finish on the old image.
 
-Either repository variable stops this chain: `CI_ENABLED=false` skips the GitHub workflow entirely, and `RELEASE_ENABLED=false` keeps CI but cuts no tag. See [CI/CD switches](/contributing/ci-cd).
+`CI_ENABLED=false` skips the GitHub workflows entirely, `RELEASE_ENABLED=false` keeps CI but cuts no tag, and any `DEPLOY_TARGET` other than `gcp` leaves Google Cloud alone (`aws` deploys to [AWS](#aws) instead). See [CI/CD switches](/contributing/ci-cd).
 
 ## Every plan names the release
 
@@ -28,7 +28,7 @@ terraform plan -var image_tag="$(terraform output -raw image_tag)"
 
 ## Roll back
 
-Run the [manual deploy](#manual-deploy) from the older tag (`git checkout v0.1.0-alpha.0`). It rebuilds that tag's images and applies that tag's Terraform.
+Actions › **Deploy (GCP)** › **Run workflow**, and pick the older release tag under **Use workflow from**. It rebuilds that tag's images and applies that tag's Terraform. Only tags that include the workflow (releases after #82) can be picked; for older ones, run the [manual deploy](#manual-deploy) from the older tag (`git checkout v0.1.0-alpha.0`).
 
 To roll back only the images, without rebuilding, apply the older tag from the current checkout:
 
@@ -58,7 +58,7 @@ The next deploy then stages the files under the new prefix in Cloud Build (about
 
 `echoforge-deploy-sa` (`ci.tf`) holds the roles Terraform needs: project IAM, service accounts, custom roles, and Secret Manager secrets with their IAM (`roles/secretmanager.admin`). That makes it effectively a project admin, so only the trigger and maintainers use it, and no key exists for it.
 
-GitHub Actions doesn't call Google Cloud at all. Cloud Build reads the repository through its own GitHub connection, so GitHub holds no Workload Identity Federation setup or JSON key.
+`Deploy (GCP)` doesn't use it directly. It signs in as `echoforge-github-release` through the `github` Workload Identity pool (`ci.tf`), which accepts only release tags (`refs/tags/v*`) from this repository, so GitHub holds no JSON key. That account can start Cloud Build builds, upload to the `<project>-build-sources` bucket (kept for a day) and act as `echoforge-deploy-sa`, nothing else. Changing the pool or those grants needs an administrator: the deploy account can only read them.
 
 ## AWS
 
@@ -75,7 +75,7 @@ The run's summary lists the plan's changes. Changes to the deploy role itself (`
 ### Turning it on
 
 1. Apply `infrastructure/aws` once as an administrator (it creates the OIDC provider and the deploy role).
-2. Set the repository variable `AWS_DEPLOY_ROLE_ARN` to `terraform output -raw deploy_role_arn`. Until it's set, the workflow skips every job.
+2. Set the repository variable `AWS_DEPLOY_ROLE_ARN` to `terraform output -raw deploy_role_arn`, and `DEPLOY_TARGET` to `aws` ([Deploy target](/contributing/ci-cd#deploy-target)). Until both are set, the workflows skip every job.
 3. Optionally set `AWS_REGION` (default `us-west-2`) and, for a new account without the budget yet, the `BUDGET_ALERT_EMAIL` secret. Otherwise the workflow reuses the existing budget's address, masked in the logs.
 
 `CI_ENABLED=false` or `RELEASE_ENABLED=false` stops AWS deploys too, as on GCP.

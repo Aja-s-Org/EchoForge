@@ -1,12 +1,13 @@
 # Release and deploy to GCP (#50), including the web app on Firebase Hosting (#59).
 #
-# The Cloud Build trigger in infrastructure/gcp/ci.tf runs this on every
-# release tag (vX.Y.Z[-alpha.N]) that the release job in
-# .github/workflows/build-test-common.yml pushes. It builds both images in GCP,
+# The Deploy (GCP) workflow (.github/workflows/deploy-gcp.yml) runs this on
+# every release tag (vX.Y.Z[-alpha.N]) that the release job in
+# .github/workflows/build-test-common.yml pushes, when the DEPLOY_TARGET
+# repository variable is "gcp" (#82). It builds both images in GCP,
 # stages model files when models.json points at a new bucket prefix, and applies
 # infrastructure/gcp with the images pinned to the release tag. Any failed step
 # stops the build before `terraform apply`, so the previous release keeps running,
-# and the trigger reports a failed check on the tagged commit.
+# and the workflow run fails.
 #
 # Manual deploy (CI down, or redeploying an older tag): check out the tag and run
 #   gcloud builds submit --region us-central1 --config cloudbuild.yaml \
@@ -15,7 +16,7 @@
 # which uploads the checkout (see .gcloudignore) and runs the same steps.
 substitutions:
   _REGISTRY: us-central1-docker.pkg.dev/echoforge-494507/echoforge-repo
-  # Empty for trigger builds, which use the release tag. Set it for manual builds.
+  # The release tag. Deploy (GCP) and the manual deploy both set it.
   _IMAGE_TAG: ''
 
 options:

@@ -38,19 +38,7 @@ variable "artifact_registry_repository" {
 variable "github_repository" {
   type        = string
   default     = "Aja-s-Org/EchoForge"
-  description = "owner/name of the GitHub repository Cloud Build deploys from"
-}
-
-variable "cloudbuild_github_connection" {
-  type        = string
-  default     = ""
-  description = "Name of the Cloud Build (2nd gen) GitHub connection in gcp_region. Empty until the one-time console step in README.md is done; no trigger exists without it"
-}
-
-variable "release_tag_pattern" {
-  type        = string
-  default     = "^v[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.]+)?$"
-  description = "Tags that trigger a deploy (the release job tags vX.Y.Z and vX.Y.Z-alpha.N)"
+  description = "owner/name of the only GitHub repository whose release tags may start a deploy (#82)"
 }
 
 variable "voice_sample_max_bytes" {

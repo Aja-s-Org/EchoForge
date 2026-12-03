@@ -37,7 +37,7 @@ Clients poll the public job routes meanwhile. A clone submitted at the cap stays
 | `google_secret_manager_secret` and versions | Signing key, API keys and the optional Turnstile secret ([Web sessions](./web-sessions)) |
 | `random_password.web_session_signing_key` | Generates the 64-character signing key. It's only ever in Secret Manager and Terraform state |
 | `google_secret_manager_secret_iam_member` | `roles/secretmanager.secretAccessor` on each secret, for the API's service account only |
-| `google_cloudbuild_trigger.release_deploy` | Builds and deploys each release tag ([Release and deploy](./release)) |
+| `google_iam_workload_identity_pool.github` and `echoforge-github-release` | Lets the `Deploy (GCP)` workflow start release builds without a key ([Release and deploy](./release)) |
 | `hosting.tf` | Firebase Hosting for the web app ([Web hosting](./hosting)) |
 | `gpu.tf` and `scripts/vertex-gpu-endpoint.sh` | Optional Vertex AI L4 endpoint for long clones, off by default ([GPU](./gpu)) |
 
