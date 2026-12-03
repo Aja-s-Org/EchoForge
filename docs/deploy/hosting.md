@@ -25,25 +25,32 @@ CloudFront with Origin Access Control. `terraform output web_url` is the
 CloudFront domain, or the custom domain when `web_custom_domain` is set.
 
 - **`/api/*`** is an ordered CloudFront behaviour to the API Function URL. It
-  forwards every method and header except `Host`, and disables caching.
+  forwards every method and header except `Host`, disables caching, adds HSTS,
+  `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`, and injects a
+  secret `x-cloudfront-origin-verify` header. The API rejects HTTP requests that
+  are missing that header, so direct Function URL calls cannot spoof
+  `X-Forwarded-For` to bypass per-IP session limits. Use the CloudFront/web URL
+  for API-key clients.
 - **`/assets/*`** is cached for a year and marked immutable, because Vite
   hashes those file names.
 - **Everything else** (`index.html`) is fetched from S3 on each request. A
   CloudFront Function rewrites paths without a file extension to `index.html`,
   so client routes fall back to the app without turning API 403/404 responses
   into HTML.
-- **Security headers** come from a CloudFront response headers policy:
+- **Security headers** come from CloudFront response headers policies: HSTS,
   `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and
   `Referrer-Policy: strict-origin-when-cross-origin`.
-- The release workflow builds the app, runs `aws s3 sync` after `terraform apply`,
-  and then invalidates `/*`.
+- The release workflow builds the app, uploads new assets, uploads `index.html`
+  and other unhashed files, prunes assets older than the current or previous
+  release, and then invalidates `/*`. It does not delete live assets before the
+  new HTML is in place.
 
 ### Settings that follow from the CloudFront hop
 
 - **`api_trust_proxy_hops = 2`.** CloudFront and the Function URL add two
-  proxies in front of the Lambda. A caller going straight to the Function URL
-  can still put one made-up address in `X-Forwarded-For`; Turnstile (#62) is
-  the real defence against that. This is set in `terraform.tfvars`.
+  proxies in front of the Lambda. This is set in `terraform.tfvars`. Direct
+  Function URL calls are rejected by the API unless they carry CloudFront's
+  secret origin header, so clients should use the CloudFront/web URL.
 - **`cors_origins`** only needs extra origins such as the dev server. Terraform
   adds the CloudFront domain and any custom web domain to the samples bucket's
   CORS rule automatically, because uploads go straight to S3.
@@ -74,9 +81,22 @@ On AWS:
 ```bash
 BUCKET="$(terraform -chdir=infrastructure/aws output -raw web_bucket_name)"
 DIST="$(terraform -chdir=infrastructure/aws output -raw web_distribution_id)"
-aws s3 sync dist/apps/web/assets "s3://$BUCKET/assets" --delete \
+PREV="$(mktemp)"
+aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "assets/" \
+  --query 'Contents[].Key' --output text | tr '\t' '\n' | sed '/^$/d; /^None$/d' > "$PREV" || true
+aws s3 sync dist/apps/web/assets "s3://$BUCKET/assets" \
   --cache-control "public, max-age=31536000, immutable"
 aws s3 sync dist/apps/web "s3://$BUCKET" --delete \
   --exclude "assets/*" --cache-control "no-cache"
+CUR="$(mktemp)"
+find dist/apps/web/assets -type f | sed 's#^dist/apps/web/##' | sort > "$CUR"
+sort -u "$PREV" -o "$PREV"
+while IFS= read -r key; do
+  [ -n "$key" ] || continue
+  grep -Fqx "$key" "$CUR" && continue
+  grep -Fqx "$key" "$PREV" && continue
+  aws s3 rm "s3://$BUCKET/$key"
+done < <(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "assets/" \
+  --query 'Contents[].Key' --output text | tr '\t' '\n' | sed '/^$/d; /^None$/d')
 aws cloudfront create-invalidation --distribution-id "$DIST" --paths '/*'
 ```

@@ -185,6 +185,7 @@ resource "aws_lambda_function" "api" {
       WEB_SESSION_SIGNING_KEY_SECRET_ARN = aws_secretsmanager_secret.web_session_signing_key.arn
       ECHOFORGE_API_KEYS_SECRET_ARN      = aws_secretsmanager_secret.api_keys.arn
       TURNSTILE_SECRET_KEY_SECRET_ARN    = aws_secretsmanager_secret.turnstile_secret_key.arn
+      CLOUDFRONT_ORIGIN_VERIFY           = random_password.cloudfront_origin_secret.result
     })
   }
 

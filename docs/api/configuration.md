@@ -4,76 +4,77 @@ The API reads plain environment variables. It uses no cloud-specific secret SDK:
 
 ## Storage and samples
 
-| Variable | Default | Notes |
-|---|---|---|
-| `CLOUD_PROVIDER` | `aws` | `aws` or `gcp` |
-| `ECHOFORGE_SAMPLES_BUCKET` | `echoforge-samples` | Bucket for samples and results |
-| `AWS_REGION` | `us-east-1` | AWS only |
-| `VOICE_SAMPLE_MAX_BYTES` | `52428800` (50 MiB) | One limit for the signed upload range, the `/voice/clone` check and the worker. Terraform: `voice_sample_max_bytes` |
-| `PORT` | `3000` | |
+| Variable                   | Default             | Notes                                                                                                               |
+| -------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `CLOUD_PROVIDER`           | `aws`               | `aws` or `gcp`                                                                                                      |
+| `ECHOFORGE_SAMPLES_BUCKET` | `echoforge-samples` | Bucket for samples and results                                                                                      |
+| `AWS_REGION`               | `us-east-1`         | AWS only                                                                                                            |
+| `VOICE_SAMPLE_MAX_BYTES`   | `52428800` (50 MiB) | One limit for the signed upload range, the `/voice/clone` check and the worker. Terraform: `voice_sample_max_bytes` |
+| `PORT`                     | `3000`              |                                                                                                                     |
 
 ## Authentication
 
-| Variable | Default | Notes |
-|---|---|---|
-| `ECHOFORGE_API_KEYS` | empty | Comma-separated accepted keys. Empty means every key is rejected |
-| `INTERNAL_SERVICE_ACCOUNTS` | push and scheduler accounts | Identities allowed on `/internal/*`. On AWS (`CLOUD_PROVIDER=aws`) these routes return 404: SQS and EventBridge Scheduler invoke the Lambda handler in `src/lambda.ts` directly |
-| `PUSH_SERVICE_ACCOUNT_EMAIL`, `SCHEDULER_SERVICE_ACCOUNT_EMAIL` | none | Used when `INTERNAL_SERVICE_ACCOUNTS` is unset |
-| `TRUST_PROXY_HOPS` | `1` | Proxies to skip in `X-Forwarded-For`. `1` for Cloud Run, `2` behind Firebase Hosting or CloudFront -> Function URL |
-| `VOICE_CLONING_RATE_LIMIT_REQUESTS_PER_MINUTE` | `10` | Per-IP limit on the voice routes |
+| Variable                                                        | Default                     | Notes                                                                                                                                                                                                                                                      |
+| --------------------------------------------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ECHOFORGE_API_KEYS`                                            | empty                       | Comma-separated accepted keys. Empty means every key is rejected                                                                                                                                                                                           |
+| `INTERNAL_SERVICE_ACCOUNTS`                                     | push and scheduler accounts | Identities allowed on `/internal/*`. On AWS (`CLOUD_PROVIDER=aws`) these routes return 404: SQS and EventBridge Scheduler invoke the Lambda handler in `src/lambda.ts` directly                                                                            |
+| `PUSH_SERVICE_ACCOUNT_EMAIL`, `SCHEDULER_SERVICE_ACCOUNT_EMAIL` | none                        | Used when `INTERNAL_SERVICE_ACCOUNTS` is unset                                                                                                                                                                                                             |
+| `TRUST_PROXY_HOPS`                                              | `1`                         | Proxies to skip in `X-Forwarded-For`. `1` for Cloud Run, `2` behind Firebase Hosting or CloudFront -> Function URL                                                                                                                                         |
+| `CLOUDFRONT_ORIGIN_VERIFY`                                      | unset                       | When set, HTTP requests missing the matching `x-cloudfront-origin-verify` header are rejected with 403. Terraform sets this on AWS so direct Function URL calls cannot bypass per-IP web-session limits; API-key clients should use the CloudFront/web URL |
+| `VOICE_CLONING_RATE_LIMIT_REQUESTS_PER_MINUTE`                  | `10`                        | Per-IP limit on the voice routes                                                                                                                                                                                                                           |
 
 ## Web sessions
 
-| Variable | Default | Notes |
-|---|---|---|
-| `WEB_SESSION_SIGNING_KEY` | none | At least 32 random bytes. Without it `/api/web/*` returns `503` |
-| `TURNSTILE_SECRET_KEY` | none | Unset skips Turnstile. Local development only |
-| `WEB_SESSION_REQUIRE_TURNSTILE` | `false` (Terraform: `true`) | With no Turnstile secret, return `503` instead of skipping the check |
-| `WEB_SESSION_TTL_SECONDS` | `43200` (12 h) | Token lifetime |
-| `WEB_SESSION_MAX_AGE_SECONDS` | `604800` (7 days) | Refresh can't extend a session past this |
-| `WEB_SESSION_REFRESH_GRACE_SECONDS` | `3600` (1 h) | How long after expiry a token can still be refreshed |
-| `WEB_SESSION_MAX_ACTIVE_JOBS` | `2` | Queued or running jobs per session |
-| `WEB_SESSION_MAX_CLONES_PER_HOUR` | `10` | Clones per session per hour |
-| `WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR` | `20` | Sessions per IP per hour |
+| Variable                                  | Default                     | Notes                                                                |
+| ----------------------------------------- | --------------------------- | -------------------------------------------------------------------- |
+| `WEB_SESSION_SIGNING_KEY`                 | none                        | At least 32 random bytes. Without it `/api/web/*` returns `503`      |
+| `TURNSTILE_SECRET_KEY`                    | none                        | Unset skips Turnstile. Local development only                        |
+| `WEB_SESSION_REQUIRE_TURNSTILE`           | `false` (Terraform: `true`) | With no Turnstile secret, return `503` instead of skipping the check |
+| `WEB_SESSION_TTL_SECONDS`                 | `43200` (12 h)              | Token lifetime                                                       |
+| `WEB_SESSION_MAX_AGE_SECONDS`             | `604800` (7 days)           | Refresh can't extend a session past this                             |
+| `WEB_SESSION_REFRESH_GRACE_SECONDS`       | `3600` (1 h)                | How long after expiry a token can still be refreshed                 |
+| `WEB_SESSION_MAX_ACTIVE_JOBS`             | `2`                         | Queued or running jobs per session                                   |
+| `WEB_SESSION_MAX_CLONES_PER_HOUR`         | `10`                        | Clones per session per hour                                          |
+| `WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR` | `20`                        | Sessions per IP per hour                                             |
 
 ## Jobs
 
-| Variable | Default | Notes |
-|---|---|---|
-| `JOB_STORE` | `memory` | `memory`, `firestore` or `dynamodb`. See [Job store](/components/job-store) |
-| `FIRESTORE_COLLECTION` | `voice-jobs` | Firestore only |
-| `DYNAMODB_TABLE` | `echoforge-voice-jobs` | DynamoDB jobs table |
-| `DYNAMODB_WEB_SESSIONS_TABLE` | `echoforge-web-sessions` | DynamoDB web-session table |
-| `DYNAMODB_ENDPOINT` | none | DynamoDB Local only, for example `http://127.0.0.1:8000` |
-| `VOICE_JOB_LAUNCHER` | `gcp` when `CLOUD_PROVIDER=gcp`, `ecs` when `CLOUD_PROVIDER=aws`, else `local` | `local` runs inference in-process through `VOICE_INFERENCE_URL`; `ecs` launches Fargate clone tasks |
-| `CLONE_JOBS_TOPIC` | none | Pub/Sub topic that jobs are queued on |
-| `CLONE_JOBS_QUEUE_URL` | none | SQS queue that jobs are queued on when `CLOUD_PROVIDER=aws` (`terraform output job_queue_urls`). Unset `CLOUD_PROVIDER` keeps the in-memory queue |
-| `GCP_PROJECT_ID`, `GCP_REGION`, `VOICE_CLONE_JOB_NAME` | none | Where the Cloud Run clone job lives |
-| `ECS_CLUSTER`, `VOICE_CLONE_ECS_TASK_DEFINITION`, `ECS_SUBNETS`, `ECS_SECURITY_GROUPS` | none | Required when `VOICE_JOB_LAUNCHER=ecs` |
-| `VOICE_CLONE_ECS_GPU_TASK_DEFINITION` | none | Optional GPU task definition for GPU-routed ECS clones (#73) |
-| `VOICE_JOB_MAX_CONCURRENT` | `4` | Clone tasks running at once, across everyone |
-| `VOICE_JOB_LEASE_MS` | `600000` (10 min) | How long a dispatched job may go without a heartbeat |
-| `VOICE_JOB_DEADLINE_SECONDS` | none | Time limit for one clone. Sets the text-length limit; unset means no limit |
-| `VOICE_INFERENCE_URL`, `VOICE_INFERENCE_TIMEOUT_MS`, `VOICE_INFERENCE_AUTH` | none | The inference service, for the local launcher |
+| Variable                                                                               | Default                                                                        | Notes                                                                                                                                             |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `JOB_STORE`                                                                            | `memory`                                                                       | `memory`, `firestore` or `dynamodb`. See [Job store](/components/job-store)                                                                       |
+| `FIRESTORE_COLLECTION`                                                                 | `voice-jobs`                                                                   | Firestore only                                                                                                                                    |
+| `DYNAMODB_TABLE`                                                                       | `echoforge-voice-jobs`                                                         | DynamoDB jobs table                                                                                                                               |
+| `DYNAMODB_WEB_SESSIONS_TABLE`                                                          | `echoforge-web-sessions`                                                       | DynamoDB web-session table                                                                                                                        |
+| `DYNAMODB_ENDPOINT`                                                                    | none                                                                           | DynamoDB Local only, for example `http://127.0.0.1:8000`                                                                                          |
+| `VOICE_JOB_LAUNCHER`                                                                   | `gcp` when `CLOUD_PROVIDER=gcp`, `ecs` when `CLOUD_PROVIDER=aws`, else `local` | `local` runs inference in-process through `VOICE_INFERENCE_URL`; `ecs` launches Fargate clone tasks                                               |
+| `CLONE_JOBS_TOPIC`                                                                     | none                                                                           | Pub/Sub topic that jobs are queued on                                                                                                             |
+| `CLONE_JOBS_QUEUE_URL`                                                                 | none                                                                           | SQS queue that jobs are queued on when `CLOUD_PROVIDER=aws` (`terraform output job_queue_urls`). Unset `CLOUD_PROVIDER` keeps the in-memory queue |
+| `GCP_PROJECT_ID`, `GCP_REGION`, `VOICE_CLONE_JOB_NAME`                                 | none                                                                           | Where the Cloud Run clone job lives                                                                                                               |
+| `ECS_CLUSTER`, `VOICE_CLONE_ECS_TASK_DEFINITION`, `ECS_SUBNETS`, `ECS_SECURITY_GROUPS` | none                                                                           | Required when `VOICE_JOB_LAUNCHER=ecs`                                                                                                            |
+| `VOICE_CLONE_ECS_GPU_TASK_DEFINITION`                                                  | none                                                                           | Optional GPU task definition for GPU-routed ECS clones (#73)                                                                                      |
+| `VOICE_JOB_MAX_CONCURRENT`                                                             | `4`                                                                            | Clone tasks running at once, across everyone                                                                                                      |
+| `VOICE_JOB_LEASE_MS`                                                                   | `600000` (10 min)                                                              | How long a dispatched job may go without a heartbeat                                                                                              |
+| `VOICE_JOB_DEADLINE_SECONDS`                                                           | none                                                                           | Time limit for one clone. Sets the text-length limit; unset means no limit                                                                        |
+| `VOICE_INFERENCE_URL`, `VOICE_INFERENCE_TIMEOUT_MS`, `VOICE_INFERENCE_AUTH`            | none                                                                           | The inference service, for the local launcher                                                                                                     |
 
 ## Time estimates and splitting
 
 The defaults are the measured CPU rates from [Performance](/performance/).
 
-| Variable | Default | Notes |
-|---|---|---|
-| `VOICE_CLONE_STARTUP_SECONDS` | `210` | Fixed cost to start a clone |
-| `VOICE_CLONE_SECONDS_PER_CHAR` | `1.9` | Generation time per character |
-| `VOICE_CLONE_TRANSCRIBE_SECONDS` | `40` | Added when there's no `sampleTranscript` |
-| `VOICE_SPLIT_THRESHOLD_SECONDS` | `1800` | Clones expected to take longer are split |
-| `VOICE_SPLIT_TARGET_SECONDS` | `1200` | Aim for parts of about this long |
-| `VOICE_SPLIT_MAX_PARTS` | `4` | `1` turns splitting off |
-| `VOICE_SPLIT_ASSEMBLE_SECONDS` | `30` | Time to join the parts |
-| `VOICE_GPU_THRESHOLD_SECONDS` | none | Clones expected to take longer go to the GPU. Unset means no GPU routing |
-| `VOICE_GPU_STARTUP_SECONDS` | `600` | |
-| `VOICE_GPU_SECONDS_PER_CHAR` | `0.05` | |
-| `VOICE_GPU_TRANSCRIBE_SECONDS` | `10` | |
-| `VOICE_GPU_MAX_CONCURRENT` | `1` | GPU clones running at once |
+| Variable                         | Default | Notes                                                                    |
+| -------------------------------- | ------- | ------------------------------------------------------------------------ |
+| `VOICE_CLONE_STARTUP_SECONDS`    | `210`   | Fixed cost to start a clone                                              |
+| `VOICE_CLONE_SECONDS_PER_CHAR`   | `1.9`   | Generation time per character                                            |
+| `VOICE_CLONE_TRANSCRIBE_SECONDS` | `40`    | Added when there's no `sampleTranscript`                                 |
+| `VOICE_SPLIT_THRESHOLD_SECONDS`  | `1800`  | Clones expected to take longer are split                                 |
+| `VOICE_SPLIT_TARGET_SECONDS`     | `1200`  | Aim for parts of about this long                                         |
+| `VOICE_SPLIT_MAX_PARTS`          | `4`     | `1` turns splitting off                                                  |
+| `VOICE_SPLIT_ASSEMBLE_SECONDS`   | `30`    | Time to join the parts                                                   |
+| `VOICE_GPU_THRESHOLD_SECONDS`    | none    | Clones expected to take longer go to the GPU. Unset means no GPU routing |
+| `VOICE_GPU_STARTUP_SECONDS`      | `600`   |                                                                          |
+| `VOICE_GPU_SECONDS_PER_CHAR`     | `0.05`  |                                                                          |
+| `VOICE_GPU_TRANSCRIBE_SECONDS`   | `10`    |                                                                          |
+| `VOICE_GPU_MAX_CONCURRENT`       | `1`     | GPU clones running at once                                               |
 
 ## Legacy
 
