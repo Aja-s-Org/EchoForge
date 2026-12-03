@@ -290,10 +290,22 @@ jobs:
           # Vite hashes /assets/*, so they can be cached forever. Upload new
           # assets before index.html so the live page never points at missing
           # chunks. Keep the previous release's assets for open tabs, but prune
-          # anything older than the current or previous release.
-          previous_assets="$(mktemp)"
-          aws s3api list-objects-v2 --bucket "$bucket" --prefix "assets/" \
-            --query 'Contents[].Key' --output text | tr '\t' '\n' | sed '/^$/d; /^None$/d' > "$previous_assets" || true
+          # anything older than the current or previous release. The manifest
+          # is the prior release's set; a bucket listing here would include
+          # every stale asset and prevent pruning it.
+          old_manifest="$(mktemp)"
+          manifest_key="assets-manifest.txt"
+          existing_manifest="$(aws s3api list-objects-v2 --bucket "$bucket" \
+            --prefix "$manifest_key" --query "Contents[?Key=='$manifest_key'].Key | [0]" \
+            --output text)"
+          if [ "$existing_manifest" != "None" ]; then
+            aws s3 cp "s3://$bucket/$manifest_key" "$old_manifest"
+          else
+            : > "$old_manifest"
+          fi
+
+          current_manifest="$(mktemp)"
+          find dist/apps/web/assets -type f | sed 's#^dist/apps/web/##' | sort -u > "$current_manifest"
 
           aws s3 sync dist/apps/web/assets "s3://$bucket/assets" \
             --cache-control "public, max-age=31536000, immutable"
@@ -304,16 +316,21 @@ jobs:
             --exclude "assets/*" \
             --cache-control "no-cache"
 
-          current_assets="$(mktemp)"
-          find dist/apps/web/assets -type f | sed 's#^dist/apps/web/##' | sort > "$current_assets"
-          sort -u "$previous_assets" -o "$previous_assets"
-          while IFS= read -r key; do
-            [ -n "$key" ] || continue
-            if ! grep -Fqx "$key" "$current_assets" && ! grep -Fqx "$key" "$previous_assets"; then
-              aws s3 rm "s3://$bucket/$key"
-            fi
-          done < <(aws s3api list-objects-v2 --bucket "$bucket" --prefix "assets/" \
-            --query 'Contents[].Key' --output text | tr '\t' '\n' | sed '/^$/d; /^None$/d')
+          keep_assets="$(mktemp)"
+          cat "$old_manifest" "$current_manifest" | sort -u > "$keep_assets"
+          aws s3api list-objects-v2 --bucket "$bucket" --prefix "assets/" \
+            --query 'Contents[].Key' --output text | tr '\t' '\n' | sed '/^$/d; /^None$/d' | sort -u |
+            while IFS= read -r key; do
+              [ -n "$key" ] || continue
+              if ! grep -Fqx "$key" "$keep_assets"; then
+                aws s3 rm "s3://$bucket/$key"
+              fi
+            done
+
+          # Replace the manifest only after pruning succeeds. If this step
+          # fails, the next deploy still has the previous release's manifest.
+          aws s3 cp "$current_manifest" "s3://$bucket/$manifest_key" \
+            --cache-control "no-cache"
 
           aws cloudfront create-invalidation \
             --distribution-id "$distribution" --paths '/*'
