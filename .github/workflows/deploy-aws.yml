@@ -183,6 +183,9 @@ jobs:
       - name: build web
         env:
           HUSKY: 0
+          # Public Turnstile site key (#62); the widget's hostnames must
+          # include the CloudFront domain.
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
         run: npx nx build web --skip-nx-cache
       - uses: actions/upload-artifact@v7
         with:
