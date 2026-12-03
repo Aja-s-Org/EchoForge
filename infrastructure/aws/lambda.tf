@@ -97,9 +97,30 @@ resource "aws_iam_role" "api_lambda" {
   tags = { Name = "${var.app_name}-api-lambda" }
 }
 
-resource "aws_iam_role_policy_attachment" "api_lambda_basic_execution" {
+data "aws_iam_policy_document" "api_lambda_logs" {
+  statement {
+    sid = "WriteApiLambdaLogs"
+    actions = [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents",
+    ]
+    resources = [
+      "${aws_cloudwatch_log_group.api_lambda.arn}:*",
+    ]
+  }
+}
+
+resource "aws_iam_policy" "api_lambda_logs" {
+  name        = "${var.app_name}-api-lambda-logs"
+  description = "EchoForge API Lambda: write CloudWatch logs"
+  policy      = data.aws_iam_policy_document.api_lambda_logs.json
+
+  tags = { Name = "${var.app_name}-api-lambda-logs" }
+}
+
+resource "aws_iam_role_policy_attachment" "api_lambda_logs" {
   role       = aws_iam_role.api_lambda.name
-  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+  policy_arn = aws_iam_policy.api_lambda_logs.arn
 }
 
 resource "aws_iam_role_policy_attachment" "api_lambda_storage" {
@@ -161,15 +182,15 @@ resource "aws_lambda_function" "api" {
 
   environment {
     variables = merge(local.api_env, {
-      WEB_SESSION_SIGNING_KEY = aws_secretsmanager_secret_version.web_session_signing_key.secret_string
-      ECHOFORGE_API_KEYS      = aws_secretsmanager_secret_version.api_keys.secret_string
-      TURNSTILE_SECRET_KEY    = var.turnstile_secret_key
+      WEB_SESSION_SIGNING_KEY_SECRET_ARN = aws_secretsmanager_secret.web_session_signing_key.arn
+      ECHOFORGE_API_KEYS_SECRET_ARN      = aws_secretsmanager_secret.api_keys.arn
+      TURNSTILE_SECRET_KEY_SECRET_ARN    = aws_secretsmanager_secret.turnstile_secret_key.arn
     })
   }
 
   depends_on = [
     aws_cloudwatch_log_group.api_lambda,
-    aws_iam_role_policy_attachment.api_lambda_basic_execution,
+    aws_iam_role_policy_attachment.api_lambda_logs,
     aws_iam_role_policy_attachment.api_lambda_storage,
     aws_iam_role_policy_attachment.api_lambda_dynamodb,
     aws_iam_role_policy_attachment.api_lambda_queue,
@@ -202,10 +223,11 @@ resource "aws_lambda_permission" "function_url_public" {
 }
 
 resource "aws_lambda_permission" "function_url_invoke" {
-  statement_id  = "FunctionURLAllowInvoke"
-  action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.api.function_name
-  principal     = "*"
+  statement_id             = "FunctionURLAllowInvoke"
+  action                   = "lambda:InvokeFunction"
+  function_name            = aws_lambda_function.api.function_name
+  principal                = "*"
+  invoked_via_function_url = true
 }
 
 resource "aws_lambda_event_source_mapping" "clone_jobs" {

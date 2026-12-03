@@ -75,7 +75,7 @@ jobs:
       matrix:
         include:
           - image: backend-api
-            dockerfile: apps/backend-api/Dockerfile
+            dockerfile: apps/backend-api/Dockerfile.lambda
             build: npx nx run-many -t build -p backend-api storage-utils --skip-nx-cache
           - image: voice-inference
             dockerfile: apps/voice-inference/Dockerfile
@@ -212,6 +212,7 @@ jobs:
       - name: terraform plan
         env:
           TF_VAR_voice_inference_image_tag: ${{ env.TAG }}
+          TF_VAR_backend_api_image_tag: ${{ env.TAG }}
         run: |
           terraform plan -no-color -out=tfplan > plan.txt 2>&1 || { cat plan.txt; exit 1; }
           summary="$(grep -E '^(Plan:|No changes)' plan.txt || true)"

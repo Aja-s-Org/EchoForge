@@ -31,7 +31,7 @@
               "{projectRoot}/eslint.config.{js,cjs,mjs}",
               "{projectRoot}/vite.config.{js,ts,mjs,mts}"
             ],
-            "ignoredDependencies": ["@nestjs/platform-express"]
+            "ignoredDependencies": ["@nestjs/platform-express", "@types/aws-lambda"]
           }
         ]
       }
