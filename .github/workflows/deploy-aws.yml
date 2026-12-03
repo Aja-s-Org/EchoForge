@@ -228,9 +228,13 @@ jobs:
       - name: refuse destroys
         if: ${{ !inputs.allow_destroy }}
         run: |
-          if grep -qE 'will be destroyed|must be replaced' plan.txt; then
+          # Task definitions can't be edited, so every new image replaces one
+          # with a new revision; that isn't a destroy worth stopping for.
+          destroys="$(grep -E 'will be destroyed|must be replaced' plan.txt \
+            | grep -vE '# aws_ecs_task_definition\.[A-Za-z0-9_]+ must be replaced' || true)"
+          if [ -n "$destroys" ]; then
             echo "The plan destroys or replaces resources. Re-run from Actions with allow_destroy if that is intended." >&2
-            grep -E 'will be destroyed|must be replaced' plan.txt >&2
+            echo "$destroys" >&2
             exit 1
           fi
       - name: terraform apply
