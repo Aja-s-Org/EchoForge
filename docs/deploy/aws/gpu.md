@@ -31,7 +31,7 @@ Temporary benchmark settings in a tfvars file (for example `voice_gpu_threshold_
 
 ## Routing and fallback
 
-When GPU routing is enabled, the API can route a clone to GPU when its CPU estimate exceeds `voice_gpu_threshold_seconds`, or when a warm GPU slot is available. The exact behavior is implemented in the API/launcher and should be validated against [Performance](/performance/) measurements before changing defaults.
+When GPU routing is enabled, a clone goes to GPU when its CPU estimate exceeds `voice_gpu_threshold_seconds`, or when a GPU instance is already warm, in which case startup time is not counted.
 
 Fallback behaviour:
 
