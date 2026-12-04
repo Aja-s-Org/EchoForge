@@ -1,3 +1,17 @@
+## 0.1.0-alpha.17 (2026-12-04)
+
+### 🩹 Fixes
+
+- **voice-inference:** let the GPU worker publish job events on AWS ([9a18cd6](https://github.com/Aja-s-Org/EchoForge/commit/9a18cd6))
+
+### 🔥 Performance
+
+- **aws:** route GPU clones by the g4dn.xlarge benchmark ([#73](https://github.com/Aja-s-Org/EchoForge/pull/73))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.16 (2026-12-04)
 
 ### 🚀 Features
