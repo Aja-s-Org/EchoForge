@@ -12,12 +12,9 @@ api_trust_proxy_hops = 2
 # it, for example: TF_VAR_budget_alert_email=you@example.com terraform apply
 # Or put budget_alert_email in a gitignored secrets.auto.tfvars.
 
-# GPU clones (#73), switched on to benchmark them on AWS. Every clone goes to
-# the GPU (threshold 1 s) on at most one g4dn.xlarge, so cold and warm runs
-# are clear and spend stays capped. The scale-up timeout is the maximum while
-# the cold start is measured. Replace these with measured values afterwards.
+# GPU clones (#73). The scale-up timeout comes from the cold-start benchmark in
+# docs/performance (the slowest cold start took 332 s from submit to claim), with
+# room for a slow instance launch. The other GPU settings use the measured
+# defaults in variables.tf.
 voice_gpu_enabled                 = true
-voice_gpu_threshold_seconds       = 1
-voice_gpu_scaleup_timeout_seconds = 1800
-voice_gpu_instance_types          = ["g4dn.xlarge"]
-voice_gpu_max_instances           = 1
+voice_gpu_scaleup_timeout_seconds = 600

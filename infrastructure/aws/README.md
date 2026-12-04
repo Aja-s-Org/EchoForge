@@ -234,7 +234,7 @@ public egress, so SQS and other AWS APIs work without NAT or paid interface
 endpoints. GCP keeps its separate Vertex endpoint path.
 
 The API routes jobs to GPU when their CPU estimate exceeds
-`voice_gpu_threshold_seconds` (2,900 seconds by default), or when a warm ECS
+`voice_gpu_threshold_seconds` (3,500 seconds by default, about 1,750 characters), or when a warm ECS
 instance has a free GPU. If GPU slots are full or `RunTask` fails, a
 CPU-eligible job is changed to CPU immediately; text beyond the CPU limit stays
 queued for GPU capacity. The one-minute sweep checks pending or
@@ -244,13 +244,13 @@ ensures that a late GPU task and a CPU task cannot both run the same job.
 Fallback logs a reason, increments the `gpuFallbackJobs` admin metric, and
 updates `estimatedTime` in subsequent job-status responses.
 
-The startup (`300` seconds) and generation (`0.045` seconds per character)
-defaults are planning estimates, not AWS measurements. See
-[Performance › AWS GPU estimates](../../docs/performance#aws-gpu-estimates).
-Replace them and the threshold with benchmark results before relying on the
-cost break-even point. `voice_gpu_scaleup_timeout_seconds` has no default when
-GPU is enabled; measure cold boot, image pull, model copy and time to claim, then
-set the variable. Setting `voice_gpu_enabled = false` removes the optional GPU
+The startup (`370` seconds), generation (`0.035` seconds per character) and
+threshold defaults come from the `g4dn.xlarge` benchmark in
+[Performance › AWS GPU estimates](../../docs/performance#aws-gpu-estimates);
+the threshold is where a cold GPU clone and a Fargate clone cost the same.
+`voice_gpu_scaleup_timeout_seconds` has no default when GPU is enabled;
+`terraform.tfvars` sets it to `600` from the slowest measured cold start (332
+seconds). Setting `voice_gpu_enabled = false` removes the optional GPU
 task and capacity provider; CPU remains available.
 
 ## API Lambda

@@ -70,14 +70,14 @@ The defaults are the measured CPU rates from [Performance](/performance/).
 | `VOICE_SPLIT_TARGET_SECONDS`        | `1200`  | Aim for parts of about this long                                                                                                      |
 | `VOICE_SPLIT_MAX_PARTS`             | `4`     | `1` turns splitting off                                                                                                               |
 | `VOICE_SPLIT_ASSEMBLE_SECONDS`      | `30`    | Time to join the parts                                                                                                                |
-| `VOICE_GPU_THRESHOLD_SECONDS`       | none    | Clones expected to take longer go to the GPU. Unset means no GPU routing. AWS Terraform default is `2900` when GPU is enabled; benchmark-specific tfvars may temporarily set it lower. |
+| `VOICE_GPU_THRESHOLD_SECONDS`       | none    | Clones expected to take longer go to the GPU. Unset means no GPU routing. AWS Terraform default is `3500` when GPU is enabled. |
 | `VOICE_GPU_STARTUP_SECONDS`         | `600`   | GPU cold-start estimate used for routing/ETA. |
 | `VOICE_GPU_SECONDS_PER_CHAR`        | `0.05`  | GPU generation estimate per character. |
 | `VOICE_GPU_TRANSCRIBE_SECONDS`      | `10`    | Added when there's no `sampleTranscript` on the GPU path. |
 | `VOICE_GPU_MAX_CONCURRENT`          | `1`     | GPU clones running at once. |
 | `VOICE_GPU_SCALEUP_TIMEOUT_SECONDS` | unset   | Required for AWS GPU when enabled; set from a cold-start benchmark before enabling GPU. Pending/unclaimed tasks fall back after this timeout. |
 
-AWS Terraform supplies GPU routing/time-model values from `voice_gpu_*` only when `voice_gpu_enabled = true`; otherwise GPU routing is off. Use AWS variable defaults for normal deployments (`voice_gpu_threshold_seconds=2900`, instance fallback `g4dn.xlarge,g6.xlarge,g5.xlarge`, `voice_gpu_max_instances=2`); set `voice_gpu_scaleup_timeout_seconds` from measured cold-start data before enabling. GCP continues to use its existing Vertex AI configuration.
+AWS Terraform supplies GPU routing/time-model values from `voice_gpu_*` only when `voice_gpu_enabled = true`; otherwise GPU routing is off. Use AWS variable defaults for normal deployments (`voice_gpu_threshold_seconds=3500`, instance fallback `g4dn.xlarge,g6.xlarge,g5.xlarge`, `voice_gpu_max_instances=2`); set `voice_gpu_scaleup_timeout_seconds` from measured cold-start data before enabling. GCP continues to use its existing Vertex AI configuration.
 
 ## Legacy
 
