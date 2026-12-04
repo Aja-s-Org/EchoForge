@@ -1,3 +1,19 @@
+## 0.1.0-alpha.16 (2026-12-04)
+
+### 🚀 Features
+
+- **aws:** switch GPU clones on to benchmark them ([#73](https://github.com/Aja-s-Org/EchoForge/pull/73), [#101](https://github.com/Aja-s-Org/EchoForge/pull/101), [#99](https://github.com/Aja-s-Org/EchoForge/issues/99))
+
+### 🩹 Fixes
+
+- **release:** cut a release for infrastructure and worker changes ([#101](https://github.com/Aja-s-Org/EchoForge/issues/101))
+- **voice-inference:** let every part of a split ECS clone pass the launch gate ([d3c3d98](https://github.com/Aja-s-Org/EchoForge/commit/d3c3d98))
+
+### ❤️ Thank You
+
+- Aja
+- Aja Sharma
+
 ## 0.1.0-alpha.15 (2026-12-03)
 
 ### 🚀 Features
