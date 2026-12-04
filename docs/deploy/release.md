@@ -14,7 +14,7 @@ Nothing large is built or uploaded from a local machine. A merge to `main` deplo
 
 Changing the job's image only affects new executions; clones already running finish on the old image.
 
-`CI_ENABLED=false` skips the GitHub workflows entirely, `RELEASE_ENABLED=false` keeps CI but cuts no tag, and any `DEPLOY_TARGET` other than `gcp` leaves Google Cloud alone (`aws` deploys to [AWS](#aws) instead). See [CI/CD switches](/contributing/ci-cd).
+`CI_ENABLED=false` or `RELEASE_ENABLED=false` (when those repository variables are set) change CI/release behaviour; unset means on. `DEPLOY_TARGET=gcp` deploys here, `DEPLOY_TARGET=aws` deploys to [AWS](./aws/release), and any other value deploys nowhere. See [CI/CD switches](/contributing/ci-cd).
 
 ## Every plan names the release
 
@@ -61,6 +61,8 @@ The next deploy then stages the files under the new prefix in Cloud Build (about
 `Deploy (GCP)` doesn't use it directly. It signs in as `echoforge-github-release` through the `github` Workload Identity pool (`ci.tf`), which accepts only release tags (`refs/tags/v*`) from this repository, so GitHub holds no JSON key. That account can start Cloud Build builds, upload to the `<project>-build-sources` bucket (kept for a day) and act as `echoforge-deploy-sa`, nothing else. Changing the pool or those grants needs an administrator: the deploy account can only read them.
 
 ## AWS
+
+For the full AWS deployment flow, see [AWS › Release and deploy](./aws/release). Summary:
 
 On AWS the same release tag starts the GitHub Actions workflow
 [`deploy-aws.yml`](https://github.com/Aja-s-Org/EchoForge/blob/main/.github/workflows/deploy-aws.yml)

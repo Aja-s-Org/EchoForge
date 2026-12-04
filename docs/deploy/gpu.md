@@ -1,5 +1,7 @@
 # GPU clones
 
+This page covers the **Google Cloud Vertex AI** GPU path. For AWS ECS GPU clones, see [AWS › GPU on ECS](./aws/gpu).
+
 ## Google Cloud: Vertex AI
 
 A Vertex AI endpoint on one NVIDIA L4 can take the generation step of long clones. It is **off by default** (`voice_gpu_enabled = false`).

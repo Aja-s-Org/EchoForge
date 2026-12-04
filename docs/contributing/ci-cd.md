@@ -34,5 +34,5 @@ gh variable delete CI_ENABLED               # back on
 ```
 
 ::: info Current state
-`CI_ENABLED` and `RELEASE_ENABLED` are both `false` while the Google Cloud deployment is [torn down](/deploy/teardown).
+`CI_ENABLED` and `RELEASE_ENABLED` repository variables have been deleted, so CI and releases run by default. `DEPLOY_TARGET` is `aws`: release tags deploy to AWS. The Google Cloud deployment is [torn down but supported](/deploy/gcp) and can be brought back by setting `DEPLOY_TARGET=gcp` after restoring it.
 :::

@@ -3,7 +3,7 @@
 The Terraform in `infrastructure/gcp` deploys EchoForge to Google Cloud. Each voice clone runs as a Cloud Run job, so the public API only handles requests and Firestore state, and can scale to zero.
 
 ::: warning Currently torn down
-The Google Cloud deployment (project `echoforge-494507`) was torn down in December 2026, and CI/CD is switched off while an AWS deployment with GPUs is built. Only the Terraform state bucket remains. To bring it back, see [Teardown › Bringing it back](./teardown#bringing-it-back).
+The Google Cloud deployment (project `echoforge-494507`) is currently torn down: nothing runs there, and `DEPLOY_TARGET` is `aws`. The GCP Terraform and deployment workflow remain supported. To bring it back, see [Teardown › Bringing it back](./teardown#bringing-it-back) and set `DEPLOY_TARGET=gcp`.
 :::
 
 <a class="diagram" href="/EchoForge/diagrams/gcp-architecture.drawio.svg" target="_blank" title="Open full size"><img src="/diagrams/gcp-architecture.drawio.svg" alt="Google Cloud architecture: the browser reaches the API through Firebase Hosting; the API queues jobs on Pub/Sub, a Cloud Run job does the clone and reports back through a second topic"></a>
