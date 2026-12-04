@@ -1,0 +1,6 @@
+{
+  "name": "voice-inference",
+  "version": "0.1.0-alpha.15",
+  "private": true,
+  "description": "Python F5-TTS clone worker. The manifest only carries the release version, so commits that change the worker cut a release."
+}

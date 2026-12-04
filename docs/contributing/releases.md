@@ -19,11 +19,11 @@ Releases use the alpha track (`--preid=alpha`). From `0.0.1`, the first releasab
 The release job:
 
 - commits `chore(release): publish <version>` to `main`;
-- bumps `backend-api`, `@echoforge/storage-utils` and `@echoforge/voice-cloning-addon`;
+- bumps every release project together: `backend-api`, `web`, `voice-inference`, `infrastructure`, `@echoforge/storage-utils` and `@echoforge/voice-cloning-addon`;
 - tags that commit `v<version>`;
 - creates a GitHub release with the same notes as the entry in [`CHANGELOG.md`](https://github.com/Aja-s-Org/EchoForge/blob/main/CHANGELOG.md).
 
-That release commit doesn't trigger another release, and it uses its own concurrency group so it can't cancel a queued merge run. `voice-inference` is a Python project and isn't versioned by `nx release`; its `pyproject.toml` version stays as it is and the repository-wide tag covers it.
+That release commit doesn't trigger another release, and it uses its own concurrency group so it can't cancel a queued merge run. Nx only counts a `feat` or `fix` commit toward a release if it changes files inside a release project (`release.projects` in `nx.json`). `voice-inference` (Python) and `infrastructure` (Terraform) each have a private `package.json` that only carries the release version, so a commit that changes only the worker or only Terraform still cuts a release. Before they were listed, a merge that only changed `infrastructure/aws/terraform.tfvars` succeeded without a tag and deployed nothing. The worker's `pyproject.toml` version stays as it is; the repository-wide tag covers it.
 
 ## The lock file
 

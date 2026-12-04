@@ -69,7 +69,7 @@
         "createRelease": "github"
       }
     },
-    "projects": ["apps/*", "packages/*", "!voice-inference"],
+    "projects": ["apps/*", "packages/*", "infrastructure"],
     "version": {
       "conventionalCommits": true,
       "fallbackCurrentVersionResolver": "disk",
