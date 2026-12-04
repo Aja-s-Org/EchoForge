@@ -120,13 +120,18 @@ class SqsJobEventPublisher:
     is nothing to resume.
     """
 
-    def __init__(self, queue_url: str, *, client: Any = None) -> None:
+    def __init__(
+        self, queue_url: str, *, client: Any = None, region: str | None = None
+    ) -> None:
         if not queue_url.endswith(".fifo"):
             raise ValueError("JOB_EVENTS_QUEUE_URL must be the job-events FIFO queue")
         if client is None:
             import boto3
 
-            client = boto3.client("sqs")
+            # boto3 reads AWS_DEFAULT_REGION but not AWS_REGION. Fargate sets
+            # both; an ECS task on EC2 (the GPU worker) gets only what the task
+            # definition sets, and can't reach instance metadata to find it.
+            client = boto3.client("sqs", region_name=region)
         self._client = client
         self._queue_url = queue_url
 
@@ -156,7 +161,8 @@ def create_event_publisher(
         queue_url = env.get("JOB_EVENTS_QUEUE_URL")
         if not queue_url:
             raise ValueError("JOB_EVENTS_QUEUE_URL is required to publish job events on AWS")
-        return SqsJobEventPublisher(queue_url, client=client)
+        region = env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION") or None
+        return SqsJobEventPublisher(queue_url, client=client, region=region)
     if provider != "gcp":
         raise ValueError(f"CLOUD_PROVIDER must be aws or gcp, not {provider!r}")
 
