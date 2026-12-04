@@ -28,7 +28,7 @@ from .engine import CloneRequest, Engine, F5Engine, transcript_for_reference
 from .events import EventEmitter, JobEvent, JobEventPublisher, create_event_publisher
 from .gpu_client import GpuClient, GpuSettings
 from .heartbeat import Heartbeat
-from .job_store import JobStore, create_job_store
+from .job_store import TERMINAL_STATUSES, JobStore, create_job_store
 from .model_store import sync_models
 from .sample_store import SampleStorage, sample_storage_from_env
 
@@ -620,7 +620,12 @@ def _wait_for_ecs_launch(
             logger.warning("Could not read ECS launch state for job %s", job_id)
             time.sleep(1.0)
             continue
-        if not job or job.get("status") != "dispatched":
+        if not job or job.get("status") in TERMINAL_STATUSES:
+            return False
+        # The first part to claim moves the job to running and makes this
+        # launch its owner. Later parts of the same launch must still pass,
+        # or a split clone runs one part and waits forever for the rest.
+        if job.get("status") != "dispatched" and job.get("executionName") != launch_id:
             return False
         metadata = job.get("metadata")
         launch = metadata.get("ecsLaunch") if isinstance(metadata, dict) else None

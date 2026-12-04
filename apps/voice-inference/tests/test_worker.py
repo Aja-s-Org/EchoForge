@@ -117,6 +117,34 @@ def test_ecs_launch_gate_waits_for_ready_and_aborts_before_claim(
     )
 
 
+def test_ecs_launch_gate_lets_later_parts_in_after_the_first_claim(
+    worker_job: dict[str, Any],
+    fake_store: FakeStore,
+) -> None:
+    launch_id = "ecs-launch-1"
+    ready = {"ecsLaunch": {"launchId": launch_id, "state": "ready"}}
+    # The first part claimed: the job is running and owned by this launch.
+    fake_store.update(
+        worker_job["id"],
+        {"status": "generating", "executionName": launch_id, "metadata": ready},
+    )
+    assert worker._wait_for_ecs_launch(
+        worker_job["id"], fake_store, launch_id, timeout_seconds=0.1
+    )
+
+    # Another launch owns the job, or the job already ended: stay out.
+    fake_store.update(worker_job["id"], {"executionName": "ecs-launch-0"})
+    assert not worker._wait_for_ecs_launch(
+        worker_job["id"], fake_store, launch_id, timeout_seconds=0.1
+    )
+    fake_store.update(
+        worker_job["id"], {"status": "failed", "executionName": launch_id}
+    )
+    assert not worker._wait_for_ecs_launch(
+        worker_job["id"], fake_store, launch_id, timeout_seconds=0.1
+    )
+
+
 def test_success_emits_ordered_events_without_writing_stages_to_firestore(
     fake_store: FakeStore,
     fake_publisher: FakePublisher,
