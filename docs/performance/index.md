@@ -61,33 +61,49 @@ Set `voice_split_max_parts = 1` to turn splitting off; the single-task limit the
 
 ## AWS GPU estimates
 
-These are **planning estimates, not measurements from an AWS deployment**. The
-F5-TTS generation-rate estimate comes from published F5-TTS results and the
-measured 0.094 seconds of speech output per input character. AWS per-instance
-prices are on-demand list prices in `us-east-1`; they vary by region and date.
+Measured on 2026-12-04 (#73) through the deployed AWS API (`request-upload` → `clone` → `jobs/:id`) in `us-west-2`, one clone at a time, on one `g4dn.xlarge` (T4, 16 GB). For the run, Terraform sent every clone to the GPU (`voice_gpu_threshold_seconds = 1`) and capped the group at one instance. The texts and reference clip are the same as in [Clone time by text length](#clone-time-by-text-length), with a `sampleTranscript`, so Whisper didn't run.
 
-| Worker        | GPU         | On-demand $/hour | Estimated generation seconds/char | Estimated generation cost/1,000 chars |
-| ------------- | ----------- | ---------------: | --------------------------------: | ------------------------------------: |
-| `g4dn.xlarge` | T4, 16 GB   |           $0.526 |                            ~0.045 |                              ~$0.0066 |
-| `g6.xlarge`   | L4, 24 GB   |           $0.805 |                            ~0.030 |                              ~$0.0067 |
-| `g5.xlarge`   | A10G, 24 GB |           $1.006 |                            ~0.030 |                              ~$0.0084 |
+|       Text | Instance | Submit to claim | Generate and upload | End to end |
+| ---------: | -------- | --------------: | ------------------: | ---------: |
+|  202 chars | cold     | 332 s (5.5 min) |                37 s |      369 s |
+| 2511 chars | cold     | 279 s (4.7 min) |               110 s |      389 s |
+|  202 chars | warm     |             4 s |                44 s |       48 s |
+| 1013 chars | warm     |             3 s |                71 s |       75 s |
+| 4883 chars | warm     |             3 s |               194 s |      197 s |
 
-Fargate CPU at 4 vCPU / 16 GiB is about `$0.233/hour` and `$0.123` per 1,000
-generation characters using the measured CPU rate. GPU generation is much
-cheaper, but the GPU task also incurs instance startup, model-copy, and ECS
-scale-in idle-tail time. The initial AWS routing threshold is 2,900 CPU-estimate
-seconds (roughly 1,400 characters) to account for those fixed costs; it is
-configurable and should be retuned after benchmarking. An already-warm GPU
-with a free slot is preferred regardless of text length.
+::: details How each column was measured
 
-The default AWS values (`voice_gpu_startup_seconds = 300`,
-`voice_gpu_seconds_per_char = 0.045`) are provisional. The AWS performance
-measurements remain **not run**: they require deploying the GPU capacity
-provider and obtaining G/VT quota. Run the same 202 / 1013 / 2511 / 4883
-character texts on `g4dn.xlarge` and `g6.xlarge`, and compare against Fargate
-x86/ARM. Record cold and warm startup, model copy/load, generation time,
-peak GPU memory, idle scale-in tail, and full cost per clone before treating
-these estimates or the threshold as final.
+- **Submit to claim:** from the job's `createdAt` to its `startedAt`, when the worker claimed it. On a cold start this covers ECS asking for an instance (85 and 140 s after submit), the instance booting and joining the cluster, the image pull and the task start (192 and 194 s from instance launch to claim).
+- **Generate and upload:** from `startedAt` to `completedAt`. It includes the task loading the model, which a warm instance still does for every clone, because each clone is its own task.
+- **Idle tail:** from the last clone's `completedAt` to the Auto Scaling group's scale-in activity, and to the instance's termination.
+- Jobs: `4f188076`, `3bc93d2a` (cold); `81359666`, `f8670a2a`, `107c8486` (warm).
+  :::
+
+**What the numbers say**
+
+- Generation on the T4 is about **37 seconds plus 0.032 seconds per character**. The 37 seconds is mostly the task loading the model. A 5000-character clone takes about 3.3 minutes, against about 2.5 hours in one CPU task.
+- A **cold start adds 4.5 to 5.5 minutes** before the clone starts. Most of the spread is how long ECS managed scaling takes to ask for an instance.
+- After the last clone, ECS scales the group in after about **16 to 17 minutes**, and the instance is terminated about **24 minutes** after the clone finished. The whole tail is billed.
+
+**Settings derived from them**
+
+- `voice_gpu_startup_seconds = 370` and `voice_gpu_seconds_per_char = 0.035`: the slowest cold start plus the model load, and the measured rate with a little room. A clone sent to an already warm instance is estimated without the start-up, so its estimate is about 40 seconds short.
+- `voice_gpu_scaleup_timeout_seconds = 600`: the slowest cold start was 332 seconds, so a GPU task that hasn't claimed its job after 10 minutes is treated as stuck and the job goes to CPU.
+
+**Cost and break-even**
+
+A cold clone keeps the instance running for its boot (about 194 s), the clone, and the 24-minute tail, so it costs about **$0.25 at $0.526/hour** whatever its length. On Fargate (4 vCPU / 16 GiB, about `$0.233/hour`) a clone costs its CPU time, including the start-up of every part of a split clone. The CPU times below come from the Google Cloud measurements above; the AWS CPU task hasn't been benchmarked.
+
+|       Text | Fargate CPU | Wait on CPU | GPU, cold instance | Wait on cold GPU |
+| ---------: | ----------: | ----------: | -----------------: | ---------------: |
+| 1000 chars |       $0.15 |     ~22 min |              $0.25 |           ~7 min |
+| 1750 chars |       $0.26 |     ~25 min |              $0.26 |           ~7 min |
+| 2500 chars |       $0.36 |     ~27 min |              $0.26 |           ~7 min |
+| 5000 chars |       $0.67 |     ~50 min |              $0.27 |           ~9 min |
+
+The two cost the same at about 1750 characters, a single-task CPU estimate of about 3,500 seconds, so `voice_gpu_threshold_seconds` defaults to **3500**. Below it, CPU is cheaper but much slower; lower the threshold to trade money for wait time. A clone sent to an instance that is already warm only pays for its own run, a few cents, which is why a warm instance with a free GPU is used whatever the length.
+
+Not measured yet: `g6.xlarge` and `g5.xlarge`, which are only used if `g4dn.xlarge` can't be launched; peak GPU memory; Whisper transcription on the GPU; and CPU clones on AWS Fargate.
 
 ## Model access: copy or mount
 

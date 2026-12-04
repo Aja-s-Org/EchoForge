@@ -25,7 +25,7 @@ The Fargate CPU task is sized for the current worker path (4 vCPU / 16 GiB, 30 G
 
 GPU costs depend on instance type, cold starts, model copy/startup, generation speed, and the ECS scale-in idle tail. The Terraform defaults prefer `g4dn.xlarge`, then `g6.xlarge`, then `g5.xlarge`, but defaults and provisional estimates are not a substitute for measured AWS benchmarks.
 
-For measured cold start, warm generation speed, idle tail, and break-even guidance, see [Performance › AWS GPU estimates](/performance/#aws-gpu-estimates). If that section has no measured AWS numbers yet, treat GPU cost as provisional and keep GPU disabled outside benchmarking.
+For measured cold start, warm generation speed, idle tail, and break-even guidance, see [Performance › AWS GPU estimates](/performance/#aws-gpu-estimates).
 
 ## Model startup tradeoff
 

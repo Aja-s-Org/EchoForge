@@ -66,13 +66,11 @@ copy and the ECS managed-scaling idle tail add fixed cost to a cold clone, so
 GPU is only selected above the configured CPU estimate threshold or when an
 instance is already warm. Spot is not used.
 
-The current planning estimates put GPU generation near `$0.0066 per 1,000
-characters`, versus `$0.123` for Fargate CPU, but a cold GPU task also pays for
-instance start/model copy and roughly 15 minutes of scale-in tail. The default
-2,900-second CPU threshold is therefore provisional. See
-[Performance › AWS GPU estimates](/performance/#aws-gpu-estimates); actual
-per-length AWS benchmark results are still required before choosing a final
-threshold.
+Measured on `g4dn.xlarge`, a cold GPU clone costs about `$0.25` whatever its
+length, because the instance boots and then stays up for a billed idle tail of
+about 24 minutes. A Fargate CPU clone costs its CPU time, so the two cost the
+same at about 1,750 characters, which is the default 3,500-second CPU threshold.
+See [Performance › AWS GPU estimates](/performance/#aws-gpu-estimates).
 
 ### Web app
 

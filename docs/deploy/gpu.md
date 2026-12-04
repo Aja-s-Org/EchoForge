@@ -51,12 +51,11 @@ to cap the number of instances. No GPU instance is launched until a GPU task is
 requested.
 
 The API routes a clone to GPU when its CPU estimate exceeds
-`voice_gpu_threshold_seconds`, initially 2,900 seconds, or when ECS reports a
-warm instance with an available GPU. These thresholds and the default
-`voice_gpu_startup_seconds = 300` and `voice_gpu_seconds_per_char = 0.045` are
-planning estimates only. See [Performance › AWS GPU estimates](/performance/#aws-gpu-estimates)
-and replace them with actual benchmark measurements before treating the
-break-even point as final.
+`voice_gpu_threshold_seconds` (3,500 seconds, about 1,750 characters), or when
+ECS reports a warm instance with an available GPU. The threshold and the
+`voice_gpu_startup_seconds = 370` and `voice_gpu_seconds_per_char = 0.035`
+defaults come from the `g4dn.xlarge` benchmark in
+[Performance › AWS GPU estimates](/performance/#aws-gpu-estimates).
 
 Fallback behavior:
 

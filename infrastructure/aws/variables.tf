@@ -231,8 +231,8 @@ variable "voice_gpu_enabled" {
 
 variable "voice_gpu_threshold_seconds" {
   type        = number
-  default     = 2900
-  description = "Route clones whose single-task CPU estimate exceeds this to the GPU. Initial cost-based estimate; tune after AWS benchmarks (#73)."
+  default     = 3500
+  description = "Route clones whose single-task CPU estimate exceeds this to the GPU. The measured cost break-even of one cold g4dn.xlarge clone against Fargate, about 1,750 characters (#73)."
 
   validation {
     condition     = var.voice_gpu_threshold_seconds > 0
@@ -242,8 +242,8 @@ variable "voice_gpu_threshold_seconds" {
 
 variable "voice_gpu_startup_seconds" {
   type        = number
-  default     = 300
-  description = "Estimated cold GPU startup and setup time; replace with benchmark results (#73)."
+  default     = 370
+  description = "Cold GPU start: instance launch, task start and model load. Measured 320-370 s on g4dn.xlarge (#73)."
 
   validation {
     condition     = var.voice_gpu_startup_seconds > 0
@@ -253,8 +253,8 @@ variable "voice_gpu_startup_seconds" {
 
 variable "voice_gpu_seconds_per_char" {
   type        = number
-  default     = 0.045
-  description = "Estimated F5-TTS generation seconds per character on the T4; replace with AWS benchmark results (#73)."
+  default     = 0.035
+  description = "F5-TTS generation seconds per character on the T4. Measured 0.032 on g4dn.xlarge (#73)."
 
   validation {
     condition     = var.voice_gpu_seconds_per_char > 0
