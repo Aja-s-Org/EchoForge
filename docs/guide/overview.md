@@ -13,7 +13,7 @@ It's an Nx monorepo.
 | [`apps/web`](/components/web-app) | React browser app |
 | [`packages/storage-utils`](/components/storage-utils) | S3 and Cloud Storage signing helpers |
 | [`packages/voice-cloning-addon`](/components/voice-cloning-addon) | Planned native addon (placeholder) |
-| `infrastructure/gcp` | Terraform for [Google Cloud](/deploy/gcp) |
+| `infrastructure/gcp`, `infrastructure/aws` | Terraform for [Google Cloud](/deploy/gcp) and [AWS](/deploy/aws/) |
 | `docs` | This site |
 
 ## Key ideas

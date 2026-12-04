@@ -1,33 +1,50 @@
-# Architecture
+﻿# Architecture
 
-The API never generates audio. It signs storage URLs, keeps job state, and hands each clone to a short-lived worker. On Google Cloud that worker is a Cloud Run job execution, so nothing heavy runs between clones.
-
-<a class="diagram" href="/EchoForge/diagrams/gcp-architecture.drawio.svg" target="_blank" title="Open full size"><img src="/diagrams/gcp-architecture.drawio.svg" alt="Google Cloud architecture"></a>
+The API never generates audio. It signs storage URLs, keeps job state, and hands each clone to a short-lived worker. The worker runs as a Cloud Run job execution on Google Cloud, or as an ECS task on AWS, so nothing heavy runs between clones.
 
 ## A clone, step by step
 
-1. **Upload.** The client asks the API for a signed URL and uploads the sample straight to the samples bucket.
-2. **Queue.** The client calls `POST /voice/clone`. The API checks the stored sample, writes a job to Firestore and publishes its ID to the `clone-jobs` topic. It answers `202` with an estimate.
-3. **Dispatch.** Pub/Sub pushes the ID back to the API's internal dispatcher, which takes a concurrency slot and starts a Cloud Run job execution: one task, or one per part for a split clone. At the cap, the push is refused with `429` and Pub/Sub retries later.
-4. **Clone.** The worker claims the job, copies the models, transcribes the sample if needed, generates the speech and uploads the WAV. It publishes progress as ordered events and heartbeats to Firestore.
-5. **Record.** Pub/Sub pushes each event to the API, which applies it to the job and frees the slot at the end.
-6. **Poll and download.** The client polls `GET /voice/jobs/{id}` and, once it's `completed`, downloads the WAV from a signed URL.
+1. **Upload.** The client asks the API for a signed URL and uploads the sample straight to object storage.
+2. **Queue.** The client calls `POST /voice/clone`. The API checks the stored sample, writes a job record, and publishes the job ID to the clone queue. It answers `202` with an estimate.
+3. **Dispatch.** The API consumes the queue message, reserves capacity, and starts a worker: one task, or one per part for a split clone. At the cap, the message is retried later.
+4. **Clone.** The worker claims the job, copies the models, transcribes the sample if needed, generates the speech, and uploads the WAV. It publishes progress as ordered events and heartbeats.
+5. **Record.** The API consumes the events and folds them into the job record in order. Duplicate or stale events are ignored. The client polls the job and, when it's done, asks for a signed download URL.
 
-A Cloud Scheduler sweep runs every minute. It fails jobs whose worker stopped sending heartbeats or whose lease ran out, and republishes work whose message was lost.
+## Keeping clones moving
+
+Each running task holds a short lease in its job record. The worker renews it with a heartbeat while the clone runs and, for a split job, the last part finishes the job. A periodic sweep returns stale jobs to the queue, runs provisioning/running watchdogs, and notices queue messages lost between publish and dispatch.
+
+The dispatcher also reclaims stale dispatch slots, so a dead API instance can't hold capacity forever. The concurrency cap is per instance, not global.
+
+## Google Cloud
+
+<a class="diagram" href="/EchoForge/diagrams/gcp-architecture.drawio.svg" target="_blank" title="Open full size"><img src="/diagrams/gcp-architecture.drawio.svg" alt="Google Cloud architecture"></a>
+
+Cloud Run hosts the public API. Firestore stores jobs and web sessions. Pub/Sub carries clone dispatch and job events, pushing them to internal API routes. Cloud Scheduler invokes the sweep endpoint every minute.
+
+## AWS
+
+<a class="diagram" href="/EchoForge/diagrams/aws-architecture.drawio.svg" target="_blank" title="Open full size"><img src="/diagrams/aws-architecture.drawio.svg" alt="AWS architecture: CloudFront serves the web app and forwards /api to a Lambda Function URL; Lambda queues clone jobs in SQS, runs ECS clone workers, records events in DynamoDB, and EventBridge Scheduler runs the sweep"></a>
+
+CloudFront serves the web app from a private S3 bucket and forwards `/api/*` to the API Lambda Function URL, injecting `x-cloudfront-origin-verify`. DynamoDB stores jobs and web sessions. SQS carries clone dispatch and FIFO job events; Lambda consumes them directly. EventBridge Scheduler invokes the same Lambda every minute for the sweep. Clone workers run on ECS Fargate for CPU, or on an optional EC2 GPU capacity provider when GPU routing is enabled.
 
 ## Job states
 
 <a class="diagram" href="/EchoForge/diagrams/job-lifecycle.drawio.svg" target="_blank" title="Open full size"><img src="/diagrams/job-lifecycle.drawio.svg" alt="Job lifecycle: queued, dispatched, running, transcribing (skipped when a transcript is given), generating, uploading, completed; any stage can end in failed"></a>
 
-Only the worker's events move a job forward after `running`. That keeps a single writer for progress, and Pub/Sub ordering by `jobId` keeps the events in sequence. The job and event formats are fixed by [`docs/job-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-schema.json) and [`docs/job-event-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-event-schema.json), which both the TypeScript and Python code validate against.
+Only the worker's events move a job forward after `running`. That keeps a single writer for progress, and ordered queue delivery keeps the events in sequence. The job and event formats are fixed by [`docs/job-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-schema.json) and [`docs/job-event-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-event-schema.json), which both the TypeScript and Python code validate against.
 
 ## Why it's built this way
 
-- **Scale to zero.** Cloning is slow (about 20× real time on CPU) and bursty. Running each clone as a job execution means no idle workers; the API itself only wakes for requests.
-- **No large bodies through the API.** Signed URLs keep 50 MB uploads and the results off the API's request path, and storage enforces the size limit.
-- **At-most-once cloning.** The Firestore claim is atomic and `max_retries` is 0, so a rolling deploy or a redelivered message never runs a clone twice.
-- **Portable code.** The API reads plain environment variables and picks its storage, job store and launcher by setting, so the same code runs locally, on Google Cloud, and later on AWS.
+- **Scale to zero.** Cloning is slow and bursty. Running each clone as a short-lived job means no idle workers; the API itself only wakes for requests.
+- **No large bodies through the API.** Signed URLs keep large uploads and results off the API's request path, and storage enforces the size limit.
+- **At-most-once cloning.** The job claim is atomic and worker retries do not rerun a claimed clone.
+- **Portable code.** The API reads plain environment variables and picks its storage, job store and launcher by setting, so the same code runs locally, on Google Cloud, and on AWS.
+
+## Web sessions
+
+The browser gets a short-lived token from `POST /api/web/session` instead of using the API key. The token lives in page memory, is sent as a bearer token, and stays on the same tab (refreshes go through the service worker). Limits, Turnstile and cloud setup are in [Google Cloud web sessions](/deploy/web-sessions) and [AWS web sessions](/deploy/aws/web-sessions).
 
 ## Running locally
 
-Without Google Cloud, the API keeps jobs in memory (`JOB_STORE=memory`) and runs each clone in-process by calling the inference service's HTTP API (`VOICE_JOB_LAUNCHER=local`). See [Quick start](./quick-start).
+Without cloud services, the API keeps jobs in memory (`JOB_STORE=memory`) and runs each clone in-process by calling the inference service's HTTP API (`VOICE_JOB_LAUNCHER=local`). See [Quick start](./quick-start).

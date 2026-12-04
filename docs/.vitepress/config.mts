@@ -22,7 +22,7 @@ export default defineConfig({
       { text: 'Guide', link: '/guide/overview', activeMatch: '/guide/' },
       { text: 'API', link: '/api/', activeMatch: '/api/' },
       { text: 'Components', link: '/components/backend-api', activeMatch: '/components/' },
-      { text: 'Deploy', link: '/deploy/gcp', activeMatch: '/deploy/' },
+      { text: 'Deploy', link: '/deploy/', activeMatch: '/deploy/' },
       {
         text: 'More',
         items: [
@@ -78,6 +78,10 @@ export default defineConfig({
       ],
       '/deploy/': [
         {
+          text: 'Deploy',
+          items: [{ text: 'Overview', link: '/deploy/' }],
+        },
+        {
           text: 'Google Cloud',
           items: [
             { text: 'Overview', link: '/deploy/gcp' },
@@ -89,6 +93,20 @@ export default defineConfig({
             { text: 'GPU on Vertex AI', link: '/deploy/gpu' },
             { text: 'Sizing and cost', link: '/deploy/cost' },
             { text: 'Teardown', link: '/deploy/teardown' },
+          ],
+        },
+        {
+          text: 'AWS',
+          items: [
+            { text: 'Overview', link: '/deploy/aws/' },
+            { text: 'One-time setup', link: '/deploy/aws/setup' },
+            { text: 'Release and deploy', link: '/deploy/aws/release' },
+            { text: 'Storage and uploads', link: '/deploy/aws/storage' },
+            { text: 'Web sessions', link: '/deploy/aws/web-sessions' },
+            { text: 'Web hosting', link: '/deploy/aws/hosting' },
+            { text: 'GPU on ECS', link: '/deploy/aws/gpu' },
+            { text: 'Sizing and cost', link: '/deploy/aws/cost' },
+            { text: 'Teardown', link: '/deploy/aws/teardown' },
           ],
         },
       ],
