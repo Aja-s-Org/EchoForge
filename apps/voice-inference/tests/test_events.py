@@ -175,6 +175,30 @@ def test_sqs_publisher_groups_by_job_and_deduplicates_retries() -> None:
     assert len(first["MessageDeduplicationId"]) <= 128
 
 
+def test_sqs_publisher_takes_the_region_from_aws_region(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    # An ECS task on EC2 (the GPU worker) has AWS_REGION from its task
+    # definition but no AWS_DEFAULT_REGION, and can't reach instance metadata.
+    # boto3 alone ignores AWS_REGION and raises NoRegionError there.
+    pytest.importorskip("boto3")
+    for name in ("AWS_DEFAULT_REGION", "AWS_REGION", "AWS_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "missing-config"))
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+
+    publisher = create_event_publisher(
+        {
+            "CLOUD_PROVIDER": "aws",
+            "JOB_EVENTS_QUEUE_URL": QUEUE_URL,
+            "AWS_REGION": "us-west-2",
+        }
+    )
+
+    assert isinstance(publisher, SqsJobEventPublisher)
+    assert publisher._client.meta.region_name == "us-west-2"
+
+
 def test_dedup_id_tells_split_parts_apart() -> None:
     part0 = make_event("a" * 32, "exec-1", 1, "running", part=0)
     part1 = make_event("a" * 32, "exec-1", 1, "running", part=1)

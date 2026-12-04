@@ -223,6 +223,9 @@ resource "aws_ecs_task_definition" "voice_inference_gpu" {
         { name = "CLOUD_PROVIDER", value = "aws" },
         { name = "JOB_STORE", value = "dynamodb" },
         { name = "AWS_REGION", value = var.aws_region },
+        # Fargate sets AWS_DEFAULT_REGION, which boto3 reads; EC2 tasks don't,
+        # and bridge networking can't reach instance metadata to find it.
+        { name = "AWS_DEFAULT_REGION", value = var.aws_region },
         { name = "DYNAMODB_TABLE", value = aws_dynamodb_table.voice_jobs.name },
         { name = "ECHOFORGE_SAMPLES_BUCKET", value = aws_s3_bucket.samples.id },
         { name = "VOICE_SAMPLE_MAX_BYTES", value = tostring(var.voice_sample_max_bytes) },
