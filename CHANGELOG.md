@@ -1,3 +1,13 @@
+## 0.1.0-alpha.29 (2026-12-06)
+
+### 🚀 Features
+
+- simpler clone progress, fail fast and clean up failed parts ([#132](https://github.com/Aja-s-Org/EchoForge/pull/132), [#139](https://github.com/Aja-s-Org/EchoForge/pull/139))
+
+### ❤️ Thank You
+
+- Aja Sharma
+
 ## 0.1.0-alpha.28 (2026-12-06)
 
 ### 🚀 Features
