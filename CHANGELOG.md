@@ -1,3 +1,18 @@
+## 0.1.0-alpha.23 (2026-12-06)
+
+### 🩹 Fixes
+
+- **release:** count perf commits as a patch release ([#133](https://github.com/Aja-s-Org/EchoForge/pull/133), [#131](https://github.com/Aja-s-Org/EchoForge/issues/131))
+
+### 🔥 Performance
+
+- **aws:** run CPU clones on Graviton with a measured time model ([#104](https://github.com/Aja-s-Org/EchoForge/issues/104), [#112](https://github.com/Aja-s-Org/EchoForge/issues/112))
+
+### ❤️ Thank You
+
+- Aja
+- Aja Sharma
+
 ## 0.1.0-alpha.22 (2026-12-06)
 
 ### 🩹 Fixes
