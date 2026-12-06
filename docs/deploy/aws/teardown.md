@@ -14,7 +14,9 @@ Tear down AWS resources deliberately. The release workflow depends on the deploy
 
 2. **Disable GPU first** if it was enabled, and confirm no active clone tasks remain. This avoids leaving GPU instances or capacity-provider resources in a confusing state.
 
-3. **Understand the deploy-role dependency.** `aws_iam_role_policy.deploy_terraform` and the GitHub OIDC/deploy role are admin-applied resources. Do not destroy them before the rest of the stack if you still need the GitHub Actions deploy role to run Terraform. Remove them last, as an administrator.
+3. **Turn off the user pool's deletion protection** if you really mean to delete every account: set `cognito_deletion_protection = false` and apply once. Otherwise `terraform destroy` stops at the Cognito user pool. See [Accounts](./accounts).
+
+4. **Understand the deploy-role dependency.** `aws_iam_role_policy.deploy_terraform` and the GitHub OIDC/deploy role are admin-applied resources. Do not destroy them before the rest of the stack if you still need the GitHub Actions deploy role to run Terraform. Remove them last, as an administrator.
 
 ## Destroy the main stack
 

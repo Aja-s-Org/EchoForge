@@ -68,6 +68,7 @@ export default defineConfig({
             { text: 'Introduction', link: '/api/' },
             { text: 'Clone a voice', link: '/api/clone-a-voice' },
             { text: 'Web sessions', link: '/api/web-sessions' },
+            { text: 'Accounts', link: '/api/accounts' },
           ],
         },
         {
@@ -108,6 +109,7 @@ export default defineConfig({
             { text: 'Release and deploy', link: '/deploy/aws/release' },
             { text: 'Storage and uploads', link: '/deploy/aws/storage' },
             { text: 'Web sessions', link: '/deploy/aws/web-sessions' },
+            { text: 'Accounts', link: '/deploy/aws/accounts' },
             { text: 'Web hosting', link: '/deploy/aws/hosting' },
             { text: 'GPU on ECS', link: '/deploy/aws/gpu' },
             { text: 'Sizing and cost', link: '/deploy/aws/cost' },
