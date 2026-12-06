@@ -267,9 +267,10 @@ jobs:
         if: ${{ !inputs.allow_destroy }}
         run: |
           # Task definitions can't be edited, so every new image replaces one
-          # with a new revision; that isn't a destroy worth stopping for.
+          # with a new revision; that isn't a destroy worth stopping for. The
+          # optional index covers count resources such as voice_inference_gpu[0].
           destroys="$(grep -E 'will be destroyed|must be replaced' plan.txt \
-            | grep -vE '# aws_ecs_task_definition\.[A-Za-z0-9_]+ must be replaced' || true)"
+            | grep -vE '# aws_ecs_task_definition\.[A-Za-z0-9_]+(\[[0-9]+\])? must be replaced' || true)"
           if [ -n "$destroys" ]; then
             echo "The plan destroys or replaces resources. Re-run from Actions with allow_destroy if that is intended." >&2
             echo "$destroys" >&2
