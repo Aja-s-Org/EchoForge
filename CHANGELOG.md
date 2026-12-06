@@ -1,3 +1,17 @@
+## 0.1.0-alpha.22 (2026-12-06)
+
+### 🩹 Fixes
+
+- **api:** remove the unused in-process cleanup service ([75ea916](https://github.com/Aja-s-Org/EchoForge/commit/75ea916))
+
+### 🔥 Performance
+
+- **aws:** run Fargate CPU clones on Graviton to benchmark them ([#112](https://github.com/Aja-s-Org/EchoForge/pull/112))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.21 (2026-12-06)
 
 ### 🚀 Features
