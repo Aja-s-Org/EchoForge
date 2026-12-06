@@ -1,3 +1,19 @@
+## 0.1.0-alpha.30 (2026-12-06)
+
+### 🚀 Features
+
+- **api:** require a versioned voice-consent attestation on web clones ([#119](https://github.com/Aja-s-Org/EchoForge/pull/119))
+- **web:** voice-consent checkbox on the clone form, hidden from admins ([#119](https://github.com/Aja-s-Org/EchoForge/pull/119))
+
+### 🩹 Fixes
+
+- **api:** classify malformed voice consent and record exemptions ([#119](https://github.com/Aja-s-Org/EchoForge/pull/119))
+- **web:** handle missing consent, untick on new recording, label exemptions ([#119](https://github.com/Aja-s-Org/EchoForge/pull/119))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.29 (2026-12-06)
 
 ### 🚀 Features
