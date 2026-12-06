@@ -28,6 +28,9 @@ locals {
     # The samples bucket lifecycle rule and DynamoDB TTL handle retention. The
     # API's hourly setInterval cleanup can't run reliably on a frozen Lambda.
     VOICE_CLEANUP_ENABLED = "false"
+    # Accounts (#114).
+    COGNITO_USER_POOL_ID = aws_cognito_user_pool.accounts.id
+    COGNITO_CLIENT_ID    = aws_cognito_user_pool_client.web.id
   }
 }
 
@@ -189,6 +192,11 @@ resource "aws_lambda_function" "api" {
       ECHOFORGE_API_KEYS_SECRET_ARN      = aws_secretsmanager_secret.api_keys.arn
       TURNSTILE_SECRET_KEY_SECRET_ARN    = aws_secretsmanager_secret.turnstile_secret_key.arn
       CLOUDFRONT_ORIGIN_VERIFY           = random_password.cloudfront_origin_secret.result
+      # Like the CloudFront header above, a plain (KMS-encrypted) variable
+      # rather than a Secrets Manager secret, which would cost a monthly fee.
+      # It lets the API, and only the API, call Cognito's sign-up and log-in
+      # operations (#114).
+      COGNITO_CLIENT_SECRET = aws_cognito_user_pool_client.web.client_secret
     })
   }
 

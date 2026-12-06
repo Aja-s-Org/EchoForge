@@ -212,3 +212,13 @@ output "web_url" {
   description = "Public URL of the web app (#79)"
   value       = local.web_domain == "" ? "https://${aws_cloudfront_distribution.web.domain_name}" : "https://${local.web_domain}"
 }
+
+output "cognito_user_pool_id" {
+  description = "Cognito user pool for accounts (#114)"
+  value       = aws_cognito_user_pool.accounts.id
+}
+
+output "cognito_web_client_id" {
+  description = "Cognito app client the API uses for accounts (#114). Its secret is only in the API Lambda's environment"
+  value       = aws_cognito_user_pool_client.web.id
+}
