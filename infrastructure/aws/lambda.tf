@@ -183,7 +183,9 @@ resource "aws_lambda_function" "api" {
   image_uri     = "${aws_ecr_repository.images["backend-api"].repository_url}:${var.backend_api_image_tag}"
   timeout       = var.api_lambda_timeout_seconds
   memory_size   = var.api_lambda_memory_mb
-  architectures = ["x86_64"]
+  # Graviton: about 20% cheaper per GB-second than x86. The release workflow
+  # builds the backend-api image for arm64 only.
+  architectures = ["arm64"]
 
   environment {
     variables = merge(local.api_env, local.api_gpu_env, {

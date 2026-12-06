@@ -81,7 +81,9 @@ jobs:
           - image: backend-api
             dockerfile: apps/backend-api/Dockerfile.lambda
             build: npx nx run-many -t build -p backend-api storage-utils --skip-nx-cache
-            platforms: linux/amd64
+            # The API Lambda runs on Graviton (lambda.tf). Lambda needs a
+            # single-architecture image, so this builds arm64 only.
+            platforms: linux/arm64
           - image: voice-inference
             dockerfile: apps/voice-inference/Dockerfile
             build: npx nx run voice-inference:build-f5-tts --skip-nx-cache
@@ -154,7 +156,8 @@ jobs:
             echo "ref=${{ steps.ecr.outputs.registry }}/$REPOSITORY:$prev" >> "$GITHUB_OUTPUT"
             echo "Reusing layers from $prev"
           fi
-      # The arm64 layers only install prebuilt wheels, so emulation is enough.
+      # The arm64 layers only install prebuilt wheels and pure-JS npm
+      # packages, so emulation is enough.
       - uses: docker/setup-qemu-action@v4
         if: steps.exists.outputs.exists != 'true' && contains(matrix.platforms, 'arm64')
         with:
