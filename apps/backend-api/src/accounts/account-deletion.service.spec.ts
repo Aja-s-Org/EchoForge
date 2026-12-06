@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  BadRequestException,
   BadGatewayException,
   ConflictException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { AccountDeletionService } from './account-deletion.service';
+import {
+  AccountDeletionService,
+  DELETION_MAX_ROUNDS,
+} from './account-deletion.service';
 import { AccountDataCleaner } from './account-data-cleaner';
 import { AccountSettingsService } from './account-settings.service';
 import { AccountClaims } from '../auth/cognito-token-verifier';
@@ -99,7 +101,7 @@ describe('AccountDeletionService (#116)', () => {
       { status: 'completed', outputFile: 'results/anon.wav' }
     );
 
-    await service.deleteAccount(ADA, 'access-ada', ' ADA@example.com ');
+    await service.deleteAccount(ADA, 'access-ada');
 
     expect(await store.get(done.id)).toBeNull();
     expect(await store.get(failed.id)).toBeNull();
@@ -117,18 +119,84 @@ describe('AccountDeletionService (#116)', () => {
     );
   });
 
-  it('refuses a typed email that does not match and deletes nothing', async () => {
-    const done = await job({ ownerSub: 'sub-ada' });
+  it('lists the jobs again before deleting the user and deletes a clone added meanwhile', async () => {
+    await job(
+      { ownerSub: 'sub-ada' },
+      { status: 'completed', outputFile: 'results/first.wav' }
+    );
+    let late: VoiceJob | undefined;
+    // Another tab finishes a clone while the first job is being deleted.
+    storage.deleteFile.mockImplementationOnce(async (key: string) => {
+      calls.push(`file:${key}`);
+      late = await job(
+        { ownerSub: 'sub-ada' },
+        { status: 'completed', outputFile: 'results/late.wav' }
+      );
+    });
 
-    await expect(
-      service.deleteAccount(ADA, 'access-ada', 'eve@example.com')
-    ).rejects.toBeInstanceOf(BadRequestException);
-    await expect(
-      service.deleteAccount({ ...ADA, email: undefined }, 'access-ada', '')
-    ).rejects.toBeInstanceOf(BadRequestException);
+    await service.deleteAccount(ADA, 'access-ada');
 
-    expect(await store.get(done.id)).not.toBeNull();
-    expect(calls).toEqual([]);
+    if (!late) throw new Error('the other tab never added its clone');
+    expect(await store.get(late.id)).toBeNull();
+    expect(storageFiles.has('results/late.wav')).toBe(false);
+    expect(calls.slice(-2)).toEqual(['credits:sub-ada', 'cognito:access-ada']);
+  });
+
+  it('keeps the user when a clone started meanwhile is still running', async () => {
+    await job(
+      { ownerSub: 'sub-ada' },
+      { status: 'completed', outputFile: 'results/first.wav' }
+    );
+    storage.deleteFile.mockImplementationOnce(async () => {
+      await job({ ownerSub: 'sub-ada' }, { status: 'processing' });
+    });
+
+    await expect(service.deleteAccount(ADA, 'access-ada')).rejects.toThrow(
+      ConflictException
+    );
+    expect(cleaner.deleteCreditRecords).not.toHaveBeenCalled();
+    expect(settings.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('gives up with 409, keeping the user, if clones keep appearing', async () => {
+    await job(
+      { ownerSub: 'sub-ada' },
+      { status: 'completed', outputFile: 'results/0.wav' }
+    );
+    let n = 0;
+    storage.deleteFile.mockImplementation(async () => {
+      n += 1;
+      await job(
+        { ownerSub: 'sub-ada' },
+        { status: 'completed', outputFile: `results/${n}.wav` }
+      );
+    });
+
+    await expect(service.deleteAccount(ADA, 'access-ada')).rejects.toThrow(
+      'New clones are still being added'
+    );
+    expect(n).toBe(DELETION_MAX_ROUNDS);
+    expect(settings.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('skips jobs the owner index still lists after deleting them', async () => {
+    const done = await job(
+      { ownerSub: 'sub-ada' },
+      { status: 'completed', outputFile: 'results/done.wav' }
+    );
+    // An eventually consistent index: the deleted job is listed once more.
+    const listOwnerJobs = store.listOwnerJobs.bind(store);
+    let lists = 0;
+    vi.spyOn(store, 'listOwnerJobs').mockImplementation(async (sub, opts) => {
+      lists += 1;
+      if (lists === 2) return { jobs: [done] };
+      return listOwnerJobs(sub, opts);
+    });
+
+    await service.deleteAccount(ADA, 'access-ada');
+
+    expect(storage.deleteFile).toHaveBeenCalledTimes(1);
+    expect(settings.deleteUser).toHaveBeenCalledTimes(1);
   });
 
   it('refuses while a clone is still running and deletes nothing', async () => {
@@ -139,7 +207,7 @@ describe('AccountDeletionService (#116)', () => {
     await job({ ownerSub: 'sub-ada' }, { status: 'processing' });
 
     await expect(
-      service.deleteAccount(ADA, 'access-ada', 'ada@example.com')
+      service.deleteAccount(ADA, 'access-ada')
     ).rejects.toBeInstanceOf(ConflictException);
 
     expect(await store.get(done.id)).not.toBeNull();
@@ -157,13 +225,13 @@ describe('AccountDeletionService (#116)', () => {
     );
 
     await expect(
-      service.deleteAccount(ADA, 'access-ada', 'ada@example.com')
+      service.deleteAccount(ADA, 'access-ada')
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(await store.get(done.id)).not.toBeNull();
     expect(cleaner.deleteCreditRecords).not.toHaveBeenCalled();
     expect(settings.deleteUser).not.toHaveBeenCalled();
 
-    await service.deleteAccount(ADA, 'access-ada', 'ada@example.com');
+    await service.deleteAccount(ADA, 'access-ada');
     expect(await store.get(done.id)).toBeNull();
     expect(storageFiles.size).toBe(0);
     expect(settings.deleteUser).toHaveBeenCalledTimes(1);
@@ -179,11 +247,11 @@ describe('AccountDeletionService (#116)', () => {
     );
 
     await expect(
-      service.deleteAccount(ADA, 'access-ada', 'ada@example.com')
+      service.deleteAccount(ADA, 'access-ada')
     ).rejects.toBeInstanceOf(BadGatewayException);
     expect(await store.get(done.id)).toBeNull();
 
-    await service.deleteAccount(ADA, 'access-ada', 'ada@example.com');
+    await service.deleteAccount(ADA, 'access-ada');
     expect(cleaner.deleteCreditRecords).toHaveBeenCalledTimes(2);
     expect(settings.deleteUser).toHaveBeenCalledTimes(2);
   });
@@ -191,7 +259,7 @@ describe('AccountDeletionService (#116)', () => {
   it('deletes every page of a long history', async () => {
     for (let i = 0; i < 120; i++) await job({ ownerSub: 'sub-ada' });
 
-    await service.deleteAccount(ADA, 'access-ada', 'ada@example.com');
+    await service.deleteAccount(ADA, 'access-ada');
 
     const left = await store.listOwnerJobs('sub-ada', { limit: 50 });
     expect(left.jobs).toEqual([]);
@@ -207,7 +275,7 @@ describe('AccountDeletionService (#116)', () => {
       settings as unknown as AccountSettingsService
     );
 
-    await firestore.deleteAccount(ADA, 'access-ada', 'ada@example.com');
+    await firestore.deleteAccount(ADA, 'access-ada');
 
     expect(calls).toEqual(['credits:sub-ada', 'cognito:access-ada']);
   });
