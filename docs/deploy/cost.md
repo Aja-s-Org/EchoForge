@@ -12,7 +12,7 @@ The AWS deployment (#78/#76) is designed to scale to zero when idle.
 
 ### API
 
-- **Lambda** behind a Function URL: no requests = no compute bill. You pay per request and GB-second of execution (Node.js runtime).
+- **Lambda** behind a Function URL: no requests = no compute bill. You pay per request and GB-second of execution (Node.js runtime on Graviton, arm64, about 20% cheaper per GB-second than x86).
 - **Function URL**: no additional charge.
 - **Secrets Manager**: 3 secrets (web-session signing key, API keys, Turnstile) at ~$0.40/secret/month.
 - **CloudWatch Logs**: ingestion/storage for API and worker log groups (14-day retention by default).

@@ -6,7 +6,7 @@ AWS costs are dominated by clone compute when used, and by a small fixed baselin
 
 | Resource                    | Idle cost shape                                                                                                                                                        |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Lambda API Function URL     | No always-on compute; pay per request and GB-second.                                                                                                                   |
+| Lambda API Function URL     | No always-on compute; pay per request and GB-second, on Graviton (arm64).                                                                                              |
 | ECS Fargate CPU clone tasks | No idle task cost; pay only while tasks run.                                                                                                                           |
 | ECS EC2 GPU capacity        | `voice_gpu_enabled=false` means no GPU ASG resources. When enabled, ASG desired/min is 0 but GPU instances can incur cost while running and during scale-in idle tail. |
 | S3                          | Small storage cost for web/models/samples; samples/results expire after 1 day.                                                                                         |
