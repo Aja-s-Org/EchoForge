@@ -1,3 +1,13 @@
+## 0.1.0-alpha.27 (2026-12-06)
+
+### 🚀 Features
+
+- settings page with name, email, theme and permanent account deletion ([#116](https://github.com/Aja-s-Org/EchoForge/pull/116), [#134](https://github.com/Aja-s-Org/EchoForge/pull/134), [#115](https://github.com/Aja-s-Org/EchoForge/issues/115), [#0](https://github.com/Aja-s-Org/EchoForge/issues/0), [#096](https://github.com/Aja-s-Org/EchoForge/issues/096), [#865](https://github.com/Aja-s-Org/EchoForge/issues/865))
+
+### ❤️ Thank You
+
+- Aja Sharma
+
 ## 0.1.0-alpha.26 (2026-12-06)
 
 ### 🚀 Features
