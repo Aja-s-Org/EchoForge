@@ -30,6 +30,8 @@ export interface HistoryEntry {
   audioExpired: boolean;
   /** Only once credits (#115) record a charge. */
   minutesCharged?: number;
+  /** The voice-consent attestation accepted for the clone (#119). */
+  voiceConsent?: { version: string; acceptedAt: string };
 }
 
 export interface HistoryPage {

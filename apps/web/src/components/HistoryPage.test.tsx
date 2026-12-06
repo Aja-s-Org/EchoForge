@@ -93,6 +93,7 @@ describe('history page (#118)', () => {
                 backend: 'gpu',
                 textLength: 1234,
                 downloadUrl: 'https://signed.example/a.wav',
+                voiceConsent: { version: 'consent-v1', acceptedAt: '2026-12-05T10:00:00.000Z' },
               }),
               entry({ jobId: 'b'.repeat(32), firstLine: 'Old one', audioExpired: true }),
               entry({
@@ -118,6 +119,9 @@ describe('history page (#118)', () => {
 
     const row = (index: number) => within(rows[index] as HTMLElement);
     expect(row(0).getByText(/1,234 characters · GPU/)).toBeTruthy();
+    // The voice consent the user gave for that clone (#119).
+    expect(row(0).getByText(/Consent consent-v1 given/)).toBeTruthy();
+    expect(row(1).queryByText(/Consent/)).toBeNull();
     expect(row(0).getByRole('link', { name: /Download/ }).getAttribute('href')).toBe(
       'https://signed.example/a.wav'
     );
