@@ -2,9 +2,12 @@ import { expect, it } from 'vitest';
 import {
   CreditAccount,
   CreateWebSessionJobResult,
+  GrantLimitError,
   JobStore,
+  MAX_GRANTS_PER_BALANCE,
   OWNED_VOICE_JOB_TTL_MS,
   VoiceJob,
+  usageBucketOf,
 } from './job-store';
 
 /**
@@ -552,5 +555,257 @@ export function creditStoreContract(makeStore: () => JobStore): void {
         expect(await used(store, owner, sessionId)).toEqual([0, 0]);
       }
     }
+  });
+
+  describe('admin grants and usage (#117)', () => {
+    let subCounter = 0;
+    const newSub = () => {
+      subCounter += 1;
+      return `sub-admin-contract-${Date.now()}-${subCounter}`;
+    };
+    const today = () => new Date().toISOString().slice(0, 10);
+
+    it('raises the allowance with a grant and records it with its note', async () => {
+      const store = makeStore();
+      const sid = newSid();
+      const id = `user:${newSub()}:d`;
+      await created(reserve(store, sid, 250, [account(id, 300)]));
+      expect((await reserve(store, sid, 60, [account(id, 300)])).outcome).toBe(
+        'insufficient-credits'
+      );
+
+      const after = await store.grantCredits({
+        account: account(id, 300),
+        seconds: 60,
+        note: 'Demo for the press',
+        grantedBy: 'account_root',
+        now: new Date('2026-12-06T10:00:00.000Z'),
+      });
+
+      expect(after).toEqual({
+        id,
+        usedSeconds: 250,
+        grantedSeconds: 60,
+        grants: [
+          {
+            seconds: 60,
+            note: 'Demo for the press',
+            grantedBy: 'account_root',
+            at: '2026-12-06T10:00:00.000Z',
+          },
+        ],
+      });
+      await created(reserve(store, sid, 60, [account(id, 300)]));
+      // The grant is spent: the next minute is refused again.
+      expect((await reserve(store, sid, 60, [account(id, 300)])).outcome).toBe(
+        'insufficient-credits'
+      );
+      expect(await store.getCreditBalances([id])).toEqual([
+        { ...after, usedSeconds: 310 },
+      ]);
+    });
+
+    it('adds grants up, oldest first, on a balance never used', async () => {
+      const store = makeStore();
+      const id = `user:${newSub()}:d`;
+      await store.grantCredits({
+        account: account(id, 900),
+        seconds: 120,
+        grantedBy: 'account_root',
+      });
+      const after = await store.grantCredits({
+        account: account(id, 900),
+        seconds: 30,
+        note: 'second',
+        grantedBy: 'account_other',
+      });
+      expect(after.usedSeconds).toBe(0);
+      expect(after.grantedSeconds).toBe(150);
+      expect(after.grants?.map((grant) => [grant.seconds, grant.note])).toEqual([
+        [120, undefined],
+        [30, 'second'],
+      ]);
+    });
+
+    it('adds every settled charge to the day’s usage, split by who used it', async () => {
+      const store = makeStore();
+      const sub = newSub();
+      const [before] = await store.getDailyUsage([today()]);
+
+      const sid = newSid();
+      const owned = await created(
+        reserve(store, sid, 60, [account(`user:${sub}:d`)], { ownerSub: sub })
+      );
+      await running(store, owned.id);
+      await store.applyEvent(event(owned.id, 1, 'completed', { durationMs: 40_000 }));
+
+      const anonSid = newSid();
+      const anonymous = await created(
+        reserve(store, anonSid, 60, [account(`session:${anonSid}`, 300)])
+      );
+      await running(store, anonymous.id);
+      await store.applyEvent(
+        event(anonymous.id, 1, 'completed', { durationMs: 25_500 })
+      );
+
+      // A failed clone is refunded and adds nothing.
+      const failed = await created(
+        reserve(store, sid, 60, [account(`user:${sub}:d`)], { ownerSub: sub })
+      );
+      await store.update(failed.id, { status: 'failed', error: 'boom' });
+
+      const [after] = await store.getDailyUsage([today()]);
+      expect(after?.day).toBe(today());
+      expect((after?.accountSeconds ?? 0) - (before?.accountSeconds ?? 0)).toBe(40);
+      expect(
+        (after?.anonymousSeconds ?? 0) - (before?.anonymousSeconds ?? 0)
+      ).toBe(26);
+      expect(after?.users[sub]).toBe(40);
+    });
+
+    it('keeps per-user usage for many users across the hash buckets', async () => {
+      const store = makeStore();
+      const subs = Array.from({ length: 40 }, () => newSub());
+      // Each user's bucket differs; together they cover most buckets.
+      expect(new Set(subs.map(usageBucketOf)).size).toBeGreaterThan(8);
+      for (const [index, sub] of subs.entries()) {
+        const job = await created(
+          reserve(store, newSid(), 60, [account(`user:${sub}:d`)], { ownerSub: sub })
+        );
+        await running(store, job.id);
+        await store.applyEvent(
+          event(job.id, 1, 'completed', { durationMs: (index + 1) * 1000 })
+        );
+      }
+      const [usage] = await store.getDailyUsage([today()]);
+      for (const [index, sub] of subs.entries()) {
+        expect(usage?.users[sub]).toBe(index + 1);
+      }
+
+      // Account deletion (#116) removes one user's entry and nobody else's.
+      await store.deleteUserUsage(subs[0]!, [today(), '1999-01-01']);
+      const [after] = await store.getDailyUsage([today()]);
+      expect(after?.users[subs[0]!]).toBeUndefined();
+      expect(after?.users[subs[1]!]).toBe(2);
+      expect(after?.accountSeconds).toBe(usage?.accountSeconds);
+      // A day without usage is not created by the deletion.
+      await expect(store.getDailyUsage(['1999-01-01'])).resolves.toEqual([
+        { day: '1999-01-01', accountSeconds: 0, anonymousSeconds: 0, users: {} },
+      ]);
+    });
+
+    it(`refuses more than ${MAX_GRANTS_PER_BALANCE} grants on one balance`, async () => {
+      const store = makeStore();
+      const id = `user:${newSub()}:d`;
+      for (let index = 0; index < MAX_GRANTS_PER_BALANCE; index += 1) {
+        await store.grantCredits({
+          account: account(id, 900),
+          seconds: 60,
+          grantedBy: 'account_root',
+        });
+      }
+      await expect(
+        store.grantCredits({ account: account(id, 900), seconds: 60, grantedBy: 'account_root' })
+      ).rejects.toBeInstanceOf(GrantLimitError);
+      const [balance] = await store.getCreditBalances([id]);
+      expect(balance?.grantedSeconds).toBe(60 * MAX_GRANTS_PER_BALANCE);
+      expect(balance?.grants).toHaveLength(MAX_GRANTS_PER_BALANCE);
+    });
+
+    it('cancels a queued job, refunding it, but never one already dispatched', async () => {
+      const store = makeStore();
+      const sub = newSub();
+      const id = `user:${sub}:d`;
+      const queued = await created(
+        reserve(store, newSid(), 60, [account(id, 900)], { ownerSub: sub })
+      );
+      const dispatched = await created(
+        reserve(store, newSid(), 60, [account(id, 900)], { ownerSub: sub })
+      );
+      expect(
+        (
+          await store.reserveDispatch({
+            jobId: dispatched.id,
+            maxConcurrent: 1000,
+            leaseUntil: new Date(Date.now() + 60_000),
+          })
+        ).outcome
+      ).toBe('reserved');
+
+      const cancelled = await store.cancelQueuedJob(queued.id, 'disabled');
+      expect(cancelled).toMatchObject({
+        status: 'failed',
+        error: 'disabled',
+        credits: { reservedSeconds: 60, chargedSeconds: 0 },
+      });
+      expect(await store.cancelQueuedJob(dispatched.id, 'disabled')).toBeNull();
+      expect(await store.cancelQueuedJob(queued.id, 'again')).toBeNull();
+      expect(await store.cancelQueuedJob('f'.repeat(32), 'missing')).toBeNull();
+
+      expect((await store.get(dispatched.id))?.status).toBe('dispatched');
+      expect((await store.get(dispatched.id))?.error).toBeUndefined();
+      expect((await store.get(queued.id))?.error).toBe('disabled');
+      // Only the cancelled clone was refunded.
+      expect(await used(store, id)).toEqual([60]);
+      await store.releaseDispatch(dispatched.id);
+    });
+
+    it('refuses jobs owned by a disabled account until it is enabled', async () => {
+      const store = makeStore();
+      const sub = newSub();
+      const other = newSub();
+      await store.setOwnerDisabled(sub, true);
+      expect(await store.isOwnerDisabled(sub)).toBe(true);
+      expect(await store.isOwnerDisabled(other)).toBe(false);
+
+      const sid = newSid();
+      await expect(
+        reserve(store, sid, 60, [account(`user:${sub}:d`, 900)], { ownerSub: sub })
+      ).resolves.toEqual({ outcome: 'owner-disabled' });
+      // Nothing was reserved for the refused clone.
+      expect(await used(store, `user:${sub}:d`)).toEqual([0]);
+      await created(
+        reserve(store, newSid(), 60, [account(`user:${other}:d`, 900)], {
+          ownerSub: other,
+        })
+      );
+
+      await store.setOwnerDisabled(sub, false);
+      expect(await store.isOwnerDisabled(sub)).toBe(false);
+      await created(
+        reserve(store, sid, 60, [account(`user:${sub}:d`, 900)], { ownerSub: sub })
+      );
+    });
+
+    it('reads a day without usage as zeros', async () => {
+      const store = makeStore();
+      await expect(store.getDailyUsage(['1999-01-01'])).resolves.toEqual([
+        { day: '1999-01-01', accountSeconds: 0, anonymousSeconds: 0, users: {} },
+      ]);
+    });
+
+    it('lists the newest jobs across every caller first', async () => {
+      const store = makeStore();
+      const ids: string[] = [];
+      for (let index = 0; index < 3; index += 1) {
+        const sid = newSid();
+        const job = await created(
+          store.createWebSessionJob({
+            voiceSampleFile: `uploads/${sid}/sample.wav`,
+            transcription: 'Hello there',
+            webSessionId: sid,
+            maxActiveJobs: 50,
+            maxClonesPerHour: 50,
+            clonesSince: new Date(Date.now() - 60 * 60 * 1000),
+            // Distinct, increasing creation times far in the future, so jobs
+            // other tests left behind cannot be newer.
+            now: new Date(Date.UTC(2099, 0, 1, 0, 0, index)),
+          })
+        );
+        ids.push(job.id);
+      }
+      const recent = await store.listRecentJobs(2);
+      expect(recent.map((job) => job.id)).toEqual([ids[2], ids[1]]);
+    });
   });
 }

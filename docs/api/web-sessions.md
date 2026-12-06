@@ -85,4 +85,6 @@ Going over a limit returns `429` with a `Retry-After` header.
 
 Both per-session clone limits are checked in the same store transaction that creates the job, so parallel requests from one tab can't slip past them. `VOICE_JOB_MAX_CONCURRENT` still caps clone tasks across all sessions.
 
+[Admins](./admin#who-is-an-admin) (#117) skip these three limits. A logged-in tab sends its ID token in `X-Account-Token` when it creates a session; an admin's token lifts the per-IP limit, and any other token, valid or not, changes nothing. An admin's clones (with `X-Account-Token`) skip the two per-session limits. `VOICE_JOB_MAX_CONCURRENT` and the GPU caps still apply to admins.
+
 On top of these limits, an anonymous session has [credits](./credits): 5 minutes of audio, shared with every other tab on the same IP that day. A clone that doesn't fit returns `402` (`code: "InsufficientCredits"`). An anonymous session's finished clones are listen-only: `GET /voice/results/{jobId}` returns `403` (`code: "SignUpToDownload"`) until the visitor signs up or logs in and the tab is [claimed](./credits#post-voice-history-claim).

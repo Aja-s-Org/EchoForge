@@ -3,6 +3,11 @@ import { APP_FILTER } from '@nestjs/core';
 import { AppController } from './app.controller';
 import { VoiceController } from './voice.controller';
 import { VoiceAdminController } from './voice-admin.controller';
+import { AdminController } from './admin.controller';
+import { AdminService } from '../admin/admin.service';
+import { AdminUsersService } from '../admin/admin-users.service';
+import { AdminAuthMiddleware } from '../middleware/admin-auth.middleware';
+import { AdminAccessService } from '../auth/admin-access.service';
 import { InternalController } from './internal.controller';
 import { StorageService } from '../services/storage.service';
 import { VoiceService } from '../services/voice.service';
@@ -66,6 +71,7 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
     AppController,
     VoiceController,
     VoiceAdminController,
+    AdminController,
     InternalController,
     WebSessionController,
     AccountController,
@@ -161,6 +167,14 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
       ) => new AccountSecurityService(database, settings),
       inject: [DatabaseService, AccountSettingsService],
     },
+    // Admin tools (#117): Cognito admin calls and the reports behind them.
+    {
+      provide: AdminUsersService,
+      useFactory: () => new AdminUsersService(),
+    },
+    AdminService,
+    AdminAccessService,
+    AdminAuthMiddleware,
     {
       provide: APP_FILTER,
       useClass: RateLimitHeadersFilter,
@@ -183,8 +197,13 @@ export class AppModule {
       .forRoutes(
         // These routes must keep rejecting web tokens. The four browser routes
         // use WebApiKeyGuard instead because they accept both credentials.
-        { path: 'voice/clone-with-upload', method: RequestMethod.POST },
-        { path: 'voice/admin/*', method: RequestMethod.ALL }
+        { path: 'voice/clone-with-upload', method: RequestMethod.POST }
       );
+
+    // The admin routes also accept a Cognito ID token (#117); only members
+    // of the `admin` group get the role RolesGuard checks there.
+    consumer
+      .apply(AdminAuthMiddleware)
+      .forRoutes({ path: 'voice/admin/*', method: RequestMethod.ALL });
   }
 }

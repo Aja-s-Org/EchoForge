@@ -1,4 +1,4 @@
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { JobEvent } from './job-event';
 import { settledCreditSeconds } from '../credits/credit-math';
 
@@ -261,6 +261,108 @@ export interface CreditBalance {
   usedSeconds: number;
   /** Set on an anonymous session's balance once an account claimed it. */
   claimedBy?: string;
+  /**
+   * Extra seconds admins granted on this balance (#117), added to the
+   * account's allowance. Present only once something was granted.
+   */
+  grantedSeconds?: number;
+  /** Each grant, oldest first, with its note (#117). */
+  grants?: CreditGrant[];
+}
+
+/** One admin credit grant (#117), kept on the balance item it raised. */
+export interface CreditGrant {
+  seconds: number;
+  note?: string;
+  /** Who granted it: the admin's account ID (`account_<sub>`). */
+  grantedBy: string;
+  /** ISO time of the grant. */
+  at: string;
+}
+
+export interface GrantCreditsInput {
+  /** The balance to raise, e.g. today's `user:<sub>:<day>`. */
+  account: CreditAccount;
+  /** Whole seconds to add to the balance's allowance; positive. */
+  seconds: number;
+  note?: string;
+  grantedBy: string;
+  now?: Date;
+}
+
+/**
+ * One UTC day of settled usage (#117), kept as a small aggregate item that
+ * every credit settlement adds to. Reports read 30 of these, never a scan.
+ */
+export interface DailyUsage {
+  /** `YYYY-MM-DD`. */
+  day: string;
+  /** Seconds charged to signed-in users' balances. */
+  accountSeconds: number;
+  /** Seconds charged to anonymous web sessions. */
+  anonymousSeconds: number;
+  /** Seconds per signed-in user (Cognito `sub`) that day. */
+  users: Record<string, number>;
+}
+
+/** Usage aggregates outlive the 30-day report by a few days. */
+export const DAILY_USAGE_TTL_DAYS = 35;
+
+/**
+ * Per-user daily usage is spread over this many bucket items per day (#117),
+ * `__usage:<day>:b00` to `__usage:<day>:b15`, chosen by hashing the user's
+ * `sub`. Each `u:<sub>` attribute takes about 45 bytes, so one 400 KB item
+ * holds about 9,000 users and a day holds roughly 16 × 9,000 ≈ 140,000
+ * distinct signed-in users (less if the hash spreads them unevenly). The
+ * day's totals stay on their own small item, so a full bucket can never
+ * block a settlement's totals, and a report reads days × (1 + 16) items.
+ */
+export const DAILY_USAGE_BUCKETS = 16;
+
+/** The bucket (0 to DAILY_USAGE_BUCKETS - 1) that holds a user's daily usage. */
+export function usageBucketOf(sub: string): number {
+  return (
+    createHash('sha256').update(sub).digest().readUInt16BE(0) %
+    DAILY_USAGE_BUCKETS
+  );
+}
+
+/**
+ * Admin grants (#117) a single day's balance can hold. The grants live in a
+ * list on the balance item, so the cap keeps that item small.
+ */
+export const MAX_GRANTS_PER_BALANCE = 50;
+
+/** A grant refused because the balance already holds the most grants. */
+export class GrantLimitError extends Error {
+  constructor() {
+    super(
+      `This account already has ${MAX_GRANTS_PER_BALANCE} grants today, the most one day can hold`
+    );
+    this.name = 'GrantLimitError';
+  }
+}
+
+/**
+ * Whom a settled charge counts for in the daily usage (#117), from the
+ * balances it was reserved on. Balance IDs are written by the credit policy
+ * (`user:<sub>:<day>`, `session:<sid>`, `ip:<ip>:<day>`); a charge on a
+ * user's balance is that user's, anything else is anonymous.
+ */
+export function creditUsageOf(accountIds: string[]): {
+  scope: 'account' | 'anonymous';
+  ownerSub?: string;
+} {
+  for (const id of accountIds) {
+    const match = /^user:([^:]+):/.exec(id);
+    if (match?.[1]) return { scope: 'account', ownerSub: match[1] };
+  }
+  return { scope: 'anonymous' };
+}
+
+/** The UTC day a settlement at `now` counts towards. */
+export function usageDay(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 10);
 }
 /**
  * A fixed-window allowance for one account and action (#116): at most `max`
@@ -302,7 +404,12 @@ export type CreateWebSessionJobResult =
    * account, so it takes no new reservations; nothing was created. The
    * caller retries against `claimedBy`'s own balance (#115).
    */
-  | { outcome: 'session-claimed'; claimedBy: string };
+  | { outcome: 'session-claimed'; claimedBy: string }
+  /**
+   * The job's owner (`ownerSub`) was disabled by an admin (#117): the store
+   * holds a disabled marker for the account, so nothing was created.
+   */
+  | { outcome: 'owner-disabled' };
 
 /** Move an anonymous session's clones and spent credits to an account (#115). */
 export interface ClaimWebSessionInput {
@@ -580,6 +687,57 @@ export interface JobStore {
    * Called by the sweep; returns the number settled.
    */
   settleTerminalCredits(): Promise<number>;
+
+  /**
+   * Raise a balance's allowance by `seconds` for its day and record the
+   * grant with its note (#117). Grants never decrease, so a reservation
+   * that read the balance before a grant can only be stricter, never looser.
+   * Returns the balance after the grant. Throws GrantLimitError once the
+   * balance holds MAX_GRANTS_PER_BALANCE grants, and CreditsUnsupportedError
+   * where the store has no credits.
+   */
+  grantCredits(input: GrantCreditsInput): Promise<CreditBalance>;
+  /**
+   * Settled usage for each listed UTC day (#117), in the order asked; a day
+   * with no usage reads as zeros. Every settlement that charges seconds adds
+   * them to its day's aggregate in the same atomic write. Throws
+   * CreditsUnsupportedError where the store has no credits.
+   */
+  getDailyUsage(days: string[]): Promise<DailyUsage[]>;
+  /**
+   * The most recent jobs across every caller, newest first (#117). DynamoDB
+   * answers it with one bounded Query per status on an existing index,
+   * never a table Scan.
+   */
+  listRecentJobs(limit: number): Promise<VoiceJob[]>;
+  /**
+   * Fail a job only if it is still `queued` (#117, disabling an account).
+   * The status condition and the credit refund and per-tab limit release
+   * are one atomic write, so a job the dispatcher moved on in the meantime
+   * (dispatched, running, finished) is left untouched. Returns the failed
+   * job, or null when the job was not queued (not an error).
+   */
+  cancelQueuedJob(
+    jobId: string,
+    error: string,
+    now?: Date,
+  ): Promise<VoiceJob | null>;
+  /**
+   * Write (`disabled`) or delete the account's disabled marker (#117). While
+   * it exists, `createWebSessionJob` refuses jobs owned by that account
+   * (`owner-disabled`) in the same transaction as the insert, and the admin
+   * routes treat the account as disabled, without waiting for its ID token
+   * to expire. Firestore keeps no marker.
+   */
+  setOwnerDisabled(ownerSub: string, disabled: boolean): Promise<void>;
+  /** Whether the account has a disabled marker, from a consistent read. */
+  isOwnerDisabled(ownerSub: string): Promise<boolean>;
+  /**
+   * Remove one user's per-user usage entries for the listed days (#116,
+   * account deletion). The day totals keep their seconds, which no longer
+   * name anyone. Missing entries are fine.
+   */
+  deleteUserUsage(ownerSub: string, days: string[]): Promise<void>;
 }
 
 /**
@@ -608,7 +766,9 @@ export function creditShortfall(
   return reservation.accounts.flatMap((account, index) => {
     if (account.allowanceSeconds === undefined) return [];
     const balance = balances[index] ?? { id: account.id, usedSeconds: 0 };
-    return balance.usedSeconds + reservation.seconds > account.allowanceSeconds
+    // Admin grants (#117) raise the allowance for the balance's day.
+    const allowance = account.allowanceSeconds + (balance.grantedSeconds ?? 0);
+    return balance.usedSeconds + reservation.seconds > allowance
       ? [balance]
       : [];
   });

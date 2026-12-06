@@ -51,6 +51,8 @@ import {
   ClaimWebSessionResult,
   CreditBalance,
   CreditsUnsupportedError,
+  DailyUsage,
+  GrantCreditsInput,
 } from './job-store';
 
 export interface FirestoreJobStoreOptions {
@@ -197,6 +199,44 @@ export class FirestoreJobStore implements JobStore {
 
   async settleTerminalCredits(): Promise<number> {
     return 0;
+  }
+
+  /** Admin tools (#117) are AWS only: no grants or usage aggregates here. */
+  async grantCredits(_input: GrantCreditsInput): Promise<CreditBalance> {
+    throw new CreditsUnsupportedError('Firestore');
+  }
+
+  async getDailyUsage(_days: string[]): Promise<DailyUsage[]> {
+    throw new CreditsUnsupportedError('Firestore');
+  }
+
+  async listRecentJobs(limit: number): Promise<VoiceJob[]> {
+    return this.list({ limit });
+  }
+
+  /**
+   * Admin tools (#117) are AWS only. Disabling an account cancels nothing
+   * here (Firestore has no owner history to find its jobs), keeps no
+   * disabled marker, and has no per-user usage to delete.
+   */
+  async cancelQueuedJob(
+    _jobId: string,
+    _error: string,
+    _now?: Date
+  ): Promise<VoiceJob | null> {
+    return null;
+  }
+
+  async setOwnerDisabled(_ownerSub: string, _disabled: boolean): Promise<void> {
+    return;
+  }
+
+  async isOwnerDisabled(_ownerSub: string): Promise<boolean> {
+    return false;
+  }
+
+  async deleteUserUsage(_ownerSub: string, _days: string[]): Promise<void> {
+    return;
   }
 
   async list(options: ListJobsOptions = {}): Promise<VoiceJob[]> {

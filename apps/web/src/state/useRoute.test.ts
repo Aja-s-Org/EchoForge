@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { accountHref, HISTORY_HREF, jobHref, parseRoute, SETTINGS_HREF } from './useRoute';
+import {
+  accountHref,
+  ADMIN_HREF,
+  adminCloneHref,
+  HISTORY_HREF,
+  jobHref,
+  parseRoute,
+  SETTINGS_HREF,
+} from './useRoute';
 
 describe('parseRoute', () => {
   it('reads job pages and falls back to home', () => {
@@ -23,6 +31,14 @@ describe('parseRoute', () => {
   it('reads the history page (#118)', () => {
     expect(parseRoute(HISTORY_HREF)).toEqual({ name: 'history' });
     expect(parseRoute('#/history/x')).toEqual({ name: 'home' });
+  });
+
+  it('reads the admin page and a clone in it (#117)', () => {
+    const id = 'b'.repeat(32);
+    expect(parseRoute(ADMIN_HREF)).toEqual({ name: 'admin' });
+    expect(parseRoute(adminCloneHref(id))).toEqual({ name: 'admin', jobId: id });
+    expect(parseRoute('#/admin/clones/nope')).toEqual({ name: 'home' });
+    expect(parseRoute('#/admin/x')).toEqual({ name: 'home' });
   });
 
   it('reads the settings page (#116)', () => {

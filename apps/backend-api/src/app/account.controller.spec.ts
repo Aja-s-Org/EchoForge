@@ -240,6 +240,22 @@ describe('AccountController', () => {
       sub: 'sub-1',
       email: 'ada@example.com',
       name: 'Ada',
+      admin: false,
     });
+  });
+
+  it('says whether the logged-in user is an admin (#117)', () => {
+    const request = {
+      user: {
+        id: 'account_sub-2',
+        account: {
+          sub: 'sub-2',
+          username: 'sub-2',
+          email: 'root@example.com',
+          groups: ['admin'],
+        },
+      },
+    } as unknown as AuthenticatedRequest;
+    expect(controller.me(request)).toMatchObject({ sub: 'sub-2', admin: true });
   });
 });

@@ -261,6 +261,26 @@ jobs:
           case "$email" in *@*) ;; *) echo "No budget alert email: set the BUDGET_ALERT_EMAIL secret" >&2; exit 1;; esac
           echo "::add-mask::$email"
           echo "TF_VAR_budget_alert_email=$email" >> "$GITHUB_ENV"
+      # Admin bootstrap (#117): accounts with these emails join the Cognito
+      # admin group when they confirm. Optional and kept out of the repository:
+      # a comma-separated list in the ADMIN_EMAILS secret (or variable). The
+      # variable is always passed explicitly, `[]` when neither is set, so an
+      # apply never depends on a value left over from an earlier run.
+      - name: admin emails
+        env:
+          ADMIN_EMAILS: ${{ secrets.ADMIN_EMAILS || vars.ADMIN_EMAILS }}
+        run: |
+          if [ -z "$ADMIN_EMAILS" ]; then
+            echo "TF_VAR_admin_emails=[]" >> "$GITHUB_ENV"
+            echo "ADMIN_EMAILS is not set; no accounts join the admin group on confirmation"
+            exit 0
+          fi
+          list="$(printf '%s' "$ADMIN_EMAILS" | jq -Rc 'split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))')"
+          printf '%s' "$list" | jq -r '.[]' | while IFS= read -r email; do
+            echo "::add-mask::$email"
+          done
+          echo "TF_VAR_admin_emails=$list" >> "$GITHUB_ENV"
+          echo "Admin bootstrap: $(printf '%s' "$list" | jq length) email(s)"
       - name: terraform plan
         env:
           TF_VAR_voice_inference_image_tag: ${{ env.TAG }}

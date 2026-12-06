@@ -83,6 +83,13 @@ resource "aws_cognito_user_pool" "accounts" {
     }
   }
 
+  # Admin bootstrap (#117, admin.tf): adds accounts listed in admin_emails to
+  # the admin group when they confirm. lambda_config is updated in place
+  # (UpdateUserPool), so adding or changing it never replaces the pool.
+  lambda_config {
+    post_confirmation = aws_lambda_function.admin_bootstrap.arn
+  }
+
   tags = { Name = "${var.app_name}-accounts" }
 }
 

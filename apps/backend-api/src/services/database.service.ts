@@ -9,7 +9,9 @@ import {
   CreateWebSessionInput,
   CreateWebSessionJobInput,
   CreateWebSessionJobResult,
+  DailyUsage,
   DeleteOwnedJobOutcome,
+  GrantCreditsInput,
   JobStore,
   ListOwnerJobsOptions,
   OwnerJobsPage,
@@ -127,6 +129,45 @@ export class DatabaseService {
   /** Delete credit balances, leaving any with an open reservation (#116). */
   async deleteCreditBalances(ids: string[]): Promise<{ inUse: string[] }> {
     return this.jobStore.deleteCreditBalances(ids);
+  }
+
+  /** Raise a balance's allowance for its day, with a note (#117). */
+  async grantCredits(input: GrantCreditsInput): Promise<CreditBalance> {
+    return this.jobStore.grantCredits(input);
+  }
+
+  /** Settled usage per UTC day, in the order asked (#117). */
+  async getDailyUsage(days: string[]): Promise<DailyUsage[]> {
+    return this.jobStore.getDailyUsage(days);
+  }
+
+  /** The newest jobs across every caller (#117), without a table scan. */
+  async listRecentJobs(limit: number): Promise<DatabaseVoiceCloningJob[]> {
+    return this.jobStore.listRecentJobs(limit);
+  }
+
+  /** Fail a job only if it is still queued; null when it was not (#117). */
+  async cancelQueuedJob(
+    jobId: string,
+    error: string,
+    now?: Date
+  ): Promise<DatabaseVoiceCloningJob | null> {
+    return this.jobStore.cancelQueuedJob(jobId, error, now);
+  }
+
+  /** Write or delete an account's disabled marker (#117). */
+  async setOwnerDisabled(ownerSub: string, disabled: boolean): Promise<void> {
+    return this.jobStore.setOwnerDisabled(ownerSub, disabled);
+  }
+
+  /** Whether an admin disabled the account (#117), from a consistent read. */
+  async isOwnerDisabled(ownerSub: string): Promise<boolean> {
+    return this.jobStore.isOwnerDisabled(ownerSub);
+  }
+
+  /** Remove one user's per-user usage entries for the listed days (#116). */
+  async deleteUserUsage(ownerSub: string, days: string[]): Promise<void> {
+    return this.jobStore.deleteUserUsage(ownerSub, days);
   }
 
   /** Give an anonymous session's clones and spent credits to an account (#115). */

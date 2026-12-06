@@ -1,3 +1,13 @@
+## 0.1.0-alpha.28 (2026-12-06)
+
+### 🚀 Features
+
+- admin role, unlimited credits and admin tools ([#117](https://github.com/Aja-s-Org/EchoForge/pull/117), [#138](https://github.com/Aja-s-Org/EchoForge/pull/138))
+
+### ❤️ Thank You
+
+- Aja Sharma
+
 ## 0.1.0-alpha.27 (2026-12-06)
 
 ### 🚀 Features

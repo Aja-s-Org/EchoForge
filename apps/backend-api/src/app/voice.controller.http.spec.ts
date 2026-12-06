@@ -25,6 +25,7 @@ import { InMemoryJobStore } from '../jobs/in-memory-job-store';
 import { InMemoryCloneJobQueue } from '../jobs/job-queue';
 import { JobQueueService } from '../jobs/job-queue.service';
 import { DatabaseService } from '../services/database.service';
+import { AdminAccessService } from '../auth/admin-access.service';
 import { ErrorHandlerService } from '../services/error-handler.service';
 import { MetricsService } from '../services/metrics.service';
 import { StorageService } from '../services/storage.service';
@@ -49,7 +50,7 @@ const CLAIMS: AccountClaims = {
  */
 Reflect.defineMetadata(
   'design:paramtypes',
-  [VoiceService, ErrorHandlerService, StorageService, CreditsService],
+  [VoiceService, ErrorHandlerService, StorageService, CreditsService, AdminAccessService],
   VoiceController
 );
 Reflect.defineMetadata(
@@ -112,6 +113,7 @@ describe('POST /voice/clone with an account token (HTTP, #118)', () => {
           provide: CreditsService,
           useValue: new CreditsService(database, sessions),
         },
+        { provide: AdminAccessService, useValue: new AdminAccessService(database) },
       ],
     })
     class CloneRouteModule {}
