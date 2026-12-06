@@ -263,13 +263,15 @@ jobs:
           echo "TF_VAR_budget_alert_email=$email" >> "$GITHUB_ENV"
       # Admin bootstrap (#117): accounts with these emails join the Cognito
       # admin group when they confirm. Optional and kept out of the repository:
-      # a comma-separated list in the ADMIN_EMAILS secret (or variable). When
-      # neither is set the list is empty, which also clears one set by hand.
+      # a comma-separated list in the ADMIN_EMAILS secret (or variable). The
+      # variable is always passed explicitly, `[]` when neither is set, so an
+      # apply never depends on a value left over from an earlier run.
       - name: admin emails
         env:
           ADMIN_EMAILS: ${{ secrets.ADMIN_EMAILS || vars.ADMIN_EMAILS }}
         run: |
           if [ -z "$ADMIN_EMAILS" ]; then
+            echo "TF_VAR_admin_emails=[]" >> "$GITHUB_ENV"
             echo "ADMIN_EMAILS is not set; no accounts join the admin group on confirmation"
             exit 0
           fi
