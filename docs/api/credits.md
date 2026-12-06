@@ -141,15 +141,19 @@ The minutes and reservations move first, in one transaction. The clones are then
 
 Balances live in the DynamoDB jobs table as internal items, which never appear in job lists:
 
-| Item                                | Holds                                                                     |
-| ----------------------------------- | ------------------------------------------------------------------------- |
-| `__credits:user:<sub>:<YYYY-MM-DD>` | An account's seconds used that UTC day                                    |
-| `__credits:session:<sid>`           | A tab's seconds used, plus `claimedBy` once claimed                       |
-| `__credits:ip:<ip>:<YYYY-MM-DD>`    | Seconds used that day by every anonymous tab on the IP (IPv6: per /64)    |
-| `__hold:<jobId>`                    | An open reservation: the seconds and the balances they were taken from    |
-| `__usage:<YYYY-MM-DD>`              | Seconds charged that day, signed in and anonymous, and per account (#117) |
+| Item                                | Holds                                                                            |
+| ----------------------------------- | -------------------------------------------------------------------------------- |
+| `__credits:user:<sub>:<YYYY-MM-DD>` | An account's seconds used that UTC day                                           |
+| `__credits:session:<sid>`           | A tab's seconds used, plus `claimedBy` once claimed                              |
+| `__credits:ip:<ip>:<YYYY-MM-DD>`    | Seconds used that day by every anonymous tab on the IP (IPv6: per /64)           |
+| `__hold:<jobId>`                    | An open reservation: the seconds and the balances they were taken from           |
+| `__usage:<YYYY-MM-DD>`              | Seconds charged that day: `accountSeconds` and `anonymousSeconds` (#117)         |
+| `__usage:<YYYY-MM-DD>:b00` … `:b15` | Seconds charged that day per account, `u:<sub>`, in the bucket its sub hashes to |
+| `__disabled:<sub>`                  | An account an admin disabled (#117); new clones it owns are refused              |
 
-An account's day balance also keeps `granted` (the seconds admins added) and `grants` (each with the seconds, note, admin and time). The usage item is updated in the transaction that settles a clone and expires 35 days after its day, so the admin usage chart reads 30 small items instead of scanning jobs.
+An account's day balance also keeps `granted` (the seconds admins added) and `grants` (each with the seconds, note, admin and time; at most 50 a day). The usage items are updated in the transaction that settles a clone and expire 35 days after their day.
+
+Per-user usage is split over 16 bucket items a day because one DynamoDB item holds at most 400 KB, about 9,000 `u:<sub>` entries: a single day item would stop every settlement once that many people cloned in one day. With 16 buckets a day holds roughly 16 × 9,000 users (less if the hash spreads them unevenly), and the totals stay on their own small item. The admin usage report reads 30 × 17 items with `BatchGetItem` instead of scanning. (One item per user per day would need a scan or a new index to find the top users, so buckets are the cheaper choice.)
 
 A clone's reservation is checked with a condition on each balance (`used <= allowance + granted - estimate`) in the job's create transaction, so parallel clones from many tabs can't spend more than the allowance. Settling deletes the hold, conditioned on its version, in the same transaction that ends the job. The holds carry a status that the existing status index covers, so the sweep finds unsettled holds with a `Query` instead of a scan. Each balance also keeps a `holds` string set of the jobs with open reservations on it, written in the same update as the seconds, so a claim finds them without the eventually consistent job index. Day balances expire through the table's TTL a few days after their day ends. A session's balance expires a day after the longest the session could live (`WEB_SESSION_MAX_AGE_SECONDS`), so a tab's 5 minutes never reset and `claimedBy` is kept while the tab can still use the session.
 

@@ -22,7 +22,8 @@ Every public route, grouped by what it's for. Paths are relative to `/api`. For 
 | [`POST /account/email/verify`](./accounts#settings) | Account ID and access tokens |
 | [`DELETE /account`](./accounts#delete-account) | Account ID and access tokens |
 | [`/voice/admin/users`, `/usage`, `/clones`](./admin#account-tools) | Admin account's ID token |
-| [`/voice/admin/metrics`, `/queue-stats`, `/alerts`](./admin#admin-routes) | `sk_` service key or admin account's ID token |
+| [`/voice/admin/metrics`, `/performance`, `/queue-stats`, `/alerts`](./admin#admin-routes) | `sk_` service key or admin account's ID token |
+| [`/voice/admin/jobs`](./admin#admin-routes) | `sk_` service key only (returns job text) |
 
 Admin and internal routes are on [their own page](./admin), with what an admin account may do (#117). The account routes (`/auth/*`) are described in [Accounts](./accounts).
 

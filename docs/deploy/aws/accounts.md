@@ -44,7 +44,7 @@ The [settings](/api/accounts#settings) routes add one custom attribute to the us
 
 ### The first admin
 
-Set the `ADMIN_EMAILS` repository secret (or, if the addresses needn't be hidden, a repository variable of the same name) to a comma-separated list, such as `you@example.com,ops@example.com`. The deploy workflow passes it to Terraform as `admin_emails`; with neither set, the list is empty and nothing changes. The workflow masks each address in the logs. Locally, set `admin_emails = ["you@example.com"]` in `terraform.tfvars` (which is not committed).
+Set the `ADMIN_EMAILS` repository secret (or, if the addresses needn't be hidden, a repository variable of the same name) to a comma-separated list, such as `you@example.com,ops@example.com`. The deploy workflow passes it to Terraform as `admin_emails`; with neither set, it passes an empty list (`[]`). The workflow masks each address in the logs. Locally, set `admin_emails = ["you@example.com"]` in `terraform.tfvars` (which is not committed).
 
 A small post-confirmation Lambda, `<app_name>-admin-bootstrap`, then adds an account to the group when it confirms one of those addresses: at sign-up, or when it resets its password. Removing an address from the list does not remove anyone from the group.
 
@@ -64,7 +64,8 @@ aws cognito-idp admin-add-user-to-group --region us-west-2 \
 - New resources: the `admin` group, the bootstrap Lambda (Node.js 22, arm64, 128 MB, 5 s), its role (with the deploy permissions boundary), log group (14 days) and a permission for Cognito to invoke it. The Lambda's only AWS permission is `cognito-idp:AdminAddUserToGroup` on this pool. It runs once per confirmation, so it costs nothing in practice.
 - The API role gains `cognito-idp:ListUsers`, `AdminGetUser`, `AdminListGroupsForUser`, `AdminDisableUser`, `AdminEnableUser` and `AdminUserGlobalSignOut`, on this pool only, for the [admin tools](/api/admin#account-tools).
 - The Lambda is zipped by Terraform's `archive` provider (added to `versions.tf`); `terraform init` downloads it, and the zip is written to the git-ignored `infrastructure/aws/build/`.
-- The usage figures are one small DynamoDB item per day in the jobs table, written in the transaction that settles a clone; the admin page reads 30 of them. No new table, index or schedule.
+- The usage figures are small DynamoDB items in the jobs table, one totals item and 16 per-user buckets a day, written in the transaction that settles a clone; the admin page reads them with `BatchGetItem`. Disabling an account writes a `__disabled:<sub>` item there too. No new table, index or schedule.
+- The deploy workflow always passes `admin_emails`, as `[]` when `ADMIN_EMAILS` is unset, so an apply never keeps a list from an earlier run. The bootstrap Lambda also requires `email_verified = true`, and logs the trigger source, the user's `sub`, whether the email was listed and any error's name and message (never the email) to `/aws/lambda/<app_name>-admin-bootstrap`.
 
 ## Checking a deploy
 
