@@ -56,6 +56,6 @@ The cloning form still runs on the tab's anonymous web session, with the same li
 
 The ID token gets its own header because `Authorization` already holds the web token on that route, and the web session is what the per-tab limits are counted against. A missing header means an anonymous clone; an invalid or expired token is refused with `401` (`code: "AccountTokenInvalid"`) so a logged-in user's clone never silently misses their history. API keys ignore the header.
 
-The same header goes on `GET /voice/jobs/:jobId`, `GET /voice/results/:jobId` and `GET /voice/credits`, so the account's own clones come back downloadable and the balance shown is the account's 15 minutes a day. See [Credits](./credits).
+The same header goes on `GET /voice/jobs/:jobId`, `GET /voice/results/:jobId` and `GET /voice/credits`, so the account's own clones come back downloadable and the balance shown is the account's 15 minutes a day. These reads refresh a refused login once and retry, like the clone route. See [Credits](./credits).
 
 Right after logging in, and on each load while logged in, the web app [claims](./credits#post-voice-history-claim) the tab's anonymous clones for the account. They join the history, their downloads unlock, and the minutes they used count towards today's allowance.

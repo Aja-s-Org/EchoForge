@@ -176,6 +176,28 @@ describe('ApiClient', () => {
       expect(fetch.mock.calls.map(([, init]) => accountOf(init ?? {}))).toEqual(['id.token.sig', 'fresh.id.token']);
     });
 
+    it('refreshes the login once on status and credit reads too (#115)', async () => {
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+      const fetch = stubFetch((_url, init) =>
+        accountOf(init) === 'fresh.id.token'
+          ? reply(200, { jobId: 'a'.repeat(32), status: 'completed', downloadable: true })
+          : reply(401, { statusCode: 401, message: 'Your login has ended.', code: 'AccountTokenInvalid' }),
+      );
+      let current = 'id.token.sig';
+      const refreshAccountToken = vi.fn(async () => (current = 'fresh.id.token'));
+      const api = new ApiClient({ fetch, accountToken: async () => current, refreshAccountToken });
+
+      await expect(api.jobStatus('a'.repeat(32))).resolves.toMatchObject({ downloadable: true });
+      await api.credits();
+
+      expect(refreshAccountToken).toHaveBeenCalledTimes(1);
+      expect(fetch.mock.calls.map(([, init]) => accountOf(init ?? {}))).toEqual([
+        'id.token.sig',
+        'fresh.id.token',
+        'fresh.id.token',
+      ]);
+    });
+
     it('retries only once when the refreshed token is refused too', async () => {
       window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
       const fetch = stubFetch(() =>
