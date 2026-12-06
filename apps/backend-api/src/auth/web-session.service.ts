@@ -8,6 +8,7 @@ import {
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { DatabaseService } from '../services/database.service';
 import { RateLimitException } from './rate-limit.exception';
+import { TurnstileService } from './turnstile.service';
 import {
   getTurnstileSecretKey,
   getWebSessionMaxAgeSeconds,
@@ -20,8 +21,6 @@ import {
   WEB_SESSION_SID_BYTES,
 } from '../config/web-session.config';
 
-const TURNSTILE_SITEVERIFY_URL =
-  'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const SESSION_ID_PATTERN = /^[a-f0-9]{32}$/;
 
 export interface WebSessionClaims {
@@ -52,7 +51,10 @@ interface JwtHeader {
 export class WebSessionService {
   private readonly logger = new Logger(WebSessionService.name);
 
-  constructor(private readonly databaseService: DatabaseService) {
+  constructor(
+    private readonly databaseService: DatabaseService,
+    private readonly turnstile: TurnstileService = new TurnstileService(),
+  ) {
     if (!hasUsableSigningKey()) {
       this.logger.warn(
         'WEB_SESSION_SIGNING_KEY is missing or shorter than 32 bytes; /api/web/* is disabled',
@@ -91,7 +93,7 @@ export class WebSessionService {
       );
     }
     if (secret) {
-      const verified = await this.verifyTurnstile(secret, turnstileToken, clientIp);
+      const verified = await this.turnstile.verify(secret, turnstileToken, clientIp);
       if (!verified) {
         throw new ForbiddenException('Turnstile verification failed');
       }
@@ -245,34 +247,6 @@ export class WebSessionService {
       token: `${header}.${payload}.${signature}`,
       expiresAt: new Date(exp * 1000).toISOString(),
     };
-  }
-
-  private async verifyTurnstile(
-    secret: string,
-    token: string | undefined,
-    clientIp?: string,
-  ): Promise<boolean> {
-    if (!token) return false;
-    try {
-      const body = new URLSearchParams({ secret, response: token });
-      if (clientIp) body.set('remoteip', clientIp);
-      const response = await fetch(TURNSTILE_SITEVERIFY_URL, {
-        method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded' },
-        body,
-      });
-      if (!response.ok) {
-        this.logger.warn(`Turnstile siteverify returned HTTP ${response.status}`);
-        return false;
-      }
-      const result = (await response.json()) as { success?: boolean };
-      return result.success === true;
-    } catch (error) {
-      this.logger.warn(
-        `Turnstile verification failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-      return false;
-    }
   }
 }
 
