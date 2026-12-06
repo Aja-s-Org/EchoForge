@@ -19,6 +19,20 @@ export function formatApprox(seconds: number): string {
   return rest === 0 ? `about ${hours} h` : `about ${hours} h ${rest} min`;
 }
 
+/** Minutes of audio to one decimal place: 90 → "1.5 min", 900 → "15 min". */
+export function formatMinutes(seconds: number): string {
+  return `${Number((Math.max(0, seconds) / 60).toFixed(1))} min`;
+}
+
+/** "in 5 h", "in 40 min", "in under a minute" until `iso`. */
+export function formatUntil(iso: string, now = Date.now()): string {
+  const seconds = (Date.parse(iso) - now) / 1000;
+  if (!Number.isFinite(seconds) || seconds < 60) return 'in under a minute';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `in ${minutes} min`;
+  return `in ${Math.round(minutes / 60)} h`;
+}
+
 export function formatTime(iso: string | undefined): string {
   if (!iso) return '—';
   const date = new Date(iso);

@@ -41,7 +41,10 @@ export interface HistoryEntry {
   downloadExpiresAt?: string;
   /** True for a completed clone whose result file is past its 24 hours. */
   audioExpired: boolean;
-  /** Only once #115 records a charge; never estimated here. */
+  /**
+   * Minutes of audio charged, once the clone's credits settled (#115): the
+   * real duration for a completed clone, 0 for a failed one. Never estimated.
+   */
   minutesCharged?: number;
 }
 
@@ -58,8 +61,8 @@ const FIRST_LINE_MAX = 120;
  * when the web app sends the user's ID token with the clone, and keep their
  * record for 30 days; result audio still expires after 24 hours.
  *
- * TODO(#115): clones claimed from an anonymous session at sign-up will join
- * this list once #115 assigns them an owner, and #115 fills `minutesCharged`.
+ * Clones an anonymous session made before the user signed up or logged in
+ * join this list when the web app claims the session (#115).
  * TODO(#117): the admin tools will read any account's history.
  */
 @Injectable()
@@ -158,7 +161,7 @@ export class HistoryService {
         );
       }
     }
-    const minutesCharged = job.metadata?.['minutesCharged'];
+    const chargedSeconds = job.credits?.chargedSeconds;
     return {
       jobId: job.id,
       createdAt: job.createdAt.toISOString(),
@@ -175,9 +178,9 @@ export class HistoryService {
           }
         : {}),
       audioExpired,
-      // TODO(#115): read the charge from wherever #115 records it.
-      ...(typeof minutesCharged === 'number' && Number.isFinite(minutesCharged)
-        ? { minutesCharged }
+      // Written once when the clone's credits settle (#115); to 0.01 min.
+      ...(typeof chargedSeconds === 'number' && Number.isFinite(chargedSeconds)
+        ? { minutesCharged: Math.round((chargedSeconds / 60) * 100) / 100 }
         : {}),
     };
   }

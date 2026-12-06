@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { describeJob, type FilterGroup } from '../lib/jobView';
+import { describeJob, downloadableStatus, type FilterGroup } from '../lib/jobView';
 import type { StoredJob } from '../state/jobStore';
 import type { StatusMap } from '../state/useJobStatuses';
 import { InfoIcon } from './icons';
@@ -83,7 +83,14 @@ export function JobList({
       ) : (
         <ul className="panel job-list">
           {shown.map(({ job, view }) => (
-            <JobRow key={job.jobId} job={job} view={view} onRetry={onRetry} onForget={onForget} />
+            <JobRow
+              key={job.jobId}
+              job={job}
+              view={view}
+              downloadable={downloadableStatus(statuses[job.jobId]?.status)}
+              onRetry={onRetry}
+              onForget={onForget}
+            />
           ))}
         </ul>
       )}

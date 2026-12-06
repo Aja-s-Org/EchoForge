@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { JobStatusResponse } from '../api/types';
 import { formatCount, formatTime, shortId } from '../lib/format';
-import { describeJob, type JobView } from '../lib/jobView';
+import { describeJob, downloadableStatus, type JobView } from '../lib/jobView';
 import { LANGUAGES } from './UploadPanel';
 import type { StoredJob } from '../state/jobStore';
 import type { TrackedStatus } from '../state/useJobStatuses';
@@ -115,7 +115,11 @@ export function JobDetail({
         </p>
 
         {view.tone === 'ready' ? (
-          <ResultActions jobId={job.jobId} onError={setActionError} />
+          <ResultActions
+            jobId={job.jobId}
+            downloadable={downloadableStatus(status)}
+            onError={setActionError}
+          />
         ) : view.tone === 'failed' || view.tone === 'unknown' ? (
           <div className="detail-failure">
             <p className={`state-label tone-${view.tone}`}>{view.reason}</p>

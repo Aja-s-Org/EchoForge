@@ -49,3 +49,12 @@ export function getVoiceSampleMaxBytes(): number {
 export function resultContentDisposition(jobId: string): string {
   return `attachment; filename="${jobId}.wav"`;
 }
+
+/**
+ * Listen-only links for anonymous visitors (#115): short-lived and served
+ * `inline`, so the browser plays the file rather than saving it. Anything a
+ * browser can play can still be saved from its network tab; this only makes
+ * downloading inconvenient, which is enough to nudge sign-ups.
+ */
+export const PLAYBACK_URL_TTL_MS = 5 * 60 * 1000;
+export const RESULT_PLAYBACK_DISPOSITION = 'inline';

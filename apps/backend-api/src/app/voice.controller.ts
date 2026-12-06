@@ -43,7 +43,10 @@ import {
   CloneVoiceResponse,
   JobStatusResponse,
   ResultDownload,
+  ResultPlaybackLink,
 } from '../services/voice.service';
+import { CreditsService } from '../credits/credits.service';
+import { CreditSummary } from '../credits/credit-policy';
 import {
   CloneVoiceSchema,
   CloneVoiceDto,
@@ -60,6 +63,7 @@ export class VoiceController {
     private readonly voiceService: VoiceService,
     private readonly errorHandler: ErrorHandlerService,
     private readonly storageService: StorageService,
+    private readonly credits: CreditsService,
   ) {}
 
   @Post('clone')
@@ -109,9 +113,29 @@ export class VoiceController {
     }
   }
 
+  /**
+   * The signed-in user's balance, or an anonymous visitor's (#115). API-key
+   * clients have no credits and get `{ scope: 'service', unlimited: true }`.
+   */
+  @Get('credits')
+  @HttpCode(200)
+  @UseGuards(WebApiKeyGuard, AccountTokenGuard)
+  async getCredits(@Req() req: AuthenticatedRequest): Promise<CreditSummary> {
+    const webSessionId = req.user?.webSessionId;
+    const ownerSub = req.user?.account?.sub;
+    const clientIp = clientIpFromRequest(req);
+    return this.credits.summary({
+      ...(webSessionId ? { webSessionId } : {}),
+      ...(ownerSub ? { ownerSub } : {}),
+      ...(clientIp ? { clientIp } : {}),
+    });
+  }
+
   @Get('jobs/:jobId')
   @HttpCode(200)
-  @UseGuards(WebApiKeyGuard)
+  // The optional X-Account-Token decides whether the result may be
+  // downloaded or only played (#115).
+  @UseGuards(WebApiKeyGuard, AccountTokenGuard)
   @UsePipes(new ZodValidationPipe(JobStatusSchema))
   async getJobStatus(
     @Param() params: JobStatusDto,
@@ -119,9 +143,11 @@ export class VoiceController {
   ): Promise<JobStatusResponse> {
     try {
       const sessionId = req?.user?.webSessionId;
-      return sessionId
-        ? await this.voiceService.getJobStatus(params.jobId, sessionId)
-        : await this.voiceService.getJobStatus(params.jobId);
+      const ownerSub = req?.user?.account?.sub;
+      if (!sessionId) return await this.voiceService.getJobStatus(params.jobId);
+      return ownerSub
+        ? await this.voiceService.getJobStatus(params.jobId, sessionId, ownerSub)
+        : await this.voiceService.getJobStatus(params.jobId, sessionId);
     } catch (error) {
       if (error instanceof HttpException) {
         throw error;
@@ -134,9 +160,35 @@ export class VoiceController {
     }
   }
 
-  @Get('results/:jobId')
+  /** Listen-only link (`Content-Disposition: inline`), for any reader (#115). */
+  @Get('results/:jobId/playback')
   @HttpCode(200)
   @UseGuards(WebApiKeyGuard)
+  @UsePipes(new ZodValidationPipe(DownloadResultSchema))
+  async playResult(
+    @Param() params: DownloadResultDto,
+    @Req() req?: AuthenticatedRequest,
+  ): Promise<ResultPlaybackLink> {
+    try {
+      const sessionId = req?.user?.webSessionId;
+      return sessionId
+        ? await this.voiceService.getResultPlayback(params.jobId, sessionId)
+        : await this.voiceService.getResultPlayback(params.jobId);
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+      throw this.errorHandler.createHttpException(error, {
+        endpoint: 'playResult',
+        jobId: params.jobId,
+      });
+    }
+  }
+
+  @Get('results/:jobId')
+  @HttpCode(200)
+  // Anonymous visitors are refused with 403 SignUpToDownload (#115).
+  @UseGuards(WebApiKeyGuard, AccountTokenGuard)
   @UsePipes(new ZodValidationPipe(DownloadResultSchema))
   async downloadResult(
     @Param() params: DownloadResultDto,
@@ -144,9 +196,11 @@ export class VoiceController {
   ): Promise<ResultDownload> {
     try {
       const sessionId = req?.user?.webSessionId;
-      return sessionId
-        ? await this.voiceService.getResultDownload(params.jobId, sessionId)
-        : await this.voiceService.getResultDownload(params.jobId);
+      const ownerSub = req?.user?.account?.sub;
+      if (!sessionId) return await this.voiceService.getResultDownload(params.jobId);
+      return ownerSub
+        ? await this.voiceService.getResultDownload(params.jobId, sessionId, ownerSub)
+        : await this.voiceService.getResultDownload(params.jobId, sessionId);
     } catch (error) {
       // Explicit HTTP errors (e.g. a transient signing 503) already have the
       // right status; the generic handler would misclassify them.

@@ -57,6 +57,7 @@ describe('JobSweepService', () => {
       republishedQueued: 1,
       freedTerminalSlots: 2,
       gpuFallbacks: 0,
+      settledCredits: 0,
     });
     expect((await store.get(stale.id))!.error).toBe('Job heartbeat timed out');
     expect((await store.get(expired.id))!.status).toBe('queued');

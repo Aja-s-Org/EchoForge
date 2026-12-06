@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JobStatusResponse } from '../api/types';
-import { describeJob, failureReason } from './jobView';
+import { describeJob, downloadableStatus, failureReason } from './jobView';
 
 const base: JobStatusResponse = {
   jobId: 'a'.repeat(32),
@@ -78,5 +78,17 @@ describe('failureReason', () => {
     expect(failureReason('TimeoutError: deadline')).toMatch(/ran out of time/);
     expect(failureReason(undefined)).toMatch(/Something went wrong/);
     expect(failureReason(`RuntimeError: ${'x'.repeat(300)}`)).toMatch(/Something went wrong/);
+  });
+});
+
+describe('downloadableStatus (#115)', () => {
+  it('offers no download until the status has loaded', () => {
+    expect(downloadableStatus(undefined)).toBe(false);
+  });
+
+  it('follows the status, treating a missing field (older API) as downloadable', () => {
+    expect(downloadableStatus({ ...base, downloadable: false })).toBe(false);
+    expect(downloadableStatus({ ...base, downloadable: true })).toBe(true);
+    expect(downloadableStatus(base)).toBe(true);
   });
 });

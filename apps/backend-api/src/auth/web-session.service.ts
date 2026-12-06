@@ -9,6 +9,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { DatabaseService } from '../services/database.service';
 import { RateLimitException } from './rate-limit.exception';
 import { TurnstileService } from './turnstile.service';
+import { ipLimitKey } from '../config/ip-limit-key';
 import {
   getTurnstileSecretKey,
   getWebSessionMaxAgeSeconds,
@@ -102,7 +103,8 @@ export class WebSessionService {
     const now = new Date();
     const ttlSeconds = getWebSessionTtlSeconds();
     const sessionId = randomBytes(WEB_SESSION_SID_BYTES).toString('hex');
-    const ip = clientIp || 'unknown';
+    // Counted per IPv4 address or per IPv6 /64, like the credit cap (#115).
+    const ip = clientIp ? ipLimitKey(clientIp) : 'unknown';
     const created = await this.databaseService.createWebSession({
       sessionId,
       clientIp: ip,

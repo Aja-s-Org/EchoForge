@@ -70,6 +70,7 @@ export default defineConfig({
             { text: 'Web sessions', link: '/api/web-sessions' },
             { text: 'Accounts', link: '/api/accounts' },
             { text: 'Clone history', link: '/api/history' },
+            { text: 'Credits', link: '/api/credits' },
           ],
         },
         {

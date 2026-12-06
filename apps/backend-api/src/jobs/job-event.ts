@@ -28,6 +28,8 @@ export interface JobEvent {
   current?: number;
   total?: number;
   outputFile?: string;
+  /** On `completed`: length of the finished audio in milliseconds (#115). */
+  durationMs?: number;
   error?: string;
 }
 

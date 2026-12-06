@@ -51,4 +51,11 @@ describe('job event schema', () => {
       validateJobEvent({ ...valid, type: 'completed', outputFile: 'voice_results/out.wav' })
     ).toBe(true);
   });
+
+  it('accepts the audio duration a completed event reports for credits (#115)', () => {
+    const completed = { ...valid, type: 'completed', outputFile: 'voice_results/out.wav' };
+    expect(validateJobEvent({ ...completed, durationMs: 42_300 })).toBe(true);
+    expect(validateJobEvent({ ...completed, durationMs: 1.5 })).toBe(false);
+    expect(validateJobEvent({ ...completed, durationMs: -1 })).toBe(false);
+  });
 });

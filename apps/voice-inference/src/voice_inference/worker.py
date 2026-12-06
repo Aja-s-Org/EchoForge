@@ -120,25 +120,39 @@ def _report_failure(
         logger.error("Could not write failed status for job %s", job_id)
 
 
+def audio_duration_ms(audio: np.ndarray, sample_rate: int) -> int | None:
+    """Length of generated audio in whole milliseconds, for credits (#115)."""
+    if sample_rate <= 0:
+        return None
+    return int(round(len(audio) * 1000 / sample_rate))
+
+
 def _report_completed(
-    emitter: EventEmitter, store: JobStore, job_id: str, output_file: str
+    emitter: EventEmitter,
+    store: JobStore,
+    job_id: str,
+    output_file: str,
+    duration_ms: int | None = None,
 ) -> None:
     """Publish ``completed``; write it to the store only if the publish fails.
 
     Events are the source of truth, so the document is only written here as a
-    fallback when the terminal event could not be published.
+    fallback when the terminal event could not be published. ``duration_ms``
+    is the result's length; the API settles the clone's credits to it (#115).
     """
-    if emitter.emit("completed", outputFile=output_file, terminal=True):
+    if emitter.emit(
+        "completed", outputFile=output_file, durationMs=duration_ms, terminal=True
+    ):
         return
-    store.update(
-        job_id,
-        {
-            "status": "completed",
-            "progress": {"stage": "completed"},
-            "outputFile": output_file,
-            "completedAt": _utc_now_iso(),
-        },
-    )
+    fields: dict[str, Any] = {
+        "status": "completed",
+        "progress": {"stage": "completed"},
+        "outputFile": output_file,
+        "completedAt": _utc_now_iso(),
+    }
+    if duration_ms is not None:
+        fields["audioDurationMs"] = duration_ms
+    store.update(job_id, fields)
 
 
 def _run_on_gpu(
@@ -198,12 +212,13 @@ def _finish_part(
     emitter: EventEmitter,
     store: JobStore,
     samples: SampleStorage,
-) -> str | None:
+) -> tuple[str, int | None] | None:
     """Upload one part of a split clone (#52); join the parts if it was last.
 
-    Returns the joined result's key for the task that joined the parts, and
-    None for every other part. ``partCompleted`` is awaited before the part
-    is recorded, so the API counts this part as done before ``completed``.
+    Returns the joined result's key and length in milliseconds for the task
+    that joined the parts, and None for every other part. ``partCompleted``
+    is awaited before the part is recorded, so the API counts this part as
+    done before ``completed``.
     """
     _set_stage(emitter, "uploading")
     part_file = f"voice_results/{job_id}-part{part}.wav"
@@ -230,7 +245,7 @@ def _finish_part(
     joined, rate = join_wavs(decoded)
     output_file = f"voice_results/{job_id}-{int(time.time() * 1000)}.wav"
     samples.upload(output_file, wav_bytes(joined, rate), "audio/wav")
-    return output_file
+    return output_file, audio_duration_ms(joined, rate)
 
 
 def _exit_process(code: int) -> None:
@@ -380,16 +395,17 @@ def _execute_claimed_job(
             progress.finish()
 
             if part is not None:
-                joined_file = _finish_part(
+                joined = _finish_part(
                     job_id, part, result.audio, result.sample_rate, emitter, store, samples
                 )
                 if not guard.take("worker"):
                     guard.timed_out_done.wait()
                     return 1
-                if joined_file is None:
+                if joined is None:
                     # Another part finishes last and joins the result.
                     return 0
-                _report_completed(emitter, store, job_id, joined_file)
+                joined_file, joined_ms = joined
+                _report_completed(emitter, store, job_id, joined_file, joined_ms)
                 return 0
 
             _set_stage(emitter, "uploading")
@@ -402,7 +418,13 @@ def _execute_claimed_job(
                 # The deadline fired during upload and is reporting the timeout.
                 guard.timed_out_done.wait()
                 return 1
-            _report_completed(emitter, store, job_id, output_file)
+            _report_completed(
+                emitter,
+                store,
+                job_id,
+                output_file,
+                audio_duration_ms(result.audio, result.sample_rate),
+            )
             exit_code = 0
     except Exception as error:
         if not guard.take("worker"):

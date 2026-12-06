@@ -101,14 +101,48 @@ describe('ApiClient', () => {
       expect(accountOf(init)).toBe('id.token.sig');
     });
 
-    it('sends no account header when nobody is logged in, or on other routes', async () => {
+    it('sends no account header when nobody is logged in, or on unrelated routes', async () => {
       window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
       const fetch = stubFetch(() => reply(200, { jobId: 'a'.repeat(32), status: 'queued' }));
 
       await new ApiClient({ fetch, accountToken: async () => undefined }).clone(request);
-      await new ApiClient({ fetch, accountToken: async () => 'id.token.sig' }).jobStatus('a'.repeat(32));
+      await new ApiClient({ fetch, accountToken: async () => undefined }).jobStatus('a'.repeat(32));
+      await new ApiClient({ fetch, accountToken: async () => 'id.token.sig' }).playback('a'.repeat(32));
 
       for (const [, init] of fetch.mock.calls) expect(accountOf(init ?? {})).toBeNull();
+    });
+
+    it('sends the account token on status, result and credit reads, which unlock downloads (#115)', async () => {
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+      const fetch = stubFetch(() => reply(200, { jobId: 'a'.repeat(32), status: 'completed' }));
+      const api = new ApiClient({ fetch, accountToken: async () => 'id.token.sig' });
+
+      await api.jobStatus('a'.repeat(32));
+      await api.result('a'.repeat(32));
+      await api.credits();
+
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+        `/api/voice/jobs/${'a'.repeat(32)}`,
+        `/api/voice/results/${'a'.repeat(32)}`,
+        '/api/voice/credits',
+      ]);
+      for (const [, init] of fetch.mock.calls) expect(accountOf(init ?? {})).toBe('id.token.sig');
+    });
+
+    it('claims the tab session for the logged-in account, and skips it when logged out (#115)', async () => {
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+      const fetch = stubFetch(() => reply(200, { claimedJobs: 2, transferredSeconds: 90 }));
+
+      expect(await new ApiClient({ fetch, accountToken: async () => undefined }).claimSession()).toBeUndefined();
+      expect(fetch).not.toHaveBeenCalled();
+
+      const result = await new ApiClient({ fetch, accountToken: async () => 'id.token.sig' }).claimSession();
+      expect(result).toEqual({ claimedJobs: 2, transferredSeconds: 90 });
+      const [url, init] = fetch.mock.calls[0] ?? [];
+      expect(String(url)).toBe('/api/voice/history/claim');
+      expect(init?.method).toBe('POST');
+      expect(authOf(init ?? {})).toBe('Bearer id.token.sig');
+      expect(JSON.parse(String(init?.body))).toEqual({ webSessionToken: TOKEN_A });
     });
 
     it('does not renew the tab session when the API refuses the account token', async () => {
@@ -140,6 +174,28 @@ describe('ApiClient', () => {
 
       expect(refreshAccountToken).toHaveBeenCalledWith('id.token.sig');
       expect(fetch.mock.calls.map(([, init]) => accountOf(init ?? {}))).toEqual(['id.token.sig', 'fresh.id.token']);
+    });
+
+    it('refreshes the login once on status and credit reads too (#115)', async () => {
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+      const fetch = stubFetch((_url, init) =>
+        accountOf(init) === 'fresh.id.token'
+          ? reply(200, { jobId: 'a'.repeat(32), status: 'completed', downloadable: true })
+          : reply(401, { statusCode: 401, message: 'Your login has ended.', code: 'AccountTokenInvalid' }),
+      );
+      let current = 'id.token.sig';
+      const refreshAccountToken = vi.fn(async () => (current = 'fresh.id.token'));
+      const api = new ApiClient({ fetch, accountToken: async () => current, refreshAccountToken });
+
+      await expect(api.jobStatus('a'.repeat(32))).resolves.toMatchObject({ downloadable: true });
+      await api.credits();
+
+      expect(refreshAccountToken).toHaveBeenCalledTimes(1);
+      expect(fetch.mock.calls.map(([, init]) => accountOf(init ?? {}))).toEqual([
+        'id.token.sig',
+        'fresh.id.token',
+        'fresh.id.token',
+      ]);
     });
 
     it('retries only once when the refreshed token is refused too', async () => {

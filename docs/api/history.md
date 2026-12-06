@@ -9,13 +9,14 @@ A clone joins the history when a logged-in user starts it from the web app. The 
 - `Authorization: Bearer <web token>`: the tab's anonymous [web session](./web-sessions), as before. Its per-tab limits still apply.
 - `X-Account-Token: <Cognito ID token>`: the bare ID token, with no `Bearer` prefix. The API verifies it like any account token and records the account's `sub` as the job's owner.
 
+Clones a visitor started anonymously join the history when they sign up or log in: the web app then calls [`POST /voice/history/claim`](./credits#post-voice-history-claim) with the tab's web token, which gives the tab's clones to the account and unlocks their downloads.
+
 If the header is missing, the clone is anonymous, exactly as before. If the header is present but the token is invalid or expired, the clone is refused with `401` and `code: "AccountTokenInvalid"` rather than quietly started without an owner. API-key requests ignore the header: clones started with an API key never have an owner.
 
 The web app never falls back to an anonymous clone while the user is logged in. On `AccountTokenInvalid`, or a `401` from the history routes, it refreshes the login once and retries once. If the refresh token is refused, it logs out locally and stops with "Your login has ended, please log in again." (the user can then clone anonymously, knowingly). If the refresh fails for network or server reasons, the user stays logged in and the clone fails with "Couldn't reach the server, try again."
 
 Not in the history yet:
 
-- Clones from an anonymous session before signing up. Claiming them at sign-up comes with credits ([#115](https://github.com/Aja-s-Org/EchoForge/issues/115)).
 - Any other user's clones. An admin view comes with the admin tools ([#117](https://github.com/Aja-s-Org/EchoForge/issues/117)).
 
 ## Retention {#retention}
@@ -69,7 +70,7 @@ Authorization: Bearer <Cognito ID token>
 | `backend` | `cpu` or `gpu`. Jobs that never recorded one ran on the CPU |
 | `downloadUrl`, `downloadExpiresAt` | Only while the audio exists; the link works for 15 minutes |
 | `audioExpired` | `true` for a completed clone whose audio is past its 24 hours |
-| `minutesCharged` | Only when a charge was recorded. Nothing records one until credits ([#115](https://github.com/Aja-s-Org/EchoForge/issues/115)) |
+| `minutesCharged` | The [credits](./credits) the clone used, in minutes to two decimals, once it has finished: the real length of the audio, or `0` for a failed clone (refunded). Absent while running, and for clones from before credits |
 
 A page can hold fewer than `limit` entries and still have a `nextCursor`; keep going until `nextCursor` is absent.
 

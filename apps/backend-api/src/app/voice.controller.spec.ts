@@ -11,12 +11,14 @@ import { MetricsService } from '../services/metrics.service';
 import { StorageService } from '../services/storage.service';
 import { UploadAndCloneSchema } from './dto/voice-cloning.schemas';
 import { InMemoryJobStore } from '../jobs/in-memory-job-store';
+import { CreditsService } from '../credits/credits.service';
 
 describe('VoiceController', () => {
   let voiceController: VoiceController;
   let voiceService: VoiceService;
   let storageService: StorageService;
   let errorHandler: ErrorHandlerService;
+  let credits: CreditsService;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -24,6 +26,7 @@ describe('VoiceController', () => {
       cloneVoice: vi.fn(),
       getJobStatus: vi.fn(),
       getResultDownload: vi.fn(),
+      getResultPlayback: vi.fn(),
     } as any;
     storageService = { uploadFile: vi.fn().mockResolvedValue(undefined) } as unknown as StorageService;
 
@@ -32,7 +35,54 @@ describe('VoiceController', () => {
     const databaseService = new DatabaseService(new InMemoryJobStore());
     errorHandler = new ErrorHandlerService(databaseService, new MetricsService(databaseService));
 
-    voiceController = new VoiceController(voiceService, errorHandler, storageService);
+    credits = {
+      summary: vi.fn().mockResolvedValue({ scope: 'service', unlimited: true }),
+    } as unknown as CreditsService;
+    voiceController = new VoiceController(voiceService, errorHandler, storageService, credits);
+  });
+
+  describe('credits and listen-only results (#115)', () => {
+    it('asks for the balance of the session, account and IP', async () => {
+      const req = {
+        ip: '198.51.100.7',
+        socket: { remoteAddress: '198.51.100.7' },
+        headers: {},
+        user: { webSessionId: 'a'.repeat(32), account: { sub: 'sub-a' } },
+      } as any;
+
+      await voiceController.getCredits(req);
+
+      expect(credits.summary).toHaveBeenCalledWith({
+        webSessionId: 'a'.repeat(32),
+        ownerSub: 'sub-a',
+        clientIp: '198.51.100.7',
+      });
+    });
+
+    it('passes the signed-in account to status and download', async () => {
+      vi.mocked(voiceService.getJobStatus).mockResolvedValue({} as any);
+      vi.mocked(voiceService.getResultDownload).mockResolvedValue({} as any);
+      const req = { user: { webSessionId: 'a'.repeat(32), account: { sub: 'sub-a' } } } as any;
+
+      await voiceController.getJobStatus({ jobId: 'f'.repeat(32) }, req);
+      await voiceController.downloadResult({ jobId: 'f'.repeat(32) }, req);
+
+      expect(voiceService.getJobStatus).toHaveBeenCalledWith('f'.repeat(32), 'a'.repeat(32), 'sub-a');
+      expect(voiceService.getResultDownload).toHaveBeenCalledWith(
+        'f'.repeat(32),
+        'a'.repeat(32),
+        'sub-a',
+      );
+    });
+
+    it('signs a playback link for the tab', async () => {
+      const link = { playbackUrl: 'https://signed.example/p', expiresAt: '2030-01-01T00:00:00Z' };
+      vi.mocked(voiceService.getResultPlayback).mockResolvedValue(link);
+      const req = { user: { webSessionId: 'a'.repeat(32) } } as any;
+
+      await expect(voiceController.playResult({ jobId: 'f'.repeat(32) }, req)).resolves.toBe(link);
+      expect(voiceService.getResultPlayback).toHaveBeenCalledWith('f'.repeat(32), 'a'.repeat(32));
+    });
   });
 
   it('should be defined', () => {

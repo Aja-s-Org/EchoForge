@@ -10,6 +10,8 @@ export interface SweepSummary {
   republishedQueued: number;
   freedTerminalSlots: number;
   gpuFallbacks: number;
+  /** Credit holds settled after the fact (#115). */
+  settledCredits: number;
 }
 
 const DEFAULT_HEARTBEAT_TIMEOUT_MS = 3 * 60 * 1000;
@@ -103,10 +105,13 @@ export class JobSweepService {
     }
 
     const freedTerminalSlots = await this.store.releaseTerminalSlots();
+    // Credits (#115) of jobs the worker finished by writing the store
+    // directly (its publish failed), or of jobs that no longer exist.
+    const settledCredits = await this.store.settleTerminalCredits();
     this.logger.log(
       `Sweep: failed=${failedStaleRunning}, requeued=${requeuedExpired}, ` +
         `republished=${republishedQueued}, gpuFallbacks=${gpuFallbacks}, ` +
-        `freedSlots=${freedTerminalSlots}`
+        `freedSlots=${freedTerminalSlots}, settledCredits=${settledCredits}`
     );
 
     return {
@@ -115,6 +120,7 @@ export class JobSweepService {
       republishedQueued,
       freedTerminalSlots,
       gpuFallbacks,
+      settledCredits,
     };
   }
 

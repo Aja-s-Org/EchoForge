@@ -32,6 +32,7 @@ export function useJobStatuses(api: ApiClient, jobIds: readonly string[]) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const running = useRef(false);
   const again = useRef(false);
+  const everything = useRef(false);
 
   const poll = useCallback(async () => {
     if (running.current) {
@@ -42,7 +43,9 @@ export function useJobStatuses(api: ApiClient, jobIds: readonly string[]) {
     running.current = true;
     clearTimeout(timer.current);
     try {
-      const open = ids.current.filter((id) => !settled(latest.current[id]));
+      const all = everything.current;
+      everything.current = false;
+      const open = ids.current.filter((id) => all || !settled(latest.current[id]));
       const results = await Promise.all(
         open.map(async (id): Promise<[string, TrackedStatus | undefined]> => {
           try {
@@ -90,5 +93,14 @@ export function useJobStatuses(api: ApiClient, jobIds: readonly string[]) {
     };
   }, [poll]);
 
-  return { statuses, refresh: poll };
+  /**
+   * Re-read finished jobs too, once: after logging in and claiming the tab's
+   * clones, their results become downloadable (#115).
+   */
+  const refreshAll = useCallback(() => {
+    everything.current = true;
+    return poll();
+  }, [poll]);
+
+  return { statuses, refresh: poll, refreshAll };
 }

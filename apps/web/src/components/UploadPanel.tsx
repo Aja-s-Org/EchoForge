@@ -8,6 +8,8 @@ import {
 } from 'react';
 import { ApiError, isLoginRenewalError } from '../api/errors';
 import { TurnstileError } from '../api/turnstile';
+import type { CreditSummary } from '../api/types';
+import { CreditBalance } from './CreditBalance';
 import {
   ACCEPT_ATTRIBUTE,
   audioDuration,
@@ -74,9 +76,17 @@ export function submitError(error: unknown): string {
 export function UploadPanel({
   draft,
   onStarted,
+  credits,
+  signedIn = false,
+  onCreditsChanged,
 }: {
   draft?: Draft;
   onStarted: (jobId: string) => void;
+  /** Minutes of audio left (#115); undefined until the tab has a session. */
+  credits?: CreditSummary;
+  signedIn?: boolean;
+  /** Re-read the balance, e.g. after the API refused a clone for it. */
+  onCreditsChanged?: () => void;
 }) {
   const { api, jobs } = useServices();
   const ids = {
@@ -163,6 +173,7 @@ export function UploadPanel({
       onStarted(accepted.jobId);
     } catch (caught) {
       setError(submitError(caught));
+      if (caught instanceof ApiError && caught.status === 402) onCreditsChanged?.();
     } finally {
       setPhase('idle');
     }
@@ -342,6 +353,11 @@ export function UploadPanel({
               characters
             </span>
           </div>
+          <CreditBalance
+            credits={credits}
+            signedIn={signedIn}
+            script={trimmed}
+          />
           <div className="row-between submit-row">
             <p
               id={ids.status}

@@ -10,10 +10,13 @@ Every public route, grouped by what it's for. Paths are relative to `/api`. For 
 | [`POST /voice/clone`](#post-voice-clone) | API key or web token |
 | [`GET /voice/jobs/{jobId}`](#get-voice-jobs-jobid) | API key or web token |
 | [`GET /voice/results/{jobId}`](#get-voice-results-jobid) | API key or web token |
+| [`GET /voice/results/{jobId}/playback`](#get-voice-results-jobid-playback) | API key or web token |
+| [`GET /voice/credits`](./credits#get-voice-credits) | API key or web token |
 | [`POST /voice/clone-with-upload`](#post-voice-clone-with-upload) | API key |
 | [`POST /voice/process`](#post-voice-process) | None (legacy) |
 | [`GET /voice/history`](./history#get-voice-history) | Account ID token |
 | [`DELETE /voice/history/{jobId}`](./history#delete-voice-history-jobid) | Account ID token |
+| [`POST /voice/history/claim`](./credits#post-voice-history-claim) | Account ID token, plus the web token in the body |
 
 Admin and internal routes are on [their own page](./admin). The account routes (`/auth/*`) are described in [Accounts](./accounts).
 
@@ -85,6 +88,7 @@ With a web token, an optional `X-Account-Token: <Cognito ID token>` header saves
 | `400` | Invalid body, or text too long to clone in time |
 | `401` | No valid credential, or an `X-Account-Token` that is not a valid ID token (`code: "AccountTokenInvalid"`) |
 | `404` | Web token, and the sample belongs to another session |
+| `402` | Web token, and the clone's estimated audio is more than the [credits](./credits#insufficient-credits) left (`code: "InsufficientCredits"`) |
 | `413` | Sample over `VOICE_SAMPLE_MAX_BYTES` |
 | `422` | Sample missing, empty, or the wrong stored type |
 | `429` | IP or web-session limit reached |
@@ -95,11 +99,11 @@ Reads a job's status. [Details](./clone-a-voice#_4-poll-the-job).
 
 | Status | When |
 |---|---|
-| `200` | The job: `jobId`, `status`, `progress`, `createdAt`, and when finished `completedAt` with `downloadUrl` and `expiresAt`, or `error` |
-| `401` | No valid credential |
+| `200` | The job: `jobId`, `status`, `progress`, `createdAt`, `downloadable`, and when finished `completedAt` with `downloadUrl` and `expiresAt` (or, [listen-only](./credits#listen-only), `playbackUrl` and `playbackExpiresAt`), or `error`. A web clone also has `credits` |
+| `401` | No valid credential, or an invalid `X-Account-Token` |
 | `404` | No such job, or (web token) another session's job |
 
-`progress` reports the current stage and, while generating, the chunks done. A split clone also reports each part.
+`progress` reports the current stage and, while generating, the chunks done. A split clone also reports each part. `credits` holds `reservedSeconds` and, once the clone has finished, `chargedSeconds`. Send `X-Account-Token` when logged in so the account's own clones come back downloadable.
 
 ### GET /voice/results/:jobId {#get-voice-results-jobid}
 
@@ -109,10 +113,19 @@ Returns a fresh signed download link. [Details](./clone-a-voice#_5-download-the-
 |---|---|
 | `200` | `{ downloadUrl, expiresAt }`, valid for 15 minutes |
 | `400` | The job hasn't completed |
-| `401` | No valid credential |
+| `401` | No valid credential, or an invalid `X-Account-Token` |
+| `403` | An anonymous visitor's clone: listen only until they sign up or log in (`code: "SignUpToDownload"`, see [credits](./credits#listen-only)) |
 | `404` | No such job, or (web token) another session's job |
 | `410` | A logged-in user's clone whose audio is past its 24 hours ([history](./history#retention)) |
 | `503` | Signing temporarily unavailable |
+
+### GET /voice/results/:jobId/playback {#get-voice-results-jobid-playback}
+
+Returns a fresh signed link that plays the result in the page: `{ playbackUrl, expiresAt }`, valid for 5 minutes, served `inline`. Works for every clone, including listen-only ones. Same `400`, `401`, `404`, `410` and `503` as above.
+
+### GET /voice/credits
+
+The caller's minutes of audio left and when they reset. [Details](./credits#get-voice-credits).
 
 ### POST /voice/clone-with-upload
 

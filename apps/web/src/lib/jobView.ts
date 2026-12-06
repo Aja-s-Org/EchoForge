@@ -1,6 +1,15 @@
 import type { JobPart, JobStatusResponse } from '../api/types';
 import { formatApprox } from './format';
 
+/**
+ * Whether to offer the WAV download (#115). Not until the status has
+ * loaded, so an anonymous visitor never sees the button flash. Older APIs
+ * leave `downloadable` out: downloadable.
+ */
+export function downloadableStatus(status: JobStatusResponse | undefined): boolean {
+  return status ? status.downloadable !== false : false;
+}
+
 export type Tone = 'waiting' | 'working' | 'ready' | 'failed' | 'unknown';
 export type FilterGroup = 'active' | 'ready' | 'other';
 

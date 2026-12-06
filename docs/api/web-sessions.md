@@ -34,6 +34,8 @@ Response:
 
 Per-IP limits read the client address from `X-Forwarded-For`, skipping the `TRUST_PROXY_HOPS` proxies nearest the API: 2 behind CloudFront -> Function URL on AWS (on the shelved Google Cloud deployment, 2 behind a Firebase Hosting rewrite and 1 for Cloud Run alone). On AWS, CloudFront also injects a secret origin header and the API rejects HTTP requests without it, so direct Function URL calls cannot spoof `X-Forwarded-For`. Use the CloudFront/web URL for API-key clients.
 
+Per-IP limits count an IPv4 address by itself and an IPv6 address by its /64 prefix, since one subscriber usually holds a whole /64. An IPv4-mapped IPv6 address (`::ffff:203.0.113.7`) counts as its IPv4 address.
+
 ## 2. Refresh the token
 
 <span class="method post">POST</span> `/web/session/refresh`
@@ -50,12 +52,14 @@ Returns a new `{ "token", "expiresAt" }` with the **same `sid`**, so the tab kee
 
 ## 3. Use the token
 
-Send the token on exactly these four routes:
+Send the token on exactly these routes:
 
 - <span class="method post">POST</span> `/voice/request-upload`
 - <span class="method post">POST</span> `/voice/clone`
 - <span class="method get">GET</span> `/voice/jobs/{jobId}`
 - <span class="method get">GET</span> `/voice/results/{jobId}`
+- <span class="method get">GET</span> `/voice/results/{jobId}/playback`
+- <span class="method get">GET</span> `/voice/credits`
 
 ```http
 Authorization: Bearer <web token>
@@ -80,3 +84,5 @@ Going over a limit returns `429` with a `Retry-After` header.
 | `WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR` |      20 | Sessions created per client IP in one hour |
 
 Both per-session clone limits are checked in the same store transaction that creates the job, so parallel requests from one tab can't slip past them. `VOICE_JOB_MAX_CONCURRENT` still caps clone tasks across all sessions.
+
+On top of these limits, an anonymous session has [credits](./credits): 5 minutes of audio, shared with every other tab on the same IP that day. A clone that doesn't fit returns `402` (`code: "InsufficientCredits"`). An anonymous session's finished clones are listen-only: `GET /voice/results/{jobId}` returns `403` (`code: "SignUpToDownload"`) until the visitor signs up or logs in and the tab is [claimed](./credits#post-voice-history-claim).

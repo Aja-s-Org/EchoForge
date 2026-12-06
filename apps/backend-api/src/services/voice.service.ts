@@ -2,6 +2,8 @@ import {
   Inject,
   Optional,
   BadRequestException,
+  ConflictException,
+  ForbiddenException,
   GoneException,
   Injectable,
   Logger,
@@ -22,6 +24,13 @@ import {
   getWebSessionMaxClonesPerHour,
 } from '../config/web-session.config';
 import { RateLimitException } from '../auth/rate-limit.exception';
+import { estimateCreditSeconds } from '../credits/credit-math';
+import {
+  creditPlanFor,
+  creditsEnabled,
+  insufficientCreditsException,
+  translateCreditsError,
+} from '../credits/credit-policy';
 import { StorageService } from './storage.service';
 import { DatabaseService, DatabaseVoiceCloningJob } from './database.service';
 import { MetricsService } from './metrics.service';
@@ -30,6 +39,7 @@ import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from '../jobs/job-launcher';
 import {
   NewVoiceJob,
   VoiceJob,
+  VoiceJobCredits,
   VoiceJobPart,
   VoiceJobStatus,
 } from '../jobs/job-store';
@@ -63,6 +73,13 @@ export interface JobStatusResponse {
   parts?: Array<{ part: number; stage: string; current?: number; total?: number }>;
   downloadUrl?: string;
   expiresAt?: string;
+  /** Listen-only link for an anonymous visitor's finished clone (#115). */
+  playbackUrl?: string;
+  playbackExpiresAt?: string;
+  /** False for an anonymous visitor: listen in the page, sign up to download. */
+  downloadable: boolean;
+  /** Credits reserved and, once settled, charged for a web clone (#115). */
+  credits?: VoiceJobCredits;
   error?: string;
   createdAt: Date;
   startedAt?: Date;
@@ -72,6 +89,36 @@ export interface JobStatusResponse {
 export interface ResultDownload {
   downloadUrl: string;
   expiresAt: string;
+}
+
+/** Fields a listen-only job status carries instead of `downloadUrl` (#115). */
+export interface ResultPlayback {
+  playbackUrl: string;
+  playbackExpiresAt: string;
+}
+
+/** GET /voice/results/:jobId/playback. */
+export interface ResultPlaybackLink {
+  playbackUrl: string;
+  expiresAt: string;
+}
+
+/** 403 code: an anonymous visitor asked for a download (#115). */
+export const SIGN_UP_TO_DOWNLOAD_CODE = 'SignUpToDownload';
+
+/**
+ * Who may download a finished clone (#115): API-key clients, and a signed-in
+ * user for a clone their account owns (started signed in, or claimed at
+ * sign-up). Anonymous web visitors may only listen. With credits switched
+ * off, every caller that can read the job may download it, as before.
+ */
+export function canDownload(
+  job: Pick<VoiceJob, 'ownerSub'>,
+  webSessionId: string | undefined,
+  ownerSub: string | undefined,
+): boolean {
+  if (!webSessionId || !creditsEnabled()) return true;
+  return Boolean(ownerSub && job.ownerSub === ownerSub);
 }
 
 /**
@@ -221,7 +268,10 @@ export class VoiceService {
         : {}),
     };
     const job = webSessionId
-      ? await this.createWebSessionJob(newJob, webSessionId)
+      ? await this.createWebSessionJob(newJob, webSessionId, {
+          ...(ownerSub ? { ownerSub } : {}),
+          ...(clientIp ? { clientIp } : {}),
+        })
       : await this.databaseService.createJob(newJob);
 
     // Publishing failure never reaches the client; the sweep retries it.
@@ -239,19 +289,60 @@ export class VoiceService {
     };
   }
 
-  /** Enforce both per-tab caps in the same store transaction as the insert. */
+  /**
+   * Enforce both per-tab caps, and reserve the clone's estimated credits
+   * (#115), in the same store transaction as the insert.
+   */
   private async createWebSessionJob(
     input: NewVoiceJob,
     webSessionId: string,
+    identity: { ownerSub?: string; clientIp?: string },
   ): Promise<VoiceJob> {
-    const result = await this.databaseService.createWebSessionJob({
-      ...input,
-      webSessionId,
-      maxActiveJobs: getWebSessionMaxActiveJobs(),
-      maxClonesPerHour: getWebSessionMaxClonesPerHour(),
-      clonesSince: new Date(Date.now() - 60 * 60 * 1000),
-    });
+    const now = new Date();
+    // The exact submitted text, untrimmed, as the web app estimates it.
+    const estimateSeconds = estimateCreditSeconds(
+      input.transcription,
+      input.speed ?? 1,
+    );
+    let job = input;
+    let plan = creditPlanFor({ webSessionId, ...identity }, now);
+    let result;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        result = await this.databaseService.createWebSessionJob({
+          ...job,
+          webSessionId,
+          maxActiveJobs: getWebSessionMaxActiveJobs(),
+          maxClonesPerHour: getWebSessionMaxClonesPerHour(),
+          clonesSince: new Date(now.getTime() - 60 * 60 * 1000),
+          ...(plan
+            ? { creditReservation: { seconds: estimateSeconds, accounts: plan.accounts } }
+            : {}),
+        });
+      } catch (error) {
+        throw translateCreditsError(error);
+      }
+      if (result.outcome !== 'session-claimed' || attempt > 0) break;
+      // The tab's session was claimed by an account (a login in this or
+      // another tab) after this request was authenticated. Its anonymous
+      // balance is closed: charge the account that claimed it, and give it
+      // the clone, as the claim would have.
+      job = { ...input, ownerSub: result.claimedBy };
+      plan = creditPlanFor({ webSessionId, ownerSub: result.claimedBy }, now);
+    }
 
+    if (result.outcome === 'session-claimed') {
+      throw new ConflictException(
+        'This tab’s clones were just moved to an account. Try again.',
+      );
+    }
+
+    if (result.outcome === 'insufficient-credits') {
+      // The store only refuses on credits when a reservation was asked for.
+      throw plan
+        ? insufficientCreditsException(plan, result.balances, estimateSeconds, now)
+        : new Error('The job store refused credits that were not requested');
+    }
     if (result.outcome === 'active-limit') {
       throw new RateLimitException(
         'Too many active clones for this web session. Wait for one to finish.',
@@ -267,22 +358,35 @@ export class VoiceService {
     return result.job;
   }
 
+  /**
+   * `ownerSub` is the signed-in account on a web-session request. Anonymous
+   * visitors can listen but not download (#115): their status carries a
+   * short-lived inline `playbackUrl` instead of `downloadUrl`.
+   */
   async getJobStatus(
     jobId: string,
     webSessionId?: string,
+    ownerSub?: string,
   ): Promise<JobStatusResponse> {
     const job = await this.databaseService.getJob(jobId);
     if (!job || (webSessionId && job.webSessionId !== webSessionId)) {
       throw new NotFoundException(`Job not found: ${jobId}`);
     }
 
+    const downloadable = canDownload(job, webSessionId, ownerSub);
     let download: ResultDownload | undefined;
+    let playback: ResultPlayback | undefined;
     // An owned job's record outlives its audio (#118): stop handing out links
     // once the 24-hour result window has passed.
     const audioExpired = Boolean(job.ownerSub) && isResultAudioExpired(job);
     if (job.status === 'completed' && job.outputFile && !audioExpired) {
       try {
-        download = await this.storageService.getDownloadUrl(job.outputFile, job.id);
+        if (downloadable) {
+          download = await this.storageService.getDownloadUrl(job.outputFile, job.id);
+        } else {
+          const signed = await this.storageService.getPlaybackUrl(job.outputFile);
+          playback = { playbackUrl: signed.playbackUrl, playbackExpiresAt: signed.expiresAt };
+        }
       } catch (error) {
         // Signing is IAM-dependent and can briefly fail after a deploy. Status
         // reads must still work; the client can retry /results/{jobId}.
@@ -301,6 +405,9 @@ export class VoiceService {
       progress: job.progress,
       ...(job.partTexts ? { parts: partProgress(job.partTexts.length, job.parts) } : {}),
       ...(download ?? {}),
+      ...(playback ?? {}),
+      downloadable,
+      ...(job.credits ? { credits: job.credits } : {}),
       error: job.error,
       createdAt: job.createdAt,
       startedAt: job.startedAt,
@@ -311,17 +418,15 @@ export class VoiceService {
   async getResultDownload(
     jobId: string,
     webSessionId?: string,
+    ownerSub?: string,
   ): Promise<ResultDownload> {
-    const job = await this.databaseService.getJob(jobId);
-    if (!job || (webSessionId && job.webSessionId !== webSessionId)) {
-      throw new NotFoundException(`Job not found: ${jobId}`);
-    }
-
-    if (job.status !== 'completed' || !job.outputFile) {
-      throw new Error(`Job not completed or no output available: ${jobId}`);
-    }
-    if (job.ownerSub && isResultAudioExpired(job)) {
-      throw new GoneException('The audio for this clone has expired');
+    const job = await this.finishedJob(jobId, webSessionId);
+    if (!canDownload(job, webSessionId, ownerSub)) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        code: SIGN_UP_TO_DOWNLOAD_CODE,
+        message: 'Sign up or log in to download this clone. You can still listen to it here.',
+      });
     }
 
     try {
@@ -337,6 +442,46 @@ export class VoiceService {
       );
       throw new ServiceUnavailableException('Result download is temporarily unavailable');
     }
+  }
+
+  /**
+   * A short-lived link that plays the result in the page (#115), for every
+   * caller that may read the job. Anonymous visitors get only this.
+   */
+  async getResultPlayback(
+    jobId: string,
+    webSessionId?: string,
+  ): Promise<ResultPlaybackLink> {
+    const job = await this.finishedJob(jobId, webSessionId);
+    try {
+      return await this.storageService.getPlaybackUrl(job.outputFile);
+    } catch (error) {
+      this.logger.warn(
+        `Could not sign the result playback for job ${job.id}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw new ServiceUnavailableException('Result playback is temporarily unavailable');
+    }
+  }
+
+  /** The job, if the caller may read it and its audio is still there. */
+  private async finishedJob(
+    jobId: string,
+    webSessionId?: string,
+  ): Promise<VoiceJob & { outputFile: string }> {
+    const job = await this.databaseService.getJob(jobId);
+    if (!job || (webSessionId && job.webSessionId !== webSessionId)) {
+      throw new NotFoundException(`Job not found: ${jobId}`);
+    }
+
+    if (job.status !== 'completed' || !job.outputFile) {
+      throw new Error(`Job not completed or no output available: ${jobId}`);
+    }
+    if (job.ownerSub && isResultAudioExpired(job)) {
+      throw new GoneException('The audio for this clone has expired');
+    }
+    return job as VoiceJob & { outputFile: string };
   }
 
   async getQueueStats() {

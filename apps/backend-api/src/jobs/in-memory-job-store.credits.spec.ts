@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vitest';
+import { creditStoreContract } from './credit-store-contract';
+import { InMemoryJobStore } from './in-memory-job-store';
+import { VoiceJob } from './job-store';
+
+describe('InMemoryJobStore credits (#115)', () => {
+  creditStoreContract(() => new InMemoryJobStore());
+
+  it('lets the sweep settle a clone the worker finished by writing directly', async () => {
+    const store = new InMemoryJobStore();
+    const sid = 'f'.repeat(32);
+    const result = await store.createWebSessionJob({
+      voiceSampleFile: `uploads/${sid}/a.wav`,
+      transcription: 'Hello',
+      webSessionId: sid,
+      maxActiveJobs: 5,
+      maxClonesPerHour: 5,
+      clonesSince: new Date(0),
+      creditReservation: {
+        seconds: 60,
+        accounts: [
+          { id: 'user:k:d', allowanceSeconds: 900, expiresAt: new Date() },
+        ],
+      },
+    });
+    if (result.outcome !== 'created') throw new Error(result.outcome);
+    // The worker's fallback writes the document without going through the
+    // store's terminal paths (its publish failed).
+    const jobs = (store as unknown as { jobs: Map<string, VoiceJob> }).jobs;
+    jobs.set(result.job.id, {
+      ...jobs.get(result.job.id)!,
+      status: 'completed',
+      outputFile: 'voice_results/x.wav',
+      audioDurationMs: 30_500,
+    });
+
+    expect(await store.settleTerminalCredits()).toBe(1);
+    expect(await store.settleTerminalCredits()).toBe(0);
+    expect((await store.getCreditBalances(['user:k:d']))[0]?.usedSeconds).toBe(
+      31
+    );
+    expect((await store.get(result.job.id))?.credits).toEqual({
+      reservedSeconds: 60,
+      chargedSeconds: 31,
+    });
+  });
+});

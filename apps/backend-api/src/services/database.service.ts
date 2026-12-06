@@ -1,6 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { JOB_STORE } from '../jobs/job-store.factory';
 import {
+  ClaimWebSessionInput,
+  ClaimWebSessionResult,
+  CreditBalance,
   CreateWebSessionInput,
   CreateWebSessionJobInput,
   CreateWebSessionJobResult,
@@ -94,6 +97,18 @@ export class DatabaseService {
       outcome: result.outcome,
     });
     return result;
+  }
+
+  /** Current credit balances, in the order asked (#115). */
+  async getCreditBalances(ids: string[]): Promise<CreditBalance[]> {
+    return this.jobStore.getCreditBalances(ids);
+  }
+
+  /** Give an anonymous session's clones and spent credits to an account (#115). */
+  async claimWebSession(
+    input: ClaimWebSessionInput,
+  ): Promise<ClaimWebSessionResult> {
+    return this.jobStore.claimWebSession(input);
   }
 
   /** Atomically reserve a job for one worker. False means another owner won. */

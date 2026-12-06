@@ -11,11 +11,14 @@ import { StatusIcon } from './StatusIcon';
 export function JobRow({
   job,
   view,
+  downloadable = false,
   onRetry,
   onForget,
 }: {
   job: StoredJob;
   view: JobView;
+  /** False for an anonymous visitor's clone: listen only (#115). */
+  downloadable?: boolean;
   onRetry: (job: StoredJob) => void;
   onForget: (job: StoredJob) => void;
 }) {
@@ -40,7 +43,12 @@ export function JobRow({
 
       <div className="job-state">
         {view.tone === 'ready' ? (
-          <ResultActions jobId={job.jobId} compact onError={setActionError} />
+          <ResultActions
+            jobId={job.jobId}
+            compact
+            downloadable={downloadable}
+            onError={setActionError}
+          />
         ) : view.tone === 'failed' || view.tone === 'unknown' ? (
           <div className="stack-2">
             <span className={`state-label tone-${view.tone}`}>{view.label}</span>

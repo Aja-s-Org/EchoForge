@@ -1,5 +1,6 @@
 import { randomBytes } from 'crypto';
 import { JobEvent } from './job-event';
+import { settledCreditSeconds } from '../credits/credit-math';
 
 /**
  * Lifecycle of a voice job.
@@ -135,6 +136,13 @@ export interface VoiceJob {
    * DynamoDB `ownerSub-createdAt-index` and keep the 30-day record TTL.
    */
   ownerSub?: string;
+  /**
+   * Credits held for a web clone (#115). `chargedSeconds` is written once,
+   * in the same store write that settles or refunds the reservation.
+   */
+  credits?: VoiceJobCredits;
+  /** Length of the finished audio, reported by the worker on `completed`. */
+  audioDurationMs?: number;
   outputFile?: string;
   error?: string;
   metadata?: Record<string, unknown>;
@@ -170,6 +178,7 @@ export type NewVoiceJob = Pick<VoiceJob, 'voiceSampleFile' | 'transcription'> &
       | 'metadata'
       | 'webSessionId'
       | 'ownerSub'
+      | 'credits'
       | 'executionName'
       | 'leaseUntil'
       | 'dispatchedAt'
@@ -210,6 +219,45 @@ export interface RefreshWebSessionInput {
   notBefore: Date;
 }
 
+/** Credits on a job record (#115). */
+export interface VoiceJobCredits {
+  /** Seconds reserved from the estimate when the clone was accepted. */
+  reservedSeconds: number;
+  /** Seconds finally charged: the real duration, or 0 when refunded. */
+  chargedSeconds?: number;
+}
+
+/**
+ * One balance a web clone draws on (#115): a signed-in user's day, an
+ * anonymous session, or an anonymous visitor's IP for the day. The store
+ * treats `id` as opaque; the credit policy decides what it encodes.
+ */
+export interface CreditAccount {
+  /** e.g. `user:<sub>:2026-12-06`, `session:<sid>`, `ip:<ip>:2026-12-06`. */
+  id: string;
+  /**
+   * Seconds the balance allows. Missing means unlimited: usage is still
+   * recorded but never refused (admins, #117).
+   */
+  allowanceSeconds?: number;
+  /** When the balance item may be removed (the store's TTL). */
+  expiresAt: Date;
+}
+
+/** Seconds to hold from every listed balance, atomically with the job insert. */
+export interface CreditReservation {
+  seconds: number;
+  accounts: CreditAccount[];
+}
+
+export interface CreditBalance {
+  id: string;
+  /** Reserved plus settled seconds; can exceed the allowance after an overrun. */
+  usedSeconds: number;
+  /** Set on an anonymous session's balance once an account claimed it. */
+  claimedBy?: string;
+}
+
 /** Count and insert in one transaction so parallel clones cannot beat the cap. */
 export interface CreateWebSessionJobInput extends Omit<NewVoiceJob, 'webSessionId'> {
   webSessionId: string;
@@ -217,12 +265,53 @@ export interface CreateWebSessionJobInput extends Omit<NewVoiceJob, 'webSessionI
   maxClonesPerHour: number;
   clonesSince: Date;
   now?: Date;
+  /** Credits to reserve in the same transaction (#115); absent = no credits. */
+  creditReservation?: CreditReservation;
 }
 
 export type CreateWebSessionJobResult =
   | { outcome: 'created'; job: VoiceJob }
   | { outcome: 'active-limit' }
-  | { outcome: 'hourly-limit' };
+  | { outcome: 'hourly-limit' }
+  | { outcome: 'insufficient-credits'; balances: CreditBalance[] }
+  /**
+   * A balance in the reservation (an anonymous session's) was claimed by an
+   * account, so it takes no new reservations; nothing was created. The
+   * caller retries against `claimedBy`'s own balance (#115).
+   */
+  | { outcome: 'session-claimed'; claimedBy: string };
+
+/** Move an anonymous session's clones and spent credits to an account (#115). */
+export interface ClaimWebSessionInput {
+  webSessionId: string;
+  ownerSub: string;
+  /** The session's balance (`session:<sid>`). */
+  sessionAccountId: string;
+  /**
+   * TTL for the session balance if it has none yet (it never cloned). It
+   * must outlive the web session, so `claimedBy` is not lost while the tab
+   * can still use it.
+   */
+  sessionExpiresAt: Date;
+  /** The account's balance for today, which the session's usage is added to. */
+  ownerAccount: CreditAccount;
+}
+
+export type ClaimWebSessionResult =
+  | {
+      outcome: 'claimed';
+      /** Jobs that gained the owner by this call. */
+      jobs: number;
+      /** Seconds added to the account's balance by this call (0 on a repeat). */
+      transferredSeconds: number;
+      /**
+       * False when some of the session's clones could not be given the owner
+       * this time (contention or a failed write). The credits have still
+       * moved; claiming again picks up the rest.
+       */
+      complete: boolean;
+    }
+  | { outcome: 'claimed-by-other' };
 
 export type DispatchOutcome =
   | 'reserved'
@@ -287,6 +376,17 @@ export class OwnerHistoryUnsupportedError extends Error {
   constructor(store: string) {
     super(`Clone history is not supported by the ${store} job store`);
     this.name = 'OwnerHistoryUnsupportedError';
+  }
+}
+
+/**
+ * Credits (#115) are AWS only. The Firestore store refuses credit
+ * reservations, balances and claims with this error.
+ */
+export class CreditsUnsupportedError extends Error {
+  constructor(store: string) {
+    super(`Credits are not supported by the ${store} job store`);
+    this.name = 'CreditsUnsupportedError';
   }
 }
 
@@ -385,6 +485,70 @@ export interface JobStore {
     jobId: string,
     ownerSub: string,
   ): Promise<DeleteOwnedJobOutcome>;
+
+  /**
+   * Current balances (#115), in the order asked; a balance never used reads
+   * as 0. Throws CreditsUnsupportedError where the store has no credits.
+   *
+   * Reservations are made by `createWebSessionJob` (`creditReservation`).
+   * Every write that makes a job `completed` or `failed`, or deletes it,
+   * settles its reservation in the same atomic write: a completed job is
+   * charged its real duration (`creditChargeFor`), anything else is refunded.
+   * A per-job hold record makes that happen exactly once.
+   */
+  getCreditBalances(ids: string[]): Promise<CreditBalance[]>;
+  /**
+   * Give an anonymous session's jobs to an account and add the seconds the
+   * session spent to the account's balance (#115). The transfer happens at
+   * most once per session; repeating the call only picks up stragglers.
+   *
+   * Every open reservation charged to the session's balance is re-pointed
+   * to the account in the same atomic write as the transfer, found from the
+   * session balance itself (never from an eventually consistent index), so
+   * a clone that later fails refunds the account it was charged to. Once
+   * claimed, the session balance refuses new reservations
+   * (`session-claimed`), so an anonymous submit racing the claim cannot
+   * leave seconds on it.
+   */
+  claimWebSession(input: ClaimWebSessionInput): Promise<ClaimWebSessionResult>;
+  /**
+   * Settle holds whose job reached a terminal state without going through
+   * the store (the worker's direct fallback write) or no longer exists.
+   * Called by the sweep; returns the number settled.
+   */
+  settleTerminalCredits(): Promise<number>;
+}
+
+/**
+ * Seconds to charge for a job's reservation when it settles: the real
+ * duration rounded up to whole seconds for a completed job (the reservation
+ * when the worker did not report one), and nothing for any other outcome.
+ */
+export function creditChargeFor(
+  job: Pick<VoiceJob, 'status' | 'audioDurationMs'> | null,
+  reservedSeconds: number,
+): number {
+  if (!job || job.status !== 'completed') return 0;
+  return job.audioDurationMs !== undefined
+    ? settledCreditSeconds(job.audioDurationMs)
+    : reservedSeconds;
+}
+
+/**
+ * Balances `reservation` would overdraw, given their current values. Only
+ * balances with an allowance can refuse; unlimited ones just record usage.
+ */
+export function creditShortfall(
+  reservation: CreditReservation,
+  balances: CreditBalance[],
+): CreditBalance[] {
+  return reservation.accounts.flatMap((account, index) => {
+    if (account.allowanceSeconds === undefined) return [];
+    const balance = balances[index] ?? { id: account.id, usedSeconds: 0 };
+    return balance.usedSeconds + reservation.seconds > account.allowanceSeconds
+      ? [balance]
+      : [];
+  });
 }
 
 export const VOICE_JOB_TTL_MS = 24 * 60 * 60 * 1000;
@@ -516,6 +680,7 @@ export function eventTransition(
   if (event.type === 'completed') {
     patch.outputFile = event.outputFile;
     patch.completedAt = Number.isNaN(at.getTime()) ? now : at;
+    if (event.durationMs !== undefined) patch.audioDurationMs = event.durationMs;
   } else if (event.type === 'failed') {
     patch.error = event.error;
     patch.completedAt = Number.isNaN(at.getTime()) ? now : at;
@@ -575,8 +740,12 @@ function partEventTransition(
     patch.status = event.type;
     patch.progress = { stage: event.type, current: done, total: count };
     patch.completedAt = Number.isNaN(at.getTime()) ? now : at;
-    if (event.type === 'completed') patch.outputFile = event.outputFile;
-    else patch.error = event.error;
+    if (event.type === 'completed') {
+      patch.outputFile = event.outputFile;
+      if (event.durationMs !== undefined) patch.audioDurationMs = event.durationMs;
+    } else {
+      patch.error = event.error;
+    }
     return { patch, releaseSlot: true };
   }
 
@@ -632,6 +801,7 @@ export function makeVoiceJob(
     metadata: input.metadata ? { ...input.metadata } : undefined,
     webSessionId: input.webSessionId,
     ...(input.ownerSub ? { ownerSub: input.ownerSub } : {}),
+    ...(input.credits ? { credits: { ...input.credits } } : {}),
     executionName: input.executionName,
     leaseUntil: input.leaseUntil ? new Date(input.leaseUntil) : undefined,
     dispatchedAt: input.dispatchedAt ? new Date(input.dispatchedAt) : undefined,
@@ -657,6 +827,7 @@ export function cloneJob(job: VoiceJob): VoiceJob {
     partClaims: job.partClaims ? { ...job.partClaims } : undefined,
     partOutputs: job.partOutputs ? { ...job.partOutputs } : undefined,
     metadata: job.metadata ? { ...job.metadata } : undefined,
+    ...(job.credits ? { credits: { ...job.credits } } : {}),
     leaseUntil: job.leaseUntil ? new Date(job.leaseUntil) : undefined,
     dispatchedAt: job.dispatchedAt ? new Date(job.dispatchedAt) : undefined,
     heartbeatAt: job.heartbeatAt ? new Date(job.heartbeatAt) : undefined,

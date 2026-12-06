@@ -48,6 +48,16 @@ See [Accounts](/api/accounts). Without all three `COGNITO_*` variables, `/api/au
 | `COGNITO_CLIENT_SECRET`      | none    | That client's secret. Only the API holds it, so Cognito refuses calls that skip it                                                                                                |
 | `ACCOUNTS_REQUIRE_TURNSTILE` | `true`  | With no Turnstile secret, sign up, log in, forgot password and resend code return `503`. Set `false` only for local development and tests to skip the check. Not set by Terraform |
 
+## Credits
+
+See [Credits](/api/credits). Credits need the DynamoDB job store. The in-memory store keeps them too, for development and tests.
+
+| Variable                           | Default | Notes                                                                                                                                         |
+| ---------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VOICE_CREDITS_ENABLED`            | `true`  | `false` turns credits off: no balance, no `402`, and every clone is downloadable. Must be `false` with `JOB_STORE=firestore` (the shelved GCP deployment) |
+| `VOICE_CREDITS_USER_DAILY_MINUTES` | `15`    | A logged-in user's minutes of audio per UTC day                                                                                               |
+| `VOICE_CREDITS_ANONYMOUS_MINUTES`  | `5`     | An anonymous visitor's minutes, also the daily cap shared by all anonymous tabs on one IP                                                     |
+
 ## Jobs
 
 | Variable                                                                               | Default                                                                        | Notes                                                                                                                                                                  |
