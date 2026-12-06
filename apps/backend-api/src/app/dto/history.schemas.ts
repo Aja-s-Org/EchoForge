@@ -34,3 +34,13 @@ export const HistoryEntryParamsSchema = z.object({
 });
 
 export type HistoryEntryParamsDto = z.infer<typeof HistoryEntryParamsSchema>;
+
+/** `POST /voice/history/claim` (#115): the tab's web-session token. */
+export const ClaimSessionSchema = z.object({
+  webSessionToken: z
+    .string()
+    .min(1, 'webSessionToken is required')
+    .max(4096, 'webSessionToken is too long'),
+});
+
+export type ClaimSessionDto = z.infer<typeof ClaimSessionSchema>;

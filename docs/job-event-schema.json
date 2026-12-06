@@ -55,6 +55,11 @@
       "type": "string",
       "minLength": 1
     },
+    "durationMs": {
+      "description": "On completed: length of the finished audio in milliseconds, used to settle credits (#115).",
+      "type": "integer",
+      "minimum": 0
+    },
     "error": {
       "type": "string"
     },

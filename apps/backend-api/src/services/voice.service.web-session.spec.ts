@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GoneException, NotFoundException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  GoneException,
+  HttpException,
+  NotFoundException,
+} from '@nestjs/common';
+import { creditDay } from '../credits/credit-math';
 import { OWNED_VOICE_JOB_TTL_MS, VOICE_JOB_TTL_MS } from '../jobs/job-store';
 import { VoiceService } from './voice.service';
 import { StorageService } from './storage.service';
@@ -35,6 +41,10 @@ describe('VoiceService web sessions', () => {
       getDownloadUrl: vi.fn(async (_key: string, jobId: string) => ({
         downloadUrl: `https://signed.example/${jobId}.wav`,
         expiresAt: '2030-01-01T00:00:00.000Z',
+      })),
+      getPlaybackUrl: vi.fn(async (key: string) => ({
+        playbackUrl: `https://signed.example/play/${key.replace('voice_results/', '')}`,
+        expiresAt: '2030-01-01T00:05:00.000Z',
       })),
     } as unknown as StorageService;
     service = new VoiceService(
@@ -121,6 +131,140 @@ describe('VoiceService web sessions', () => {
       await expect(
         service.getResultDownload(result.jobId, SID_A),
       ).rejects.toBeInstanceOf(GoneException);
+    });
+  });
+
+  describe('credits and listen-only results (#115)', () => {
+    const IP = '203.0.113.9';
+    const day = () => creditDay(new Date());
+    // 100 characters: an estimate of 10 seconds.
+    const text = 'x'.repeat(100);
+    const request = (sid: string, transcription = text) => ({
+      voiceSampleFile: sampleKey(sid),
+      transcription,
+    });
+    const balances = (...ids: string[]) =>
+      store.getCreditBalances(ids).then((list) => list.map((b) => b.usedSeconds));
+
+    async function complete(jobId: string): Promise<void> {
+      await store.update(jobId, {
+        status: 'completed',
+        outputFile: `voice_results/${jobId}.wav`,
+        completedAt: new Date(),
+      });
+    }
+
+    it('reserves an anonymous clone from its session and its IP', async () => {
+      const result = await service.cloneVoice(request(SID_A), IP, SID_A);
+
+      expect((await store.get(result.jobId))?.credits).toEqual({ reservedSeconds: 10 });
+      expect(await balances(`session:${SID_A}`, `ip:${IP}:${day()}`)).toEqual([10, 10]);
+    });
+
+    it('reserves a signed-in clone from the account’s day', async () => {
+      await service.cloneVoice(request(SID_A), IP, SID_A, 'sub-ada');
+
+      expect(await balances(`user:sub-ada:${day()}`, `ip:${IP}:${day()}`)).toEqual([10, 0]);
+    });
+
+    it('refuses with 402 and the balance once the estimate exceeds it', async () => {
+      vi.stubEnv('VOICE_CREDITS_USER_DAILY_MINUTES', '0.25'); // 15 seconds
+      await service.cloneVoice(request(SID_A), IP, SID_A, 'sub-ada');
+
+      const error = await service
+        .cloneVoice(request(SID_A), IP, SID_A, 'sub-ada')
+        .catch((reason: unknown) => reason);
+
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(402);
+      expect((error as HttpException).getResponse()).toMatchObject({
+        code: 'InsufficientCredits',
+        scope: 'account',
+        estimateSeconds: 10,
+        remainingSeconds: 5,
+        allowanceSeconds: 15,
+      });
+      expect(await balances(`user:sub-ada:${day()}`)).toEqual([10]);
+    });
+
+    it('does not reset the anonymous allowance for a new tab from the same IP', async () => {
+      vi.stubEnv('VOICE_CREDITS_ANONYMOUS_MINUTES', '0.25');
+      await service.cloneVoice(request(SID_A), IP, SID_A);
+
+      await expect(service.cloneVoice(request(SID_B), IP, SID_B)).rejects.toMatchObject({
+        status: 402,
+      });
+      // Another IP's new tab is unaffected.
+      await expect(
+        service.cloneVoice(request(SID_B), '198.51.100.1', SID_B),
+      ).resolves.toMatchObject({ status: 'queued' });
+    });
+
+    it('leaves API-key clients without credits', async () => {
+      const result = await service.cloneVoice(
+        { voiceSampleFile: 'uploads/1234567890-audio.wav', transcription: text },
+        IP,
+      );
+
+      expect((await store.get(result.jobId))?.credits).toBeUndefined();
+      expect(await balances(`ip:${IP}:${day()}`)).toEqual([0]);
+      await complete(result.jobId);
+      const status = await service.getJobStatus(result.jobId);
+      expect(status.downloadable).toBe(true);
+      expect(status.downloadUrl).toBeDefined();
+      await expect(service.getResultDownload(result.jobId)).resolves.toMatchObject({
+        downloadUrl: expect.any(String),
+      });
+    });
+
+    it('gives an anonymous visitor a playback link and no download link', async () => {
+      const result = await service.cloneVoice(request(SID_A), IP, SID_A);
+      await complete(result.jobId);
+
+      const status = await service.getJobStatus(result.jobId, SID_A);
+
+      expect(status.downloadable).toBe(false);
+      expect(status.downloadUrl).toBeUndefined();
+      expect(status.playbackUrl).toBe(`https://signed.example/play/${result.jobId}.wav`);
+      expect(status.playbackExpiresAt).toBeDefined();
+      const refused = await service
+        .getResultDownload(result.jobId, SID_A)
+        .catch((reason: unknown) => reason);
+      expect(refused).toBeInstanceOf(ForbiddenException);
+      expect((refused as ForbiddenException).getResponse()).toMatchObject({
+        code: 'SignUpToDownload',
+      });
+      await expect(service.getResultPlayback(result.jobId, SID_A)).resolves.toEqual({
+        playbackUrl: `https://signed.example/play/${result.jobId}.wav`,
+        expiresAt: '2030-01-01T00:05:00.000Z',
+      });
+    });
+
+    it('lets the signed-in owner download, but not a different account', async () => {
+      const result = await service.cloneVoice(request(SID_A), IP, SID_A, 'sub-ada');
+      await complete(result.jobId);
+
+      const owner = await service.getJobStatus(result.jobId, SID_A, 'sub-ada');
+      expect(owner.downloadable).toBe(true);
+      expect(owner.downloadUrl).toBeDefined();
+      expect(owner.playbackUrl).toBeUndefined();
+
+      const other = await service.getJobStatus(result.jobId, SID_A, 'sub-bob');
+      expect(other.downloadable).toBe(false);
+      await expect(
+        service.getResultDownload(result.jobId, SID_A, 'sub-bob'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('keeps the old behaviour when credits are switched off', async () => {
+      vi.stubEnv('VOICE_CREDITS_ENABLED', 'false');
+      const result = await service.cloneVoice(request(SID_A), IP, SID_A);
+      await complete(result.jobId);
+
+      expect((await store.get(result.jobId))?.credits).toBeUndefined();
+      const status = await service.getJobStatus(result.jobId, SID_A);
+      expect(status.downloadable).toBe(true);
+      expect(status.downloadUrl).toBeDefined();
     });
   });
 

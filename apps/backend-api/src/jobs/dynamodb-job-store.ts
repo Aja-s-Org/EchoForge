@@ -50,6 +50,13 @@ import {
   InvalidCursorError,
   ListOwnerJobsOptions,
   OwnerJobsPage,
+  ClaimWebSessionInput,
+  ClaimWebSessionResult,
+  CreditAccount,
+  CreditBalance,
+  OWNED_VOICE_JOB_TTL_MS,
+  creditChargeFor,
+  creditShortfall,
 } from './job-store';
 
 /** Sparse GSI: hash `ownerSub`, range `createdAt` (ISO string) (#118). */
@@ -115,6 +122,17 @@ const DATE_FIELDS = new Set([
 const SLOT_PREFIX = '__slot:';
 const COUNTER_PREFIX = '__counter:';
 const LIMIT_PREFIX = '__limit:';
+/** One balance item per account per day (or per anonymous session) (#115). */
+const CREDIT_PREFIX = '__credits:';
+/** One item per unsettled reservation, like a dispatch slot (#115). */
+const HOLD_PREFIX = '__hold:';
+/**
+ * Holds carry this in `status` so the sweep finds them with a Query on the
+ * existing status-index instead of scanning the table. No job uses it.
+ */
+const HOLD_STATUS = '__credit-hold';
+/** Holds outlive any job that is still running; TTL is only a backstop. */
+const HOLD_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const INTERNAL_ID_PREFIX = '__';
 const CPU_COUNTER_ID = `${COUNTER_PREFIX}cpu`;
 const GPU_COUNTER_ID = `${COUNTER_PREFIX}gpu`;
@@ -139,6 +157,28 @@ interface SlotRecord {
   tasks: number;
   executionName?: string;
   version: number;
+}
+
+interface HoldAccount {
+  id: string;
+  /** Epoch seconds; restores the balance item's TTL if it was already gone. */
+  expiresAt: number;
+}
+
+interface HoldRecord {
+  jobId: string;
+  seconds: number;
+  accounts: HoldAccount[];
+  version: number;
+}
+
+type TransactItem = NonNullable<
+  TransactWriteCommandInput['TransactItems']
+>[number];
+
+interface CreditSettlement {
+  items: TransactItem[];
+  patch: Partial<VoiceJob>;
 }
 
 interface WebSessionRecordWithVersion extends WebSessionRecord {
@@ -338,11 +378,10 @@ export class DynamoDBJobStore implements JobStore {
       const record = await this.getJobRecord(jobId);
       if (!record) return null;
       const { id: _id, createdAt: _createdAt, ...changes } = patch;
-      const withTimestamp = {
+      let withTimestamp: Partial<VoiceJob> = {
         ...changes,
         updatedAt: patch.updatedAt ?? new Date(),
       };
-      const update = this.jobUpdate(record, withTimestamp);
       const becomesTerminal =
         withTimestamp.status !== undefined &&
         isTerminalStatus(withTimestamp.status);
@@ -352,9 +391,23 @@ export class DynamoDBJobStore implements JobStore {
         record.job.webSessionId
           ? await this.releaseJobLimit(record.job.webSessionId, jobId)
           : null;
+      // A job turning completed or failed settles its credits in this write.
+      const settlement =
+        becomesTerminal && !isTerminalStatus(record.job.status)
+          ? await this.creditSettlement(
+              jobId,
+              this.applyPatch(record.job, withTimestamp)
+            )
+          : null;
+      if (settlement) withTimestamp = { ...withTimestamp, ...settlement.patch };
+      const update = this.jobUpdate(record, withTimestamp);
+      const extraItems = [
+        ...(releaseLimit ? [releaseLimit] : []),
+        ...(settlement?.items ?? []),
+      ];
 
       try {
-        if (releaseLimit) {
+        if (extraItems.length > 0) {
           await this.client.send(
             new TransactWriteCommand({
               TransactItems: [
@@ -371,7 +424,7 @@ export class DynamoDBJobStore implements JobStore {
                     },
                   },
                 },
-                releaseLimit,
+                ...extraItems,
               ],
             })
           );
@@ -411,8 +464,15 @@ export class DynamoDBJobStore implements JobStore {
             isWebJobActive(record.job.status)
           )
         : null;
+      // Deleting an unfinished job refunds its credits; a completed one that
+      // still holds them (the worker wrote it directly) is charged.
+      const settlement = await this.creditSettlement(jobId, record.job);
+      const extraItems = [
+        ...(releaseLimit ? [releaseLimit] : []),
+        ...(settlement?.items ?? []),
+      ];
       try {
-        if (releaseLimit) {
+        if (extraItems.length > 0) {
           await this.client.send(
             new TransactWriteCommand({
               TransactItems: [
@@ -429,7 +489,7 @@ export class DynamoDBJobStore implements JobStore {
                     },
                   },
                 },
-                releaseLimit,
+                ...extraItems,
               ],
             })
           );
@@ -524,24 +584,34 @@ export class DynamoDBJobStore implements JobStore {
       const record = await this.getJobRecord(jobId);
       if (!record || record.job.ownerSub !== ownerSub) return 'not-found';
       if (!isTerminalStatus(record.job.status)) return 'active';
+      // A finished job normally has no hold left; settle one the sweep has
+      // not reached yet (the worker wrote the result directly) on the way out.
+      const settlement = await this.creditSettlement(jobId, record.job);
       try {
         // The per-tab limit item is deliberately left alone: the job still
         // counts towards the tab's hourly allowance it was created under.
-        await this.client.send(
-          new DeleteCommand({
-            TableName: this.tableName,
-            Key: { id: jobId },
-            ConditionExpression: `${this.jobCondition(record)} AND #owner = :owner`,
-            ExpressionAttributeNames: {
-              '#version': '_version',
-              '#owner': 'ownerSub',
-            } as Record<string, string>,
-            ExpressionAttributeValues: {
-              ':expected': record.version,
-              ':owner': ownerSub,
-            },
-          })
-        );
+        const remove = {
+          TableName: this.tableName,
+          Key: { id: jobId },
+          ConditionExpression: `${this.jobCondition(record)} AND #owner = :owner`,
+          ExpressionAttributeNames: {
+            '#version': '_version',
+            '#owner': 'ownerSub',
+          } as Record<string, string>,
+          ExpressionAttributeValues: {
+            ':expected': record.version,
+            ':owner': ownerSub,
+          },
+        };
+        if (settlement) {
+          await this.client.send(
+            new TransactWriteCommand({
+              TransactItems: [{ Delete: remove }, ...settlement.items],
+            })
+          );
+        } else {
+          await this.client.send(new DeleteCommand(remove));
+        }
         return 'deleted';
       } catch (error) {
         if (this.isConflict(error)) continue;
@@ -790,11 +860,32 @@ export class DynamoDBJobStore implements JobStore {
         return { outcome: 'hourly-limit' };
       }
 
-      const job = makeVoiceJob(input, {
-        id: this.idGenerator(),
-        ttlMs: this.ttlMs,
-        now: input.now,
-      });
+      // Credits (#115): decide from strongly consistent reads, then make every
+      // balance update conditional on still having room. A parallel submit
+      // that wins first fails this transaction, and the retry re-reads.
+      const reservation = input.creditReservation;
+      if (reservation) {
+        const balances = await this.getCreditBalances(
+          reservation.accounts.map((account) => account.id)
+        );
+        if (creditShortfall(reservation, balances).length > 0) {
+          return { outcome: 'insufficient-credits', balances };
+        }
+      }
+
+      const job = makeVoiceJob(
+        {
+          ...input,
+          ...(reservation
+            ? { credits: { reservedSeconds: reservation.seconds } }
+            : {}),
+        },
+        {
+          id: this.idGenerator(),
+          ttlMs: this.ttlMs,
+          now: input.now,
+        }
+      );
       recent[job.id] = this.toEpochSeconds(job.createdAt);
       try {
         await this.client.send(
@@ -813,6 +904,14 @@ export class DynamoDBJobStore implements JobStore {
                 limit.active + 1,
                 recent
               ),
+              ...(reservation
+                ? [
+                    this.holdPut(job.id, reservation.seconds, reservation.accounts),
+                    ...reservation.accounts.map((account) =>
+                      this.creditReserve(account, reservation.seconds)
+                    ),
+                  ]
+                : []),
             ],
           })
         );
@@ -1047,7 +1146,17 @@ export class DynamoDBJobStore implements JobStore {
       const slot = transition.releaseSlot
         ? await this.getSlot(event.jobId)
         : undefined;
-      const update = this.jobUpdate(record, transition.patch);
+      // `completed` charges the reported duration, `failed` refunds (#115).
+      const settlement = transition.releaseSlot
+        ? await this.creditSettlement(
+            event.jobId,
+            this.applyPatch(record.job, transition.patch)
+          )
+        : null;
+      const patch = settlement
+        ? { ...transition.patch, ...settlement.patch }
+        : transition.patch;
+      const update = this.jobUpdate(record, patch);
       const transactItems: NonNullable<
         TransactWriteCommandInput['TransactItems']
       > = [
@@ -1073,13 +1182,14 @@ export class DynamoDBJobStore implements JobStore {
         );
         if (releaseLimit) transactItems.push(releaseLimit);
       }
+      if (settlement) transactItems.push(...settlement.items);
       try {
         await this.client.send(
           new TransactWriteCommand({ TransactItems: transactItems })
         );
         return {
           outcome: 'applied',
-          job: this.applyPatch(record.job, transition.patch),
+          job: this.applyPatch(record.job, patch),
         };
       } catch (error) {
         if (this.isConflict(error)) continue;
@@ -1293,6 +1403,152 @@ export class DynamoDBJobStore implements JobStore {
     return freed;
   }
 
+  async getCreditBalances(ids: string[]): Promise<CreditBalance[]> {
+    // Strongly consistent single-item reads: at most two balances per clone.
+    return Promise.all(
+      ids.map(async (id) => {
+        const res = await this.client.send(
+          new GetCommand({
+            TableName: this.tableName,
+            Key: { id: this.creditId(id) },
+            ConsistentRead: true,
+          })
+        );
+        const item = (res.Item ?? {}) as AttributeMap;
+        const claimedBy = this.stringValue(item['claimedBy']);
+        return {
+          id,
+          usedSeconds: this.numberValue(item['used']) ?? 0,
+          ...(claimedBy ? { claimedBy } : {}),
+        };
+      })
+    );
+  }
+
+  /**
+   * Step one moves the session's spent seconds to the account exactly once:
+   * the session balance gains `claimedBy` on the condition that it had none
+   * and its `used` is unchanged since it was read, in the same transaction
+   * as the account's `ADD` and the re-pointing of any still-running clone's
+   * hold. Step two gives the session's unowned jobs the owner; it is
+   * idempotent, so a repeated claim only picks up jobs it missed.
+   */
+  async claimWebSession(
+    input: ClaimWebSessionInput
+  ): Promise<ClaimWebSessionResult> {
+    let transferredSeconds = 0;
+    let transferred = false;
+    let alreadyClaimed = false;
+    for (let attempt = 0; attempt < MAX_RETRIES && !transferred; attempt += 1) {
+      const res = await this.client.send(
+        new GetCommand({
+          TableName: this.tableName,
+          Key: { id: this.creditId(input.sessionAccountId) },
+          ConsistentRead: true,
+        })
+      );
+      const session = res.Item as AttributeMap | undefined;
+      const claimedBy = this.stringValue(session?.['claimedBy']);
+      if (claimedBy && claimedBy !== input.ownerSub) {
+        return { outcome: 'claimed-by-other' };
+      }
+      if (claimedBy) {
+        alreadyClaimed = true;
+        break;
+      }
+
+      const used = this.numberValue(session?.['used']);
+      const jobs = this.liveJobs(await this.queryWebSessionJobs(input.webSessionId));
+      const holds = (
+        await Promise.all(jobs.map((job) => this.getHold(job.id)))
+      ).filter(
+        (hold): hold is HoldRecord =>
+          hold !== null &&
+          hold.accounts.some((account) => account.id === input.sessionAccountId)
+      );
+      const seconds = Math.max(0, used ?? 0);
+      const items: TransactItem[] = [
+        {
+          Update: {
+            TableName: this.tableName,
+            Key: { id: this.creditId(input.sessionAccountId) },
+            UpdateExpression:
+              'SET #claimed = :owner, #expiresAt = if_not_exists(#expiresAt, :expiresAt)',
+            ConditionExpression:
+              used === undefined
+                ? 'attribute_not_exists(#claimed) AND attribute_not_exists(#used)'
+                : 'attribute_not_exists(#claimed) AND #used = :used',
+            ExpressionAttributeNames: {
+              '#claimed': 'claimedBy',
+              '#expiresAt': 'expiresAt',
+              '#used': 'used',
+            },
+            ExpressionAttributeValues: {
+              ':owner': input.ownerSub,
+              ':expiresAt': this.toEpochSeconds(input.ownerAccount.expiresAt),
+              ...(used === undefined ? {} : { ':used': used }),
+            },
+          },
+        },
+        ...(seconds > 0
+          ? [
+              this.creditAdd(
+                {
+                  id: input.ownerAccount.id,
+                  expiresAt: this.toEpochSeconds(input.ownerAccount.expiresAt),
+                },
+                seconds
+              ),
+            ]
+          : []),
+        ...holds.map((hold) =>
+          this.holdRepoint(hold, input.sessionAccountId, {
+            id: input.ownerAccount.id,
+            expiresAt: this.toEpochSeconds(input.ownerAccount.expiresAt),
+          })
+        ),
+      ];
+      try {
+        await this.client.send(new TransactWriteCommand({ TransactItems: items }));
+        transferredSeconds = seconds;
+        transferred = true;
+      } catch (error) {
+        if (!this.isConflict(error)) throw error;
+        await this.waitBeforeRetry(attempt);
+      }
+    }
+    if (!transferred && !alreadyClaimed) {
+      throw new Error(
+        `DynamoDB contention claiming web session ${input.webSessionId}`
+      );
+    }
+
+    let moved = 0;
+    for (const job of this.liveJobs(
+      await this.queryWebSessionJobs(input.webSessionId)
+    )) {
+      if (job.ownerSub) continue;
+      if (await this.giveOwner(job.id, input.ownerSub)) moved += 1;
+    }
+    return { outcome: 'claimed', jobs: moved, transferredSeconds };
+  }
+
+  async settleTerminalCredits(): Promise<number> {
+    const holds = await this.queryAll({
+      TableName: this.tableName,
+      IndexName: 'status-index',
+      KeyConditionExpression: '#status = :status',
+      ExpressionAttributeNames: { '#status': 'status' } as Record<string, string>,
+      ExpressionAttributeValues: { ':status': HOLD_STATUS },
+    });
+    let settled = 0;
+    for (const item of holds) {
+      const jobId = this.stringValue(item['jobId']);
+      if (jobId && (await this.settleOrphanHold(jobId))) settled += 1;
+    }
+    return settled;
+  }
+
   /** Claim one part of a split clone; only one task can win each part. */
   async claimPart(
     jobId: string,
@@ -1439,7 +1695,16 @@ export class DynamoDBJobStore implements JobStore {
       if (!record) return false;
       const extra = decide(record.job);
       if (!extra) return false;
-      const update = this.jobUpdate(record, patch);
+      const settlement =
+        patch.status !== undefined &&
+        isTerminalStatus(patch.status) &&
+        !isTerminalStatus(record.job.status)
+          ? await this.creditSettlement(jobId, this.applyPatch(record.job, patch))
+          : null;
+      const update = this.jobUpdate(
+        record,
+        settlement ? { ...patch, ...settlement.patch } : patch
+      );
       const slot = await this.getSlot(jobId);
       const transactItems: NonNullable<
         TransactWriteCommandInput['TransactItems']
@@ -1476,6 +1741,7 @@ export class DynamoDBJobStore implements JobStore {
         );
         if (releaseLimit) transactItems.push(releaseLimit);
       }
+      if (settlement) transactItems.push(...settlement.items);
       try {
         await this.client.send(
           new TransactWriteCommand({
@@ -1486,6 +1752,247 @@ export class DynamoDBJobStore implements JobStore {
       } catch (error) {
         if (this.isConflict(error)) continue;
         throw error;
+      }
+    }
+    return false;
+  }
+
+  private creditId(accountId: string): string {
+    return `${CREDIT_PREFIX}${accountId}`;
+  }
+
+  private holdId(jobId: string): string {
+    return `${HOLD_PREFIX}${jobId}`;
+  }
+
+  private async getHold(jobId: string): Promise<HoldRecord | null> {
+    const res = await this.client.send(
+      new GetCommand({
+        TableName: this.tableName,
+        Key: { id: this.holdId(jobId) },
+        ConsistentRead: true,
+      })
+    );
+    const item = res.Item as AttributeMap | undefined;
+    const seconds = this.numberValue(item?.['seconds']);
+    if (!item || seconds === undefined) return null;
+    const accounts = Array.isArray(item['accounts'])
+      ? (item['accounts'] as unknown[]).flatMap((entry) => {
+          const account = entry as Record<string, unknown> | null;
+          const id = this.stringValue(account?.['id']);
+          const expiresAt = this.numberValue(account?.['expiresAt']);
+          return id && expiresAt !== undefined ? [{ id, expiresAt }] : [];
+        })
+      : [];
+    return {
+      jobId,
+      seconds,
+      accounts,
+      version: this.numberValue(item['version']) ?? 1,
+    };
+  }
+
+  private holdPut(
+    jobId: string,
+    seconds: number,
+    accounts: CreditAccount[]
+  ): TransactItem {
+    return {
+      Put: {
+        TableName: this.tableName,
+        Item: {
+          id: this.holdId(jobId),
+          jobId,
+          status: HOLD_STATUS,
+          seconds,
+          accounts: accounts.map((account) => ({
+            id: account.id,
+            expiresAt: this.toEpochSeconds(account.expiresAt),
+          })),
+          version: 1,
+          expiresAt: this.toEpochSeconds(new Date(Date.now() + HOLD_TTL_MS)),
+        },
+        ConditionExpression: 'attribute_not_exists(id)',
+      },
+    };
+  }
+
+  /** Deleting the hold is what makes a settlement happen only once. */
+  private holdDelete(hold: HoldRecord): TransactItem {
+    return {
+      Delete: {
+        TableName: this.tableName,
+        Key: { id: this.holdId(hold.jobId) },
+        ConditionExpression: 'attribute_exists(id) AND #version = :expected',
+        ExpressionAttributeNames: { '#version': 'version' },
+        ExpressionAttributeValues: { ':expected': hold.version },
+      },
+    };
+  }
+
+  private holdRepoint(
+    hold: HoldRecord,
+    fromId: string,
+    to: HoldAccount
+  ): TransactItem {
+    return {
+      Update: {
+        TableName: this.tableName,
+        Key: { id: this.holdId(hold.jobId) },
+        UpdateExpression: 'SET #accounts = :accounts, #version = :next',
+        ConditionExpression: 'attribute_exists(id) AND #version = :expected',
+        ExpressionAttributeNames: {
+          '#accounts': 'accounts',
+          '#version': 'version',
+        },
+        ExpressionAttributeValues: {
+          ':accounts': hold.accounts.map((account) =>
+            account.id === fromId ? to : account
+          ),
+          ':next': hold.version + 1,
+          ':expected': hold.version,
+        },
+      },
+    };
+  }
+
+  /** Reserve `seconds`, refusing if the balance no longer has room for them. */
+  private creditReserve(account: CreditAccount, seconds: number): TransactItem {
+    const limited = account.allowanceSeconds !== undefined;
+    return {
+      Update: {
+        TableName: this.tableName,
+        Key: { id: this.creditId(account.id) },
+        UpdateExpression:
+          'SET #expiresAt = if_not_exists(#expiresAt, :expiresAt) ADD #used :seconds',
+        ...(limited
+          ? { ConditionExpression: 'attribute_not_exists(#used) OR #used <= :max' }
+          : {}),
+        ExpressionAttributeNames: { '#used': 'used', '#expiresAt': 'expiresAt' },
+        ExpressionAttributeValues: {
+          ':seconds': seconds,
+          ':expiresAt': this.toEpochSeconds(account.expiresAt),
+          ...(limited
+            ? { ':max': (account.allowanceSeconds ?? 0) - seconds }
+            : {}),
+        },
+      },
+    };
+  }
+
+  /** Unconditional adjustment: settlements, refunds and claim transfers. */
+  private creditAdd(account: HoldAccount, seconds: number): TransactItem {
+    return {
+      Update: {
+        TableName: this.tableName,
+        Key: { id: this.creditId(account.id) },
+        UpdateExpression:
+          'SET #expiresAt = if_not_exists(#expiresAt, :expiresAt) ADD #used :seconds',
+        ExpressionAttributeNames: { '#used': 'used', '#expiresAt': 'expiresAt' },
+        ExpressionAttributeValues: {
+          ':seconds': seconds,
+          ':expiresAt': account.expiresAt,
+        },
+      },
+    };
+  }
+
+  private settlementItems(hold: HoldRecord, charged: number): TransactItem[] {
+    const delta = charged - hold.seconds;
+    return [
+      this.holdDelete(hold),
+      ...(delta === 0
+        ? []
+        : hold.accounts.map((account) => this.creditAdd(account, delta))),
+    ];
+  }
+
+  /**
+   * The writes that settle a job's reservation, to add to the transaction
+   * that makes it terminal or deletes it, and the `credits` field to write
+   * on the job. Null when the job holds no credits (or already settled).
+   */
+  private async creditSettlement(
+    jobId: string,
+    jobAfter: VoiceJob | null
+  ): Promise<CreditSettlement | null> {
+    const hold = await this.getHold(jobId);
+    if (!hold) return null;
+    const charged = creditChargeFor(jobAfter, hold.seconds);
+    return {
+      items: this.settlementItems(hold, charged),
+      patch: {
+        credits: { reservedSeconds: hold.seconds, chargedSeconds: charged },
+      },
+    };
+  }
+
+  /** Settle one hold left behind by a direct worker write or a lost job. */
+  private async settleOrphanHold(jobId: string): Promise<boolean> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const hold = await this.getHold(jobId);
+      if (!hold) return false;
+      const record = await this.getJobRecord(jobId);
+      if (record && !isTerminalStatus(record.job.status)) return false;
+      const charged = creditChargeFor(record?.job ?? null, hold.seconds);
+      const items = this.settlementItems(hold, charged);
+      if (record) {
+        const update = this.jobUpdate(record, {
+          credits: { reservedSeconds: hold.seconds, chargedSeconds: charged },
+        });
+        items.unshift({
+          Update: {
+            TableName: this.tableName,
+            Key: { id: jobId },
+            UpdateExpression: update.expression,
+            ConditionExpression: this.jobCondition(record),
+            ExpressionAttributeNames: update.names,
+            ExpressionAttributeValues: update.values,
+          },
+        });
+      }
+      try {
+        await this.client.send(new TransactWriteCommand({ TransactItems: items }));
+        return true;
+      } catch (error) {
+        if (!this.isConflict(error)) throw error;
+      }
+    }
+    return false;
+  }
+
+  /** Give an unowned job an owner and the owned-job record TTL (#115). */
+  private async giveOwner(jobId: string, ownerSub: string): Promise<boolean> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const record = await this.getJobRecord(jobId);
+      if (!record || record.job.ownerSub) return false;
+      const update = this.jobUpdate(record, {
+        ownerSub,
+        expiresAt: new Date(
+          record.job.createdAt.getTime() + OWNED_VOICE_JOB_TTL_MS
+        ),
+        updatedAt: new Date(),
+      });
+      try {
+        await this.client.send(
+          new UpdateCommand({
+            TableName: this.tableName,
+            Key: { id: jobId },
+            UpdateExpression: update.expression,
+            ConditionExpression: this.jobCondition(
+              record,
+              'attribute_not_exists(#owner)'
+            ),
+            ExpressionAttributeNames: {
+              ...update.names,
+              '#owner': 'ownerSub',
+            },
+            ExpressionAttributeValues: update.values,
+          })
+        );
+        return true;
+      } catch (error) {
+        if (!this.isConflict(error)) throw error;
       }
     }
     return false;

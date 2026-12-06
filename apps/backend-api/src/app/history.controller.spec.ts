@@ -3,8 +3,9 @@ import { UnauthorizedException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { HistoryController } from './history.controller';
 import { HistoryService } from '../services/history.service';
+import { CreditsService } from '../credits/credits.service';
 import { AccountGuard } from '../auth/account.guard';
-import { HistoryQuerySchema } from './dto/history.schemas';
+import { ClaimSessionSchema, HistoryQuerySchema } from './dto/history.schemas';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
 
 function controller() {
@@ -12,9 +13,16 @@ function controller() {
     list: vi.fn().mockResolvedValue({ entries: [] }),
     delete: vi.fn().mockResolvedValue(undefined),
   };
+  const credits = {
+    claim: vi.fn().mockResolvedValue({ claimedJobs: 2, transferredSeconds: 90 }),
+  };
   return {
     history,
-    controller: new HistoryController(history as unknown as HistoryService),
+    credits,
+    controller: new HistoryController(
+      history as unknown as HistoryService,
+      credits as unknown as CreditsService
+    ),
   };
 }
 
@@ -48,5 +56,20 @@ describe('HistoryController (#118)', () => {
     expect(HistoryQuerySchema.safeParse({ limit: '51' }).success).toBe(false);
     expect(HistoryQuerySchema.safeParse({ limit: '0' }).success).toBe(false);
     expect(HistoryQuerySchema.safeParse({ cursor: 'a b' }).success).toBe(false);
+  });
+
+  it('claims the tab’s web session for the verified account (#115)', async () => {
+    const { credits, controller: c } = controller();
+
+    await expect(
+      c.claim({ webSessionToken: 'tab-token' }, asAccount('sub-a'))
+    ).resolves.toEqual({ claimedJobs: 2, transferredSeconds: 90 });
+    expect(credits.claim).toHaveBeenCalledWith('sub-a', 'tab-token');
+
+    await expect(
+      c.claim({ webSessionToken: 'tab-token' }, asAccount())
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(ClaimSessionSchema.safeParse({}).success).toBe(false);
+    expect(ClaimSessionSchema.safeParse({ webSessionToken: '' }).success).toBe(false);
   });
 });

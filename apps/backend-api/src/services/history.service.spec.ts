@@ -122,10 +122,16 @@ describe('HistoryService (#118)', () => {
       expect(entry!.audioExpired).toBe(false);
     });
 
-    it('reports minutesCharged only when a value was recorded', async () => {
-      await job({ ownerSub: 'sub-a', metadata: { minutesCharged: 2 } });
+    it('reports minutesCharged only once the credits settled (#115)', async () => {
+      await job({ ownerSub: 'sub-a', credits: { reservedSeconds: 120, chargedSeconds: 95 } });
       const [entry] = (await history.list('sub-a', { limit: 20 })).entries;
-      expect(entry!.minutesCharged).toBe(2);
+      expect(entry!.minutesCharged).toBe(1.58);
+    });
+
+    it('leaves minutesCharged out while the credits are only reserved', async () => {
+      await job({ ownerSub: 'sub-a', credits: { reservedSeconds: 120 } });
+      const [entry] = (await history.list('sub-a', { limit: 20 })).entries;
+      expect(entry!.minutesCharged).toBeUndefined();
     });
 
     it('pages with the store cursor and rejects a bad one with 400', async () => {

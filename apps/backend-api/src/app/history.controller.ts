@@ -1,9 +1,11 @@
 import {
+  Body,
   Controller,
   Delete,
   Get,
   HttpCode,
   Param,
+  Post,
   Query,
   Req,
   UnauthorizedException,
@@ -13,7 +15,10 @@ import { AccountGuard } from '../auth/account.guard';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
 import { ZodValidationPipe } from '../pipes/zod-validation.pipe';
 import { HistoryPage, HistoryService } from '../services/history.service';
+import { ClaimResponse, CreditsService } from '../credits/credits.service';
 import {
+  ClaimSessionDto,
+  ClaimSessionSchema,
   HistoryEntryParamsDto,
   HistoryEntryParamsSchema,
   HistoryQueryDto,
@@ -28,7 +33,10 @@ import {
 @Controller('voice/history')
 @UseGuards(AccountGuard)
 export class HistoryController {
-  constructor(private readonly history: HistoryService) {}
+  constructor(
+    private readonly history: HistoryService,
+    private readonly credits: CreditsService,
+  ) {}
 
   @Get()
   @HttpCode(200)
@@ -40,6 +48,20 @@ export class HistoryController {
       cursor: query.cursor,
       limit: query.limit,
     });
+  }
+
+  /**
+   * After sign-up or log-in (#115): the web app sends the tab's web-session
+   * token, and that session's clones join this account's history with
+   * downloads unlocked. The minutes the session used count against today.
+   */
+  @Post('claim')
+  @HttpCode(200)
+  async claim(
+    @Body(new ZodValidationPipe(ClaimSessionSchema)) body: ClaimSessionDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ClaimResponse> {
+    return this.credits.claim(ownerOf(req), body.webSessionToken);
   }
 
   @Delete(':jobId')

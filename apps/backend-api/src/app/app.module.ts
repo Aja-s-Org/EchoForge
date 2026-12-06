@@ -23,6 +23,7 @@ import { AccountGuard } from '../auth/account.guard';
 import { AccountTokenGuard } from '../auth/account-token.guard';
 import { HistoryController } from './history.controller';
 import { HistoryService } from '../services/history.service';
+import { CreditsService } from '../credits/credits.service';
 import {
   ACCOUNT_TOKEN_VERIFIER,
   CognitoIdTokenVerifier,
@@ -125,6 +126,8 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
     AccountGuard,
     AccountTokenGuard,
     HistoryService,
+    // Credits (#115): balances and the sign-up claim.
+    CreditsService,
     {
       provide: APP_FILTER,
       useClass: RateLimitHeadersFilter,

@@ -47,6 +47,10 @@ import {
   ListOwnerJobsOptions,
   OwnerHistoryUnsupportedError,
   OwnerJobsPage,
+  ClaimWebSessionInput,
+  ClaimWebSessionResult,
+  CreditBalance,
+  CreditsUnsupportedError,
 } from './job-store';
 
 export interface FirestoreJobStoreOptions {
@@ -172,6 +176,24 @@ export class FirestoreJobStore implements JobStore {
     throw new OwnerHistoryUnsupportedError('Firestore');
   }
 
+  /**
+   * Credits (#115) are AWS only, like clone history. Credit reservations,
+   * balances and claims are refused; there are never holds to settle.
+   */
+  async getCreditBalances(_ids: string[]): Promise<CreditBalance[]> {
+    throw new CreditsUnsupportedError('Firestore');
+  }
+
+  async claimWebSession(
+    _input: ClaimWebSessionInput
+  ): Promise<ClaimWebSessionResult> {
+    throw new CreditsUnsupportedError('Firestore');
+  }
+
+  async settleTerminalCredits(): Promise<number> {
+    return 0;
+  }
+
   async list(options: ListJobsOptions = {}): Promise<VoiceJob[]> {
     let query: Query = this.collection;
     if (options.status) {
@@ -276,6 +298,9 @@ export class FirestoreJobStore implements JobStore {
   async createWebSessionJob(
     input: CreateWebSessionJobInput,
   ): Promise<CreateWebSessionJobResult> {
+    if (input.creditReservation) {
+      throw new CreditsUnsupportedError('Firestore');
+    }
     return this.firestore.runTransaction(async (transaction) => {
       // One single-field query, with the time window filtered locally, avoids a
       // composite index. Reading and writing in the same transaction makes the

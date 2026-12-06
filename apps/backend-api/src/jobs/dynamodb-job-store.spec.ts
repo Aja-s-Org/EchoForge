@@ -6,11 +6,13 @@ import {
   DynamoDBClient,
   ListTablesCommand,
   ScanCommand,
+  UpdateItemCommand,
   waitUntilTableExists,
   waitUntilTableNotExists,
   type AttributeValue,
 } from '@aws-sdk/client-dynamodb';
 import { DynamoDBJobStore, OWNER_INDEX } from './dynamodb-job-store';
+import { creditStoreContract } from './credit-store-contract';
 import {
   InvalidCursorError,
   OWNED_VOICE_JOB_TTL_MS,
@@ -688,5 +690,60 @@ describe.skipIf(!endpoint)('DynamoDBJobStore (DynamoDB Local)', () => {
         })
       ).outcome
     ).toBe('reserved');
+  });
+
+  // Reserve, settle, refund, claim and the parallel overspend race (#115),
+  // against a real table. Shared with the in-memory suite.
+  describe('credits (#115)', () => {
+    creditStoreContract(makeStore);
+
+    it('lets the sweep settle a clone the worker finished by writing directly', async () => {
+      const store = makeStore();
+      const sid = 'e'.repeat(32);
+      const result = await store.createWebSessionJob({
+        voiceSampleFile: `uploads/${sid}/a.wav`,
+        transcription: 'Hello',
+        webSessionId: sid,
+        maxActiveJobs: 5,
+        maxClonesPerHour: 5,
+        clonesSince: new Date(0),
+        creditReservation: {
+          seconds: 60,
+          accounts: [
+            {
+              id: 'user:k:d',
+              allowanceSeconds: 900,
+              expiresAt: new Date(Date.now() + 86_400_000),
+            },
+          ],
+        },
+      });
+      if (result.outcome !== 'created') throw new Error(result.outcome);
+      // The worker's fallback write when its `completed` publish failed.
+      await client.send(
+        new UpdateItemCommand({
+          TableName: JOBS_TABLE,
+          Key: { id: { S: result.job.id } },
+          UpdateExpression:
+            'SET #status = :completed, outputFile = :file, audioDurationMs = :ms',
+          ExpressionAttributeNames: { '#status': 'status' },
+          ExpressionAttributeValues: {
+            ':completed': { S: 'completed' },
+            ':file': { S: 'voice_results/x.wav' },
+            ':ms': { N: '30500' },
+          },
+        })
+      );
+
+      expect(await store.settleTerminalCredits()).toBe(1);
+      expect(await store.settleTerminalCredits()).toBe(0);
+      expect((await store.getCreditBalances(['user:k:d']))[0]?.usedSeconds).toBe(31);
+      expect((await store.get(result.job.id))?.credits).toEqual({
+        reservedSeconds: 60,
+        chargedSeconds: 31,
+      });
+      // Holds and balances are internal items: never listed as jobs.
+      expect((await store.list()).map((job) => job.id)).toEqual([result.job.id]);
+    });
   });
 });

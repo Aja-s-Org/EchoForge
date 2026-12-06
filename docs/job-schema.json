@@ -162,6 +162,27 @@
       "minLength": 1,
       "maxLength": 128
     },
+    "credits": {
+      "description": "Credits held for a web clone (#115). chargedSeconds is written once, when the reservation is settled to the real duration or refunded (0).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reservedSeconds"],
+      "properties": {
+        "reservedSeconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "chargedSeconds": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "audioDurationMs": {
+      "description": "Length of the finished audio in milliseconds, reported by the worker on completed (#115).",
+      "type": "integer",
+      "minimum": 0
+    },
     "outputFile": {
       "type": "string",
       "minLength": 1

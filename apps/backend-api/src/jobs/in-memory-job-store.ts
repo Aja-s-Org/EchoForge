@@ -33,7 +33,23 @@ import {
   InvalidCursorError,
   ListOwnerJobsOptions,
   OwnerJobsPage,
+  ClaimWebSessionInput,
+  ClaimWebSessionResult,
+  CreditBalance,
+  OWNED_VOICE_JOB_TTL_MS,
+  creditChargeFor,
+  creditShortfall,
 } from './job-store';
+
+interface MemoryBalance {
+  used: number;
+  claimedBy?: string;
+}
+
+interface MemoryHold {
+  seconds: number;
+  accountIds: string[];
+}
 
 /** Newest first, ties broken by ID so paging never skips or repeats a job. */
 function newestFirst(
@@ -72,6 +88,10 @@ export class InMemoryJobStore implements JobStore {
   private readonly jobs = new Map<string, VoiceJob>();
   private readonly slots = new Map<string, JobSlot>();
   private readonly webSessions = new Map<string, WebSessionRecord>();
+  /** Credit balances by account ID (#115); there is no TTL in memory. */
+  private readonly balances = new Map<string, MemoryBalance>();
+  /** Unsettled credit reservations by job ID (#115). */
+  private readonly holds = new Map<string, MemoryHold>();
 
   constructor(
     private readonly options: {
@@ -118,18 +138,24 @@ export class InMemoryJobStore implements JobStore {
       return null;
     }
 
-    const updated: VoiceJob = {
+    let updated: VoiceJob = {
       ...job,
       ...patch,
       id: job.id,
       createdAt: job.createdAt,
       updatedAt: new Date(),
     };
+    if (!isTerminalStatus(job.status) && isTerminalStatus(updated.status)) {
+      updated = this.settleHold(jobId, updated);
+    }
     this.jobs.set(jobId, updated);
     return cloneJob(updated);
   }
 
   async delete(jobId: string): Promise<boolean> {
+    const job = this.jobs.get(jobId);
+    if (!job) return false;
+    this.settleHold(jobId, job);
     return this.jobs.delete(jobId);
   }
 
@@ -167,6 +193,7 @@ export class InMemoryJobStore implements JobStore {
     const job = this.jobs.get(jobId);
     if (!job || job.ownerSub !== ownerSub) return 'not-found';
     if (!isTerminalStatus(job.status)) return 'active';
+    this.settleHold(jobId, job);
     this.jobs.delete(jobId);
     return 'deleted';
   }
@@ -262,13 +289,135 @@ export class InMemoryJobStore implements JobStore {
     const outcome = webSessionLimitOutcome(jobs, input);
     if (outcome) return { outcome };
 
-    const job = makeVoiceJob(input, {
-      id: (this.options.idGenerator ?? generateJobId)(),
-      ttlMs: this.options.ttlMs,
-      now: input.now,
-    });
+    const reservation = input.creditReservation;
+    if (reservation) {
+      const balances = this.readBalances(
+        reservation.accounts.map((account) => account.id)
+      );
+      if (creditShortfall(reservation, balances).length > 0) {
+        return { outcome: 'insufficient-credits', balances };
+      }
+    }
+
+    const job = makeVoiceJob(
+      {
+        ...input,
+        ...(reservation
+          ? { credits: { reservedSeconds: reservation.seconds } }
+          : {}),
+      },
+      {
+        id: (this.options.idGenerator ?? generateJobId)(),
+        ttlMs: this.options.ttlMs,
+        now: input.now,
+      }
+    );
+    if (reservation) {
+      for (const account of reservation.accounts) {
+        this.addUsage(account.id, reservation.seconds);
+      }
+      this.holds.set(job.id, {
+        seconds: reservation.seconds,
+        accountIds: reservation.accounts.map((account) => account.id),
+      });
+    }
     this.jobs.set(job.id, job);
     return { outcome: 'created', job: cloneJob(job) };
+  }
+
+  async getCreditBalances(ids: string[]): Promise<CreditBalance[]> {
+    return this.readBalances(ids);
+  }
+
+  async claimWebSession(
+    input: ClaimWebSessionInput
+  ): Promise<ClaimWebSessionResult> {
+    const session = this.balances.get(input.sessionAccountId);
+    if (session?.claimedBy && session.claimedBy !== input.ownerSub) {
+      return { outcome: 'claimed-by-other' };
+    }
+    const sessionJobs = [...this.jobs.values()].filter(
+      (job) => job.webSessionId === input.webSessionId
+    );
+
+    let transferredSeconds = 0;
+    if (!session?.claimedBy) {
+      transferredSeconds = Math.max(0, session?.used ?? 0);
+      this.balances.set(input.sessionAccountId, {
+        used: session?.used ?? 0,
+        claimedBy: input.ownerSub,
+      });
+      this.addUsage(input.ownerAccount.id, transferredSeconds);
+      // Clones still running settle against the account from now on.
+      for (const job of sessionJobs) {
+        const hold = this.holds.get(job.id);
+        if (!hold) continue;
+        hold.accountIds = hold.accountIds.map((id) =>
+          id === input.sessionAccountId ? input.ownerAccount.id : id
+        );
+      }
+    }
+
+    let moved = 0;
+    for (const job of sessionJobs) {
+      if (job.ownerSub) continue;
+      this.jobs.set(job.id, {
+        ...job,
+        ownerSub: input.ownerSub,
+        expiresAt: new Date(job.createdAt.getTime() + OWNED_VOICE_JOB_TTL_MS),
+        updatedAt: new Date(),
+      });
+      moved += 1;
+    }
+    return { outcome: 'claimed', jobs: moved, transferredSeconds };
+  }
+
+  async settleTerminalCredits(): Promise<number> {
+    let settled = 0;
+    for (const jobId of [...this.holds.keys()]) {
+      const job = this.jobs.get(jobId) ?? null;
+      if (job && !isTerminalStatus(job.status)) continue;
+      const updated = this.settleHold(jobId, job);
+      if (job && updated) this.jobs.set(jobId, updated);
+      settled += 1;
+    }
+    return settled;
+  }
+
+  private readBalances(ids: string[]): CreditBalance[] {
+    return ids.map((id) => {
+      const balance = this.balances.get(id);
+      return {
+        id,
+        usedSeconds: balance?.used ?? 0,
+        ...(balance?.claimedBy ? { claimedBy: balance.claimedBy } : {}),
+      };
+    });
+  }
+
+  private addUsage(id: string, seconds: number): void {
+    const balance = this.balances.get(id) ?? { used: 0 };
+    this.balances.set(id, { ...balance, used: balance.used + seconds });
+  }
+
+  /**
+   * Settle the job's reservation, if it still has one: charge a completed
+   * job its real duration and refund anything else. The hold is removed in
+   * the same synchronous step, so this happens exactly once per job.
+   */
+  private settleHold<T extends VoiceJob | null>(jobId: string, job: T): T {
+    const hold = this.holds.get(jobId);
+    if (!hold) return job;
+    this.holds.delete(jobId);
+    const charged = creditChargeFor(job, hold.seconds);
+    for (const id of hold.accountIds) {
+      this.addUsage(id, charged - hold.seconds);
+    }
+    if (!job) return job;
+    return {
+      ...job,
+      credits: { reservedSeconds: hold.seconds, chargedSeconds: charged },
+    };
   }
 
   async reserveDispatch(input: {
@@ -370,7 +519,10 @@ export class InMemoryJobStore implements JobStore {
     }
 
     if (transition.releaseSlot) this.slots.delete(event.jobId);
-    const updated = applyPatch(job, transition.patch);
+    let updated = applyPatch(job, transition.patch);
+    if (isTerminalStatus(updated.status)) {
+      updated = this.settleHold(event.jobId, updated);
+    }
     this.jobs.set(event.jobId, updated);
     return { outcome: 'applied', job: cloneJob(updated) };
   }
@@ -419,12 +571,15 @@ export class InMemoryJobStore implements JobStore {
     this.slots.delete(input.jobId);
     this.jobs.set(
       input.jobId,
-      applyPatch(job, {
-        status: 'failed',
-        error: input.error,
-        completedAt: now,
-        updatedAt: now,
-      })
+      this.settleHold(
+        input.jobId,
+        applyPatch(job, {
+          status: 'failed',
+          error: input.error,
+          completedAt: now,
+          updatedAt: now,
+        })
+      )
     );
     return true;
   }

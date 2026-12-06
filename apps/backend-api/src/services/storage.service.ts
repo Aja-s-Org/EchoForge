@@ -5,6 +5,8 @@ import { Storage } from '@google-cloud/storage';
 import {
   DOWNLOAD_URL_TTL_MS,
   getVoiceSampleMaxBytes,
+  PLAYBACK_URL_TTL_MS,
+  RESULT_PLAYBACK_DISPOSITION,
   resultContentDisposition,
   UPLOAD_URL_TTL_MS,
 } from '../config/voice-constants';
@@ -77,6 +79,21 @@ export class StorageService {
     );
     return {
       downloadUrl: signed.downloadUrl,
+      expiresAt: signed.expiresAt.toISOString(),
+    };
+  }
+
+  /** A short-lived `inline` link for listening in the page (#115). */
+  async getPlaybackUrl(key: string) {
+    const signed = await getPresignedDownload(
+      this.provider,
+      this.bucket,
+      key,
+      Date.now() + PLAYBACK_URL_TTL_MS,
+      RESULT_PLAYBACK_DISPOSITION
+    );
+    return {
+      playbackUrl: signed.downloadUrl,
       expiresAt: signed.expiresAt.toISOString(),
     };
   }
