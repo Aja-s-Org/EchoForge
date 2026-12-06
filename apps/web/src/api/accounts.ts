@@ -220,6 +220,26 @@ export class AccountService {
     return (await this.refresh())?.idToken;
   }
 
+  /**
+   * A request as the logged-in user (`Authorization: Bearer <ID token>`), for
+   * account routes such as the clone history (#118). Fails with 401 when
+   * nobody is logged in.
+   */
+  async request<T = void>(path: string, init: RequestInit = {}): Promise<T> {
+    const token = await this.idToken();
+    if (!token) throw new ApiError(401, 'Log in to continue.');
+    const headers = new Headers(init.headers);
+    headers.set('Accept', 'application/json');
+    headers.set('Authorization', `Bearer ${token}`);
+    const response = await this.fetchImpl(`${this.basePath}${path}`, {
+      ...init,
+      headers,
+    });
+    if (!response.ok) throw await apiErrorFrom(response);
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
+  }
+
   private refresh(): Promise<AccountSession | undefined> {
     this.pendingRefresh ??= this.doRefresh().finally(() => {
       this.pendingRefresh = undefined;

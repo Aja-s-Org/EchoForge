@@ -12,11 +12,16 @@ export type AccountPage = (typeof ACCOUNT_PAGES)[number];
 export type Route =
   | { name: 'home' }
   | { name: 'job'; jobId: string }
-  | { name: 'account'; page: AccountPage };
+  | { name: 'account'; page: AccountPage }
+  | { name: 'history' };
+
+/** The logged-in user's clone history (#118). */
+export const HISTORY_HREF = '#/history';
 
 export function parseRoute(hash: string): Route {
   const match = /^#\/jobs\/([a-f0-9]{32})$/.exec(hash);
   if (match?.[1]) return { name: 'job', jobId: match[1] };
+  if (hash === HISTORY_HREF) return { name: 'history' };
   const page = ACCOUNT_PAGES.find(
     (candidate) => hash === accountHref(candidate)
   );

@@ -84,6 +84,46 @@ describe('ApiClient', () => {
     await expect(new ApiClient({ fetch }).result('c'.repeat(32))).resolves.toEqual({ ok: true });
   });
 
+  describe('account token on clones (#118)', () => {
+    const request = { voiceSampleFile: 'uploads/x/1-a.wav', transcription: 'hi' };
+    const accountOf = (init: RequestInit) => new Headers(init.headers).get('X-Account-Token');
+
+    it('sends the logged-in ID token next to the web session', async () => {
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+      const fetch = stubFetch(() => reply(202, { jobId: 'a'.repeat(32), status: 'queued' }));
+
+      await new ApiClient({ fetch, accountToken: async () => 'id.token.sig' }).clone(request);
+
+      const init = fetch.mock.calls[0]?.[1] ?? {};
+      expect(authOf(init)).toBe(`Bearer ${TOKEN_A}`);
+      expect(accountOf(init)).toBe('id.token.sig');
+    });
+
+    it('sends no account header when nobody is logged in, or on other routes', async () => {
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+      const fetch = stubFetch(() => reply(200, { jobId: 'a'.repeat(32), status: 'queued' }));
+
+      await new ApiClient({ fetch, accountToken: async () => undefined }).clone(request);
+      await new ApiClient({ fetch, accountToken: async () => 'id.token.sig' }).jobStatus('a'.repeat(32));
+
+      for (const [, init] of fetch.mock.calls) expect(accountOf(init ?? {})).toBeNull();
+    });
+
+    it('does not renew the tab session when the API refuses the account token', async () => {
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+      const fetch = stubFetch(() =>
+        reply(401, { statusCode: 401, message: 'Your login has ended.', code: 'AccountTokenInvalid' }),
+      );
+
+      const error = await new ApiClient({ fetch, accountToken: async () => 'id.token.sig' })
+        .clone(request)
+        .catch((reason: unknown) => reason);
+
+      expect(error).toMatchObject({ status: 401, code: 'AccountTokenInvalid' });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('surfaces the API message and Retry-After as an ApiError', async () => {
     window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
     const fetch = stubFetch(() =>

@@ -22,7 +22,18 @@ export interface ApiClientOptions {
   fetch?: Fetch;
   /** Cloudflare Turnstile token, once #62 turns the check on. */
   turnstileToken?: () => Promise<string | undefined>;
+  /**
+   * The logged-in user's Cognito ID token, if any (#118). Sent with clones
+   * as `X-Account-Token` so they land in the account's history; the tab's
+   * web session stays in `Authorization` and keeps its limits.
+   */
+  accountToken?: () => Promise<string | undefined>;
 }
+
+/** Header carrying the account's ID token on POST /voice/clone (#118). */
+export const ACCOUNT_TOKEN_HEADER = 'X-Account-Token';
+/** The API's error code when it refuses that token. */
+export const ACCOUNT_TOKEN_INVALID = 'AccountTokenInvalid';
 
 /**
  * Talks to the EchoForge API with this tab's web-session token (#58). The
@@ -33,6 +44,7 @@ export class ApiClient {
   private readonly basePath: string;
   private readonly fetchImpl: Fetch;
   private readonly turnstileToken?: () => Promise<string | undefined>;
+  private readonly accountToken?: () => Promise<string | undefined>;
   private session: WebSession | undefined;
   private pending: Promise<WebSession> | undefined;
 
@@ -40,6 +52,7 @@ export class ApiClient {
     this.basePath = options.basePath ?? '/api';
     this.fetchImpl = options.fetch ?? ((...args) => window.fetch(...args));
     this.turnstileToken = options.turnstileToken;
+    this.accountToken = options.accountToken;
     this.session = loadSession();
   }
 
@@ -50,10 +63,13 @@ export class ApiClient {
     });
   }
 
-  clone(request: CloneRequest): Promise<CloneAccepted> {
+  /** Starts a clone; a logged-in user's clone is saved to their history. */
+  async clone(request: CloneRequest): Promise<CloneAccepted> {
+    const idToken = await this.accountToken?.();
     return this.authed<CloneAccepted>('/voice/clone', {
       method: 'POST',
       body: JSON.stringify(request),
+      ...(idToken ? { headers: { [ACCOUNT_TOKEN_HEADER]: idToken } } : {}),
     });
   }
 
@@ -149,6 +165,9 @@ export class ApiClient {
       return await send(token);
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401) throw error;
+      // The account's ID token was refused, not the web session: renewing the
+      // tab session would not help.
+      if (error.code === ACCOUNT_TOKEN_INVALID) throw error;
       // The token was rejected early (clock skew, server restart with a new
       // key): renew once and retry.
       if (this.session?.token === token) {
