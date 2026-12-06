@@ -1,3 +1,13 @@
+## 0.1.0-alpha.24 (2026-12-06)
+
+### 🔥 Performance
+
+- **aws:** run the API Lambda on Graviton ([#135](https://github.com/Aja-s-Org/EchoForge/pull/135))
+
+### ❤️ Thank You
+
+- Aja Sharma
+
 ## 0.1.0-alpha.23 (2026-12-06)
 
 ### 🩹 Fixes
