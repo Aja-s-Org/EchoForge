@@ -42,6 +42,16 @@ export const CloneVoiceSchema = z.object({
     .refine((speed) => !speed || (speed >= 0.5 && speed <= 2.0), {
       message: 'speed must be between 0.5 and 2.0',
     }),
+
+  // Required for web clones by anonymous and signed-in users (#119); the
+  // controller checks it so a missing, false or old one gets its own code.
+  voiceConsent: z
+    .object({
+      accepted: z.boolean(),
+      version: z.string().max(64, 'voiceConsent.version must be 64 characters or fewer'),
+    })
+    .optional()
+    .describe('The voice-consent attestation the user ticked: { accepted: true, version }.'),
 });
 
 export type CloneVoiceDto = z.infer<typeof CloneVoiceSchema>;

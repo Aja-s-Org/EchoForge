@@ -156,6 +156,27 @@ describe('shared job schema', () => {
     expect(validate(schema, toJsonJob(job))).toEqual([]);
   });
 
+  it('accepts a job with a voice-consent record (#119)', async () => {
+    const store = new InMemoryJobStore();
+    const job = await store.create({
+      voiceSampleFile: `uploads/${'a'.repeat(32)}/123-audio.wav`,
+      transcription: 'Hello, this is a test.',
+      webSessionId: 'a'.repeat(32),
+      voiceConsent: {
+        version: 'consent-v1',
+        acceptedAt: new Date().toISOString(),
+        webSessionId: 'a'.repeat(32),
+        ipHash: 'f'.repeat(64),
+      },
+    });
+
+    expect(validate(schema, toJsonJob(job))).toEqual([]);
+    const json = toJsonJob(job);
+    json['voiceConsent'] = { ...job.voiceConsent, clientIp: '203.0.113.9' };
+    // The schema has no place for a raw IP.
+    expect(validate(schema, json).join()).toMatch(/clientIp/);
+  });
+
   it('rejects a job without an expiry', async () => {
     const store = new InMemoryJobStore();
     const job = await store.create({

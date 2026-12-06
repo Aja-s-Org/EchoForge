@@ -184,6 +184,43 @@ describe('DynamoDBJobStore clone history (scripted client)', () => {
     );
   });
 
+  it('writes the voice-consent record as a map and reads it back unchanged (#119)', async () => {
+    const voiceConsent = {
+      version: 'consent-v1',
+      acceptedAt: '2026-12-06T10:00:00.000Z',
+      ownerSub: 'sub-a',
+      webSessionId: 'a'.repeat(32),
+      ipHash: 'f'.repeat(64),
+    };
+    const { client, sent } = fakeClient((entry) =>
+      entry.name === QueryCommand.name
+        ? {
+            Items: [
+              {
+                ...item('a'.repeat(32), 'sub-a', '2026-12-01T11:00:00.000Z'),
+                voiceConsent,
+              },
+            ],
+          }
+        : {}
+    );
+    const store = new DynamoDBJobStore({ client, tableName: 'jobs' });
+
+    await store.create({
+      voiceSampleFile: 'uploads/a.wav',
+      transcription: 'Hi',
+      ownerSub: 'sub-a',
+      voiceConsent,
+    });
+    const put = sent.find((entry) => entry.name === PutCommand.name)!;
+    expect((put.input['Item'] as Record<string, unknown>)['voiceConsent']).toEqual(
+      voiceConsent
+    );
+
+    const page = await store.listOwnerJobs('sub-a', { limit: 1 });
+    expect(page.jobs[0]!.voiceConsent).toEqual(voiceConsent);
+  });
+
   describe('deleteOwnedJob', () => {
     function storeWith(stored: Record<string, unknown> | undefined) {
       const { client, sent } = fakeClient((entry) =>

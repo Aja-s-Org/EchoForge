@@ -47,6 +47,11 @@ export interface HistoryEntry {
    * real duration for a completed clone, 0 for a failed one. Never estimated.
    */
   minutesCharged?: number;
+  /**
+   * The voice-consent attestation accepted for this clone (#119): which
+   * version and when. Absent on clones made before #119 and on admin clones.
+   */
+  voiceConsent?: { version: string; acceptedAt: string };
 }
 
 export interface HistoryPage {
@@ -183,6 +188,14 @@ export class HistoryService {
       // Written once when the clone's credits settle (#115); to 0.01 min.
       ...(typeof chargedSeconds === 'number' && Number.isFinite(chargedSeconds)
         ? { minutesCharged: Math.round((chargedSeconds / 60) * 100) / 100 }
+        : {}),
+      ...(job.voiceConsent
+        ? {
+            voiceConsent: {
+              version: job.voiceConsent.version,
+              acceptedAt: job.voiceConsent.acceptedAt,
+            },
+          }
         : {}),
     };
   }

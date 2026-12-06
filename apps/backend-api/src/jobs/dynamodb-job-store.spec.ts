@@ -545,6 +545,29 @@ describe.skipIf(!endpoint)('DynamoDBJobStore (DynamoDB Local)', () => {
       return result.job;
     }
 
+    it('round-trips the voice-consent record of a web clone (#119)', async () => {
+      const store = makeStore();
+      const voiceConsent = {
+        version: 'consent-v1',
+        acceptedAt: '2026-12-06T10:00:00.000Z',
+        ownerSub: 'sub-a',
+        webSessionId,
+        ipHash: 'f'.repeat(64),
+      };
+      const result = await store.createWebSessionJob({
+        ...newJob,
+        ...limits,
+        webSessionId,
+        ownerSub: 'sub-a',
+        voiceConsent,
+      });
+      if (result.outcome !== 'created') throw new Error(result.outcome);
+
+      expect((await store.get(result.job.id))!.voiceConsent).toEqual(voiceConsent);
+      const page = await store.listOwnerJobs('sub-a', { limit: 10 });
+      expect(page.jobs[0]!.voiceConsent).toEqual(voiceConsent);
+    });
+
     it('gives owned jobs a 30-day record and anonymous jobs one day', async () => {
       const store = makeStore();
       const mine = await owned(store, 'sub-a', new Date());

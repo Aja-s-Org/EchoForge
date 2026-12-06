@@ -413,6 +413,38 @@ describe('InMemoryJobStore', () => {
   });
 });
 
+describe('InMemoryJobStore voice consent (#119)', () => {
+  const voiceConsent = {
+    version: 'consent-v1',
+    acceptedAt: '2026-12-06T10:00:00.000Z',
+    webSessionId: 'a'.repeat(32),
+    ipHash: 'f'.repeat(64),
+  };
+
+  it('keeps the consent record on a web clone and returns a copy', async () => {
+    const store = new InMemoryJobStore();
+    const result = await store.createWebSessionJob({
+      ...newJob,
+      webSessionId: 'a'.repeat(32),
+      maxActiveJobs: 10,
+      maxClonesPerHour: 10,
+      clonesSince: new Date(Date.now() - 60 * 60 * 1000),
+      voiceConsent,
+    });
+    if (result.outcome !== 'created') throw new Error(result.outcome);
+
+    const stored = await store.get(result.job.id);
+    expect(stored?.voiceConsent).toEqual(voiceConsent);
+    stored!.voiceConsent!.version = 'changed';
+    expect((await store.get(result.job.id))?.voiceConsent).toEqual(voiceConsent);
+  });
+
+  it('stores no record on a job created without one', async () => {
+    const store = new InMemoryJobStore();
+    expect((await store.create(newJob)).voiceConsent).toBeUndefined();
+  });
+});
+
 describe('InMemoryJobStore clone history (#118)', () => {
   it('keeps an owned job for 30 days and an anonymous one for a day', async () => {
     const store = new InMemoryJobStore();
