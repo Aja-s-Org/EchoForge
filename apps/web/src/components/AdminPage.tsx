@@ -138,8 +138,8 @@ function GrantForm({ sub, onGranted }: { sub: string; onGranted: () => void }) {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const value = Number(minutes);
-    if (!Number.isFinite(value) || value <= 0 || value > 1440) {
-      setError('Enter between 0 and 1440 minutes.');
+    if (!Number.isInteger(value) || value < 1 || value > 1440) {
+      setError('Enter a whole number of minutes from 1 to 1440.');
       return;
     }
     setBusy(true);
@@ -147,7 +147,7 @@ function GrantForm({ sub, onGranted }: { sub: string; onGranted: () => void }) {
     setInfo(undefined);
     try {
       await grantCredits(accounts, sub, value, note.trim() || undefined);
-      setInfo(`Granted ${formatMinutes(Math.round(value * 60))} for today.`);
+      setInfo(`Granted ${formatMinutes(value * 60)} for today.`);
       setNote('');
       onGranted();
     } catch (caught) {
@@ -166,9 +166,9 @@ function GrantForm({ sub, onGranted }: { sub: string; onGranted: () => void }) {
             id="grant-minutes"
             className="text-input"
             type="number"
-            min="0.1"
+            min="1"
             max="1440"
-            step="0.1"
+            step="1"
             required
             value={minutes}
             onChange={(e) => setMinutes(e.target.value)}
@@ -463,7 +463,9 @@ function UsagePanel() {
       <div className="row-between">
         <p className="small muted">
           Audio produced in the last 30 days: {formatMinutes(data.totals.accountSeconds)} signed in,{' '}
-          {formatMinutes(data.totals.anonymousSeconds)} anonymous (UTC days).
+          {formatMinutes(data.totals.anonymousSeconds)} anonymous (UTC days). Usage is the minutes
+          charged when clones finished: open reservations, granted minutes and refunded clones
+          don’t count.
         </p>
         <button type="button" className="btn btn-ghost" onClick={reload}>
           Refresh
