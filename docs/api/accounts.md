@@ -9,13 +9,13 @@ Accounts are AWS only. Without the `COGNITO_*` [variables](/api/configuration#ac
 - The browser posts the account forms to `/api/auth/*`. It never calls Cognito directly.
 - Routes that create an account, try a password or send an email (sign up, log in, forgot password and resend code) check a [Turnstile](https://developers.cloudflare.com/turnstile/) token first, with the same secret as web sessions. Each form has its own widget action, and the API refuses a token minted for a different form.
 - The Cognito app client has a secret that only the API holds. Cognito refuses sign-up, log-in and reset calls without a hash of that secret, so nobody can skip Turnstile by calling Cognito themselves.
-- After login the browser holds a Cognito **ID token** (1 hour by default) and a refresh token (30 days). Requests for a logged-in user send `Authorization: Bearer <ID token>`.
+- After login the browser holds a Cognito **ID token** (15 minutes by default, refreshed in the background a minute before it expires) and a refresh token (3 days by default; after that the user logs in again). Requests for a logged-in user send `Authorization: Bearer <ID token>`.
 - The API verifies ID tokens without any session store: signature against the pool's public keys (JWKS), expiry, issuer (the pool), audience (the app client) and `token_use: id`. A token from another pool, an expired or edited token, or an access token is refused.
 - Logging out revokes the refresh token. An ID token that was already issued keeps working until it expires, because nothing is stored to check it against.
 
 ## Routes
 
-All bodies are JSON. `turnstileToken` can be left out only when the deployment doesn't require Turnstile (local development).
+All bodies are JSON. The account routes fail closed: with no Turnstile secret they return `503`, whatever `WEB_SESSION_REQUIRE_TURNSTILE` says. `turnstileToken` can be left out only in local development with `ACCOUNTS_REQUIRE_TURNSTILE=false` and no secret.
 
 | Route                            | Body                                                            | Success                                          |
 | -------------------------------- | --------------------------------------------------------------- | ------------------------------------------------ |

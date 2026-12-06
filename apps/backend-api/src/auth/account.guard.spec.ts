@@ -64,7 +64,8 @@ function idTokenClaims(overrides: Record<string, unknown> = {}) {
     token_use: 'id',
     auth_time: now,
     iat: now,
-    exp: now + 3600,
+    // Default token lifetime: 15 minutes (cognito_id_token_validity_minutes).
+    exp: now + 900,
     ...overrides,
   };
 }
@@ -132,9 +133,10 @@ describe('AccountGuard (Cognito ID tokens)', () => {
   });
 
   it('rejects an expired token', async () => {
-    const past = Math.floor(Date.now() / 1000) - 7200;
+    // Issued 16 minutes ago with the 15-minute lifetime: a minute past expiry.
+    const past = Math.floor(Date.now() / 1000) - 16 * 60;
     const token = signJwt(
-      idTokenClaims({ iat: past, auth_time: past, exp: past + 3600 })
+      idTokenClaims({ iat: past, auth_time: past, exp: past + 900 })
     );
     await expect(
       guard.canActivate(context({ authorization: `Bearer ${token}` }).ctx)
