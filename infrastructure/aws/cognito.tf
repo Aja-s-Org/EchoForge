@@ -64,6 +64,25 @@ resource "aws_cognito_user_pool" "accounts" {
     allow_admin_create_user_only = false
   }
 
+  # Theme preference (#116): light, dark or system, set from the settings
+  # page. Cognito only lets a pool's schema grow: Terraform adds this with
+  # AddCustomAttributes, in place. Never change or remove a schema block; the
+  # API refuses that and the only way out is a new pool, which loses every
+  # account. Standard attributes (email, name) keep their defaults and are
+  # deliberately not listed.
+  schema {
+    name                     = "theme"
+    attribute_data_type      = "String"
+    mutable                  = true
+    developer_only_attribute = false
+    required                 = false
+
+    string_attribute_constraints {
+      min_length = 1
+      max_length = 16
+    }
+  }
+
   tags = { Name = "${var.app_name}-accounts" }
 }
 
@@ -100,6 +119,9 @@ resource "aws_cognito_user_pool_client" "web" {
     refresh_token = "days"
   }
 
-  read_attributes  = ["email", "email_verified", "name"]
-  write_attributes = ["email", "name"]
+  # The settings page (#116) changes name, email and custom:theme with the
+  # user's own access token, so the client must be allowed to write them.
+  # custom:theme is readable so it appears in the ID token at log-in.
+  read_attributes  = ["email", "email_verified", "name", "custom:theme"]
+  write_attributes = ["email", "name", "custom:theme"]
 }
