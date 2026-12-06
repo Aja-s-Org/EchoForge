@@ -5,6 +5,7 @@ import { Header } from './components/Header';
 import { HistoryPage } from './components/HistoryPage';
 import { JobDetail } from './components/JobDetail';
 import { JobList } from './components/JobList';
+import { SettingsPage } from './components/SettingsPage';
 import { UploadPanel, type Draft } from './components/UploadPanel';
 import { useServices } from './state/AppContext';
 import type { StoredJob } from './state/jobStore';
@@ -125,6 +126,8 @@ export function App() {
           <AccountPages page={route.page} />
         ) : route.name === 'history' ? (
           <HistoryPage />
+        ) : route.name === 'settings' ? (
+          <SettingsPage />
         ) : route.name === 'job' ? (
           <JobDetail
             job={list.find((job) => job.jobId === route.jobId)}

@@ -17,6 +17,10 @@ Every public route, grouped by what it's for. Paths are relative to `/api`. For 
 | [`GET /voice/history`](./history#get-voice-history) | Account ID token |
 | [`DELETE /voice/history/{jobId}`](./history#delete-voice-history-jobid) | Account ID token |
 | [`POST /voice/history/claim`](./credits#post-voice-history-claim) | Account ID token, plus the web token in the body |
+| [`PATCH /account/profile`](./accounts#settings) | Account ID and access tokens |
+| [`POST /account/email`](./accounts#settings) | Account ID and access tokens |
+| [`POST /account/email/verify`](./accounts#settings) | Account ID and access tokens |
+| [`DELETE /account`](./accounts#delete-account) | Account ID and access tokens |
 
 Admin and internal routes are on [their own page](./admin). The account routes (`/auth/*`) are described in [Accounts](./accounts).
 

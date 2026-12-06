@@ -4,6 +4,7 @@ import {
   DeleteItemCommand,
   DeleteTableCommand,
   DynamoDBClient,
+  GetItemCommand,
   ListTablesCommand,
   ScanCommand,
   UpdateItemCommand,
@@ -610,6 +611,74 @@ describe.skipIf(!endpoint)('DynamoDBJobStore (DynamoDB Local)', () => {
       expect(await store.get(job.id)).toBeNull();
       expect(await store.deleteOwnedJob(job.id, 'sub-a')).toBe('not-found');
     });
+  });
+
+  it('counts account allowances atomically, per account and window (#116)', async () => {
+    const store = makeStore();
+    const now = new Date('2026-12-06T10:15:00.000Z');
+    const input = {
+      action: 'email-change',
+      ownerSub: 'sub-a',
+      max: 3,
+      windowSeconds: 3600,
+      now,
+    };
+
+    const results = await Promise.all(
+      Array.from({ length: 6 }, () => store.takeAccountAllowance(input))
+    );
+    expect(results.filter((result) => result.allowed)).toHaveLength(3);
+    const refused = results.find((result) => !result.allowed);
+    // 45 minutes are left in the 10:00 window.
+    expect(refused).toEqual({ allowed: false, retryAfterSeconds: 45 * 60 });
+
+    // The counter item lives next to the per-IP limits, with a TTL.
+    const taken = results.find((result) => result.allowed);
+    if (!taken?.allowed) throw new Error('expected an allowance');
+    const bucket = taken.bucket;
+    const item = await client.send(
+      new GetItemCommand({
+        TableName: SESSIONS_TABLE,
+        Key: { sessionId: { S: bucket } },
+      })
+    );
+    expect(item.Item?.['count']).toEqual({ N: '3' });
+    expect(Number(item.Item?.['expiresAt']?.N)).toBe(
+      Date.parse('2026-12-06T12:00:00.000Z') / 1000
+    );
+
+    // Another account and the next window are separate.
+    expect(
+      (await store.takeAccountAllowance({ ...input, ownerSub: 'sub-b' }))
+        .allowed
+    ).toBe(true);
+    expect(
+      (
+        await store.takeAccountAllowance({
+          ...input,
+          now: new Date('2026-12-06T11:00:00.000Z'),
+        })
+      ).allowed
+    ).toBe(true);
+
+    // Giving one back frees one use, and never goes below zero.
+    await store.returnAccountAllowance(bucket);
+    expect((await store.takeAccountAllowance(input)).allowed).toBe(true);
+    expect((await store.takeAccountAllowance(input)).allowed).toBe(false);
+    const fresh = await store.takeAccountAllowance({
+      ...input,
+      ownerSub: 'sub-c',
+    });
+    if (!fresh.allowed) throw new Error('expected an allowance');
+    await store.returnAccountAllowance(fresh.bucket);
+    await store.returnAccountAllowance(fresh.bucket);
+    const after = await client.send(
+      new GetItemCommand({
+        TableName: SESSIONS_TABLE,
+        Key: { sessionId: { S: fresh.bucket } },
+      })
+    );
+    expect(after.Item?.['count']).toEqual({ N: '0' });
   });
 
   it('finds sweep candidates, repairs them and frees terminal slots', async () => {

@@ -17,17 +17,19 @@ Accounts are AWS only. Without the `COGNITO_*` [variables](/api/configuration#ac
 
 All bodies are JSON. The account routes fail closed: with no Turnstile secret they return `503`, whatever `WEB_SESSION_REQUIRE_TURNSTILE` says. `turnstileToken` can be left out only in local development with `ACCOUNTS_REQUIRE_TURNSTILE=false` and no secret.
 
-| Route                            | Body                                                            | Success                                          |
-| -------------------------------- | --------------------------------------------------------------- | ------------------------------------------------ |
-| `POST /api/auth/sign-up`         | `email`, `password`, `displayName` (optional), `turnstileToken` | `200 { destination }`; a 6-digit code is emailed |
-| `POST /api/auth/confirm`         | `email`, `code`                                                 | `204`                                            |
-| `POST /api/auth/resend-code`     | `email`, `turnstileToken`                                       | `200 { destination }`                            |
-| `POST /api/auth/log-in`          | `email`, `password`, `turnstileToken`                           | `200 { idToken, refreshToken, expiresAt, user }` |
-| `POST /api/auth/refresh`         | `refreshToken`, `username` (`user.username` from log-in)        | `200 { idToken, expiresAt, user }`               |
-| `POST /api/auth/forgot-password` | `email`, `turnstileToken`                                       | `200 { destination }`                            |
-| `POST /api/auth/reset-password`  | `email`, `code`, `password`                                     | `204`                                            |
-| `POST /api/auth/log-out`         | `refreshToken`                                                  | `204`, always                                    |
-| `GET /api/auth/me`               | header `Authorization: Bearer <ID token>`                       | `200 { sub, email, name }`                       |
+| Route                            | Body                                                            | Success                                                       |
+| -------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------- |
+| `POST /api/auth/sign-up`         | `email`, `password`, `displayName` (optional), `turnstileToken` | `200 { destination }`; a 6-digit code is emailed              |
+| `POST /api/auth/confirm`         | `email`, `code`                                                 | `204`                                                         |
+| `POST /api/auth/resend-code`     | `email`, `turnstileToken`                                       | `200 { destination }`                                         |
+| `POST /api/auth/log-in`          | `email`, `password`, `turnstileToken`                           | `200 { idToken, accessToken, refreshToken, expiresAt, user }` |
+| `POST /api/auth/refresh`         | `refreshToken`, `username` (`user.username` from log-in)        | `200 { idToken, accessToken, expiresAt, user }`               |
+| `POST /api/auth/forgot-password` | `email`, `turnstileToken`                                       | `200 { destination }`                                         |
+| `POST /api/auth/reset-password`  | `email`, `code`, `password`                                     | `204`                                                         |
+| `POST /api/auth/log-out`         | `refreshToken`                                                  | `204`, always                                                 |
+| `GET /api/auth/me`               | header `Authorization: Bearer <ID token>`                       | `200 { sub, email, name, theme }`                             |
+
+`user` carries `sub`, `username`, `email`, `name` and `theme` (the saved [theme](#settings), when there is one). `accessToken` lasts as long as the ID token and is only sent to the [settings](#settings) routes.
 
 Errors use the usual `{ statusCode, message }` body, with a message that can be shown as it is:
 
@@ -46,9 +48,67 @@ Errors use the usual `{ statusCode, message }` body, with a message that can be 
 - Codes come from Cognito's built-in email sender. It allows about 50 emails a day for the whole pool, which is enough for now; SES is a later change.
 - Log-in and forgot password answer the same for an unknown email as for a wrong password, so they don't reveal who has an account. Sign-up does say that an email is taken.
 
+## Settings {#settings}
+
+A logged-in user can change their display name, email and theme, and delete their account. Every settings route needs two headers for the same user:
+
+- `Authorization: Bearer <ID token>`: who is calling, verified as on every account route.
+- `X-Account-Access-Token: <access token>`: the bare Cognito access token from log-in or refresh. The API checks its signature, expiry, issuer, client and `token_use: access`, and refuses it unless its `sub` matches the ID token's.
+
+The API then calls Cognito with that access token (`UpdateUserAttributes`, `VerifyUserAttribute`, `DeleteUser`), so Cognito itself only ever changes the caller's account. No route takes an account ID, so there is no way to point one at someone else.
+
+| Route                            | Body                                                                                          | Success                                               |
+| -------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `PATCH /api/account/profile`     | `name` (up to 64 characters; `""` removes it), `theme` (`light`, `dark` or `system`), or both | `204`                                                 |
+| `POST /api/account/email`        | `email`, `currentPassword`                                                                    | `200 { destination }`; a code goes to the new address |
+| `POST /api/account/email/verify` | `code`                                                                                        | `204`                                                 |
+| `DELETE /api/account`            | `currentPassword`                                                                             | `204`                                                 |
+
+The ID token carries `name`, `email` and `custom:theme`, so after a change the web app refreshes its tokens to show the new values. A name and a theme sent together are saved in one Cognito call. Removing the name (`""`) is a separate call that runs first; if the theme then fails, the error has `code: "ProfilePartiallySaved"`, and sending the same request again is harmless.
+
+**The current password.** Changing the email and deleting the account need the current password, so a stolen or left-open login cannot take over or delete the account. The API checks it with the same Cognito call as log-in (`InitiateAuth`, `USER_PASSWORD_AUTH` with the client's `SECRET_HASH`), using the username from the verified ID token, and refuses unless Cognito authenticated the same `sub`. The tokens that call returns are revoked and never sent back. The password is never logged, and validation errors name the field, never the value. Verifying the code (`email/verify`) does not ask again.
+
+**Limits.** Per account and hour (fixed windows starting on the hour):
+
+- 5 wrong passwords on these routes (`ACCOUNT_PASSWORD_FAILURES_PER_HOUR`). After that the API answers `429` (`code: "TooManyPasswordAttempts"`) without asking Cognito, so these routes cannot guess passwords faster than Cognito's own lockout. A correct password does not count.
+- 3 `POST /api/account/email` requests (`ACCOUNT_EMAIL_CHANGES_PER_HOUR`), each of which sends an email; then `429` (`code: "TooManyEmailChanges"`). A wrong password is refused before this count.
+
+Both answer with `Retry-After` (seconds until the window ends). The counters are conditional `ADD` writes on `__limit:account:*` items in the web-sessions table, next to the per-IP session limits, and DynamoDB TTL removes them an hour after their window. The Firestore store has no counters and does not apply these limits. There is no Turnstile check on the settings routes: the caller is already logged in, and these limits cover the routes that send email or check a password.
+
+**Changing the email.** The new address only takes over once its code is confirmed. Until then the account keeps the old email, which still logs in, and the new one does not. After `email/verify` succeeds, only the new email logs in. Asking again (**Resend code** in the web app, which asks for the password again) sends a new code; the codes come out of the same daily email allowance as sign-up.
+
+Errors:
+
+| Status | When                                                                                                                                                                                            |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid input, or a wrong or expired code                                                                                                                                                       |
+| `401`  | Missing or invalid ID token; access token missing, invalid, expired, revoked or for another user                                                                                                |
+| `403`  | Wrong current password (`code: "IncorrectPassword"`), or a password reset is required (`code: "PasswordResetRequired"`)                                                                         |
+| `409`  | The new email belongs to another account, or (deletion) a clone is still running or clones kept being added                                                                                     |
+| `429`  | Too many wrong passwords (`code: "TooManyPasswordAttempts"`, also when Cognito locks the user out for a while), too many email changes (`code: "TooManyEmailChanges"`), or Cognito's own limits |
+| `503`  | Accounts are not configured, Cognito could not send the email, or (deletion) a file could not be deleted                                                                                        |
+
+### Deleting an account {#delete-account}
+
+`DELETE /api/account` is permanent. In order:
+
+1. The current password must be right, and none of the account's clones may still be queued or running (`409`: wait for it to finish). Nothing is deleted before these checks pass.
+2. Every job the account owns is deleted the same way as [deleting a history entry](./history#delete-voice-history-jobid): its result and part files first, then the record.
+3. Just before the user is deleted, the owned jobs are listed again, and step 2 runs for any clone another tab added meanwhile (a running one gets the same `409`). If new clones still appear after 5 rounds, the API answers `409` without deleting the user; trying again finishes the job.
+4. The account's [credit balances](./credits) for today and yesterday (UTC) are deleted. Older ones only hold a day's count and expire on their own a few days later. A balance still reserved by a clone that is just settling gets the same `409`.
+5. The Cognito user is deleted. Its refresh tokens stop working and the email can sign up again straight away.
+
+The Cognito user goes last so a failure part way is safe to retry: until then the user can still log in and try again, jobs already deleted are no longer listed, and a user that is already gone counts as deleted. Voice samples are not tied to the account; they expire with the bucket's 1-day rule. The web app logs out afterwards and forgets the tab's own list of clones.
+
+One window remains: ID tokens are checked statelessly, so one issued before the deletion stays valid for up to 15 minutes afterwards, and the owner index is eventually consistent. A clone started with such a token, or one the index had not listed yet, can still be recorded for the deleted account. Nobody can list it, and its record expires with the jobs table's 30-day TTL.
+
 ## In the web app
 
-The pages are at `#/sign-up`, `#/confirm`, `#/log-in` and `#/forgot-password`; the header has the log-in, sign-up and log-out buttons, and **History** when logged in. The login is kept in `localStorage`, so it lasts across tabs until logout.
+The pages are at `#/sign-up`, `#/confirm`, `#/log-in`, `#/forgot-password` and `#/settings`; the header has the log-in, sign-up and log-out buttons, **Settings**, and **History** when logged in. The login is kept in `localStorage`, so it lasts across tabs until logout.
+
+The theme (light, dark, or follow the system, the default) is on the settings page for everyone. It applies at once and is kept in `localStorage` (`echoforge.theme`). For a logged-in user it is also saved as the `custom:theme` attribute; logging in on another browser applies the saved theme. Saves go one at a time and only the newest choice is sent next, so quick changes always leave the account on the last one. A small script in `index.html` sets the theme before the page paints, so light mode never flashes dark.
+
+The change-email form and the delete confirmation ask for the current password, which is cleared from the form after each attempt. The code step of an email change survives a reload of the tab (`sessionStorage`, `echoforge.pendingEmailChange`) and has a **Resend code** action.
 
 ## Clones while logged in
 

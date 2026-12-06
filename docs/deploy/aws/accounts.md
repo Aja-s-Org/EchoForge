@@ -27,6 +27,17 @@ DynamoDB builds the index in the background after the apply (minutes for a table
 
 Deleting a clone from the history removes its result files, so the API's `echoforge-storage-api` policy grants `s3:DeleteObject` on the samples bucket's `voice_results/*` (the final audio and the split-clone parts) and nothing else. The API does not delete uploaded voice samples; the bucket's one-day lifecycle rule removes them. Without this permission, deleting any completed clone returns `503`.
 
+## Settings and the theme attribute
+
+The [settings](/api/accounts#settings) routes add one custom attribute to the user pool, `custom:theme` (a mutable string of 1 to 16 characters), and let the app client read and write it.
+
+- Cognito only lets a pool's schema grow. Adding a custom attribute is an in-place `AddCustomAttributes` call: the plan shows `aws_cognito_user_pool.accounts` as **update in-place**. Changing or removing a `schema` block is refused by Cognito, and the only way around it is a new pool, which deletes every account. If a plan ever says `must be replaced`, stop.
+- The app client's read and write attributes are updated in place (`UpdateUserPoolClient`); its ID and secret stay the same.
+- Changing the email keeps the old one until the new one is confirmed (`attributes_require_verification_before_update = ["email"]`, set since #114).
+- The settings routes call Cognito with the user's own access token, so the API role needs no `cognito-idp` permissions. The current-password check on email changes and deletion uses the app client's existing `ALLOW_USER_PASSWORD_AUTH` flow with its secret, as log-in does, so neither the app client nor IAM changes for it.
+- The per-account limits on those routes (`ACCOUNT_EMAIL_CHANGES_PER_HOUR`, default 3, and `ACCOUNT_PASSWORD_FAILURES_PER_HOUR`, default 5) are counter items in the web-sessions table, which the API role can already update and which already has TTL on `expiresAt`. Set the variables on the Lambda only to change the defaults.
+- Deleting an account deletes the user's result files, which needs `s3:DeleteObject` on the samples bucket for the API role, as for [clone history](/api/history) deletes.
+
 ## Checking a deploy
 
 After a release, on the deployed site:
@@ -36,5 +47,8 @@ After a release, on the deployed site:
 3. Optionally confirm a request without a Turnstile token is refused: `POST /api/auth/log-in` with only `email` and `password` returns `403`.
 4. While logged in, start a clone, then open **History**: the clone is listed, its download works once it finishes, and **Delete** removes it. Log out and open `#/history`: you are sent to log in.
 5. Start a clone while logged out and check it does not appear in anyone's history.
+6. In **Settings**, change the display name (the header shows it) and the theme, then log in on another browser: the theme follows.
+7. Change the email: before entering the code the old email still logs in and the new one does not; after it, the reverse.
+8. Delete a test account: you are logged out, its clones are gone from S3 and DynamoDB, and the same email can sign up again.
 
 Users can be listed, disabled or deleted in the Cognito console, or with `aws cognito-idp admin-*` commands.

@@ -24,6 +24,16 @@ import { AccountTokenGuard } from '../auth/account-token.guard';
 import { HistoryController } from './history.controller';
 import { HistoryService } from '../services/history.service';
 import { CreditsService } from '../credits/credits.service';
+import { SettingsController } from './settings.controller';
+import { AccountSettingsService } from '../accounts/account-settings.service';
+import { AccountDeletionService } from '../accounts/account-deletion.service';
+import { AccountDataCleaner } from '../accounts/account-data-cleaner';
+import { AccountSecurityService } from '../accounts/account-security.service';
+import { AccountAccessGuard } from '../auth/account-access.guard';
+import {
+  ACCOUNT_ACCESS_TOKEN_VERIFIER,
+  CognitoAccessTokenVerifier,
+} from '../auth/cognito-access-token-verifier';
 import {
   ACCOUNT_TOKEN_VERIFIER,
   CognitoIdTokenVerifier,
@@ -59,6 +69,7 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
     WebSessionController,
     AccountController,
     HistoryController,
+    SettingsController,
   ],
   providers: [
     {
@@ -128,6 +139,26 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
     HistoryService,
     // Credits (#115): balances and the sign-up claim.
     CreditsService,
+    // Settings and account deletion (#116).
+    {
+      provide: AccountSettingsService,
+      useFactory: () => new AccountSettingsService(),
+    },
+    {
+      provide: ACCOUNT_ACCESS_TOKEN_VERIFIER,
+      useFactory: () => new CognitoAccessTokenVerifier(),
+    },
+    AccountAccessGuard,
+    AccountDataCleaner,
+    AccountDeletionService,
+    {
+      provide: AccountSecurityService,
+      useFactory: (
+        database: DatabaseService,
+        settings: AccountSettingsService
+      ) => new AccountSecurityService(database, settings),
+      inject: [DatabaseService, AccountSettingsService],
+    },
     {
       provide: APP_FILTER,
       useClass: RateLimitHeadersFilter,

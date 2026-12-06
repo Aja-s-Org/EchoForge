@@ -126,6 +126,7 @@ describe('AccountsService', () => {
       'cognito:username': 'sub-1',
       email: 'ada@example.com',
       name: 'Ada',
+      'custom:theme': 'dark',
       exp,
     });
     const { service, send } = setup(() => ({
@@ -141,6 +142,7 @@ describe('AccountsService', () => {
 
     expect(session).toEqual({
       idToken,
+      accessToken: 'access',
       refreshToken: 'refresh',
       expiresAt: new Date(exp * 1000).toISOString(),
       user: {
@@ -148,6 +150,7 @@ describe('AccountsService', () => {
         username: 'sub-1',
         email: 'ada@example.com',
         name: 'Ada',
+        theme: 'dark',
       },
     });
     const command = sent<InitiateAuthCommand>(send);

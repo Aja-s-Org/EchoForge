@@ -71,7 +71,7 @@ function useNotice(): string | undefined {
   return notice;
 }
 
-function Field({
+export function Field({
   label,
   hint,
   ...input
@@ -96,7 +96,7 @@ function Field({
   );
 }
 
-function Status({ error, info }: { error?: string; info?: string }) {
+export function Status({ error, info }: { error?: string; info?: string }) {
   if (error) {
     return (
       <p className="form-status is-error" role="alert">
@@ -116,7 +116,7 @@ function Status({ error, info }: { error?: string; info?: string }) {
   return null;
 }
 
-function SubmitButton({
+export function SubmitButton({
   busy,
   children,
 }: {
@@ -162,7 +162,7 @@ function AuthCard({
 }
 
 /** Runs a form submission with busy and error state. */
-function useSubmit() {
+export function useSubmit() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const run = async (task: () => Promise<void>) => {

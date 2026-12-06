@@ -24,6 +24,23 @@
   --red: #f2898a;
   --red-soft: #2e1719;
   --track: #1c2e33;
+  --pill-text: #a9bcc3;
+  --teal-bright: #4fe0c4;
+  --primary-disabled: #1a3a36;
+  --primary-disabled-text: #6fa79c;
+  --hover: #1d3036;
+  --drag-surface: #0e1f1f;
+  --placeholder: #5d727a;
+  --stripe-teal: #1f3a39;
+  --stripe-amber: #3a3220;
+  --script-text: #c9d6da;
+  --danger: #c2464a;
+  --danger-hover: #ad3a3e;
+  --danger-ink: #ffffff;
+  /* Filled buttons and chips with text, and the result waveform (#116). */
+  --primary-fill: #2bd4b4;
+  --primary-fill-hover: #4fe0c4;
+  --waveform: #2bd4b4;
   --radius-lg: 20px;
   --radius-md: 16px;
   --radius-sm: 12px;
@@ -31,6 +48,55 @@
   --font-body: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Menlo, monospace;
   color-scheme: dark;
+}
+
+/*
+ * Light theme (#116). ThemeService sets data-theme to light or dark on <html>,
+ * resolving "follow the system" itself, so only one override block is needed.
+ */
+:root[data-theme='light'] {
+  --ink: #f5f8f9;
+  --header: #ffffff;
+  --surface: #ffffff;
+  --surface-sunk: #eef3f4;
+  --surface-raised: #ffffff;
+  --chip: #e3ecee;
+  --border: #d5e0e3;
+  --border-strong: #c3d2d6;
+  --divider: #dfe7e9;
+  --teal: #0f9e85;
+  --teal-ink: #ffffff;
+  --teal-text: #0a7563;
+  --teal-hover: #075c4e;
+  --teal-soft: #e0f5f0;
+  --teal-badge: #ccefe7;
+  --teal-line: #9bd5c9;
+  --blue: #1f6fb2;
+  --text: #0f1b20;
+  --muted: #4c6169;
+  --subtle: #5f737b;
+  --amber: #865c05;
+  --amber-soft: #fbf0d9;
+  --red: #b3373b;
+  --red-soft: #fbe5e5;
+  --track: #dbe6e8;
+  --pill-text: #3d525a;
+  --teal-bright: #12b396;
+  --primary-disabled: #cfe5e0;
+  --primary-disabled-text: #5c8a80;
+  --hover: #d4e2e5;
+  --drag-surface: #e6f6f2;
+  --placeholder: #7d9098;
+  --stripe-teal: #b9e3da;
+  --stripe-amber: #f0dfb6;
+  --script-text: #22343b;
+  --danger: #b3373b;
+  --danger-hover: #9c2c30;
+  /* White text needs a darker fill than --teal for 4.5:1 (#116). */
+  --primary-fill: #0b7f6b;
+  --primary-fill-hover: #096b5a;
+  --waveform: #0b7f6b;
+  color-scheme: light;
 }
 
 *,
@@ -92,7 +158,7 @@ button {
   top: -48px;
   padding: 8px 12px;
   border-radius: 8px;
-  background: var(--teal);
+  background: var(--primary-fill);
   color: var(--teal-ink);
   font-weight: 600;
   z-index: 10;
@@ -191,7 +257,7 @@ button {
   border: 1px solid var(--border-strong);
   border-radius: 999px;
   background: var(--surface-raised);
-  color: #a9bcc3;
+  color: var(--pill-text);
   font-size: 13px;
 }
 
@@ -257,20 +323,22 @@ button {
 }
 .btn:disabled { cursor: not-allowed; }
 .btn-primary {
-  background: var(--teal);
+  background: var(--primary-fill);
   color: var(--teal-ink);
 }
-.btn-primary:hover:not(:disabled) { background: #4fe0c4; color: var(--teal-ink); }
+.btn-primary:hover:not(:disabled) { background: var(--primary-fill-hover); color: var(--teal-ink); }
 .btn-primary:disabled {
-  background: #1a3a36;
-  color: #6fa79c;
+  background: var(--primary-disabled);
+  color: var(--primary-disabled-text);
 }
 .btn-primary[aria-busy='true'] {
-  background: var(--teal);
+  background: var(--primary-fill);
   color: var(--teal-ink);
   cursor: progress;
   opacity: 0.85;
 }
+/* Translucent white text on the light fill would drop below 4.5:1. */
+:root[data-theme='light'] .btn-primary[aria-busy='true'] { opacity: 1; }
 .btn-lg {
   min-height: 52px;
   padding: 0 28px;
@@ -289,7 +357,7 @@ button {
   color: var(--text);
   font-weight: 500;
 }
-.btn-ghost:hover:not(:disabled) { background: #1d3036; }
+.btn-ghost:hover:not(:disabled) { background: var(--hover); }
 .btn-icon {
   width: 44px;
   padding: 0;
@@ -311,7 +379,7 @@ button {
   justify-content: center;
   cursor: pointer;
 }
-.btn-round:hover:not(:disabled) { background: #1d3036; }
+.btn-round:hover:not(:disabled) { background: var(--hover); }
 .link-button {
   align-self: flex-start;
   min-height: 44px;
@@ -388,7 +456,7 @@ button {
 .dropzone.is-dragging {
   border-color: var(--teal);
   border-style: solid;
-  background: #0e1f1f;
+  background: var(--drag-surface);
 }
 .dropzone.has-file { border-style: solid; border-color: var(--border-strong); }
 .dropzone-icon {
@@ -430,7 +498,7 @@ button {
   font: inherit;
   line-height: 1.6;
 }
-.script-input::placeholder { color: #5d727a; }
+.script-input::placeholder { color: var(--placeholder); }
 .script-input[aria-invalid='true'] { border-color: var(--red); }
 .select {
   min-height: 44px;
@@ -569,12 +637,12 @@ button {
   transition: width 400ms ease;
 }
 .bar.is-indeterminate {
-  background: repeating-linear-gradient(90deg, #1f3a39 0 12px, var(--track) 12px 24px);
+  background: repeating-linear-gradient(90deg, var(--stripe-teal) 0 12px, var(--track) 12px 24px);
   background-size: 48px 100%;
   animation: stripes 1.2s linear infinite;
 }
 .bar.is-indeterminate.tone-waiting {
-  background-image: repeating-linear-gradient(90deg, #3a3220 0 12px, var(--track) 12px 24px);
+  background-image: repeating-linear-gradient(90deg, var(--stripe-amber) 0 12px, var(--track) 12px 24px);
 }
 @keyframes stripes { to { background-position: 48px 0; } }
 
@@ -648,7 +716,7 @@ button {
 }
 .state-chip.tone-waiting { background: var(--amber-soft); color: var(--amber); }
 .state-chip.tone-working { background: var(--teal-soft); color: var(--teal-text); }
-.state-chip.tone-ready { background: var(--teal); color: var(--teal-ink); }
+.state-chip.tone-ready { background: var(--primary-fill); color: var(--teal-ink); }
 .state-chip.tone-failed { background: var(--red-soft); color: var(--red); }
 .detail-title {
   font-family: var(--font-head);
@@ -737,7 +805,7 @@ button {
 .detail-card { padding: 20px; border-radius: var(--radius-md); }
 .script-text {
   white-space: pre-wrap;
-  color: #c9d6da;
+  color: var(--script-text);
   line-height: 1.7;
 }
 .script-text.is-clamped {
@@ -771,6 +839,51 @@ button {
   justify-content: flex-end;
 }
 .history-download { align-self: flex-start; gap: 6px; }
+
+/* ---------- Settings (#116) ---------- */
+
+.settings-page { width: 100%; max-width: 640px; margin: 0 auto; }
+.settings-section {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.settings-section.is-danger { border-color: var(--red); }
+.settings-title {
+  margin: 0;
+  font-family: var(--font-head);
+  font-size: 18px;
+  font-weight: 600;
+}
+.theme-options {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.theme-option {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.theme-option:has(input:checked) { border-color: var(--teal); background: var(--teal-soft); }
+.theme-option input { accent-color: var(--teal); }
+.btn-danger {
+  background: var(--danger);
+  color: var(--danger-ink);
+}
+.btn-danger:hover:not(:disabled) { background: var(--danger-hover); }
+.btn-danger:disabled { opacity: 0.5; }
+a.account-name { text-decoration: none; }
+a.account-name:hover { color: var(--text); }
 
 /* ---------- Accounts (#114) ---------- */
 

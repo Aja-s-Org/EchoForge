@@ -81,6 +81,12 @@ export class JobStore {
     this.persist();
   }
 
+  /** Forgets every job, e.g. after the account that owned them was deleted (#116). */
+  clear(): void {
+    this.jobs = [];
+    this.persist();
+  }
+
   private persist(): void {
     writeJson(JOBS_KEY, this.jobs);
     for (const listener of this.listeners) listener();

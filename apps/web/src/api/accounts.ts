@@ -14,11 +14,18 @@ export interface AccountUser {
   username: string;
   email?: string;
   name?: string;
+  /** Saved theme preference (#116): light, dark or system. */
+  theme?: string;
 }
 
 /** What the browser keeps of a login. */
 export interface AccountSession {
   idToken: string;
+  /**
+   * Sent only to the settings routes (#116). Logins kept from before #116
+   * have none; the next refresh adds it.
+   */
+  accessToken?: string;
   refreshToken: string;
   /** ISO time the ID token expires. */
   expiresAt: string;
@@ -27,6 +34,7 @@ export interface AccountSession {
 
 interface SessionResponse {
   idToken: string;
+  accessToken?: string;
   refreshToken?: string;
   expiresAt: string;
   user: AccountUser;
@@ -250,27 +258,70 @@ export class AccountService {
    * nobody is logged in. If the API refuses the ID token, the login is
    * refreshed once and the request retried once.
    */
-  async request<T = void>(path: string, init: RequestInit = {}): Promise<T> {
+  async request<T = void>(
+    path: string,
+    init: RequestInit = {},
+    options: { withAccessToken?: boolean } = {}
+  ): Promise<T> {
     const token = await this.idToken();
     if (!token) throw new ApiError(401, 'Log in to continue.');
-    let response = await this.send(path, init, token);
+    let response = await this.send(
+      path,
+      init,
+      token,
+      await this.access(options)
+    );
     if (response.status === 401) {
-      response = await this.send(path, init, await this.refreshIdToken(token));
+      const fresh = await this.refreshIdToken(token);
+      response = await this.send(path, init, fresh, await this.access(options));
     }
     if (!response.ok) throw await apiErrorFrom(response);
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   }
 
+  /**
+   * The access token for the settings routes (#116), which Cognito needs to
+   * change the user. A login kept from before #116 has none until it
+   * refreshes.
+   */
+  private async access(options: {
+    withAccessToken?: boolean;
+  }): Promise<string | undefined> {
+    if (!options.withAccessToken) return undefined;
+    const access =
+      this.session?.accessToken ?? (await this.refresh()).accessToken;
+    if (!access) throw new ApiError(401, 'Log in again to continue.');
+    return access;
+  }
+
   private send(
     path: string,
     init: RequestInit,
-    token: string
+    token: string,
+    accessToken?: string
   ): Promise<Response> {
     const headers = new Headers(init.headers);
     headers.set('Accept', 'application/json');
     headers.set('Authorization', `Bearer ${token}`);
+    if (accessToken) headers.set('X-Account-Access-Token', accessToken);
     return this.fetchImpl(`${this.basePath}${path}`, { ...init, headers });
+  }
+
+  /**
+   * Fetches fresh tokens now, so the ID token carries a name or email that
+   * was just changed in settings (#116).
+   */
+  async reload(): Promise<AccountSession> {
+    return this.refresh();
+  }
+
+  /**
+   * Forgets the login after the account was deleted (#116). There is nothing
+   * left to revoke: deleting the Cognito user ended its refresh tokens.
+   */
+  forgetDeleted(): void {
+    this.forget();
   }
 
   private refresh(): Promise<AccountSession> {

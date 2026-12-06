@@ -21,7 +21,7 @@ function Waveform({ played }: { played: number }) {
           <path
             key={index}
             d={`M${x} ${top}V${32 - top}`}
-            stroke="#2BD4B4"
+            style={{ stroke: 'var(--waveform)' }}
             strokeOpacity={on ? 1 : 0.45}
             strokeWidth="3"
             strokeLinecap="round"

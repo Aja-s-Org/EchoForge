@@ -184,6 +184,11 @@ export class FirestoreJobStore implements JobStore {
     throw new CreditsUnsupportedError('Firestore');
   }
 
+  /** Firestore keeps no credit balances, so there is nothing to delete. */
+  async deleteCreditBalances(_ids: string[]): Promise<{ inUse: string[] }> {
+    return { inUse: [] };
+  }
+
   async claimWebSession(
     _input: ClaimWebSessionInput
   ): Promise<ClaimWebSessionResult> {

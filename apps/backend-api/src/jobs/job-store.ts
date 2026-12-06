@@ -257,6 +257,24 @@ export interface CreditBalance {
   /** Set on an anonymous session's balance once an account claimed it. */
   claimedBy?: string;
 }
+/**
+ * A fixed-window allowance for one account and action (#116): at most `max`
+ * uses per `windowSeconds`, counted per window starting at a multiple of
+ * `windowSeconds` since the epoch.
+ */
+export interface AccountAllowanceInput {
+  /** Short action name, e.g. `email-change` or `password`. */
+  action: string;
+  ownerSub: string;
+  max: number;
+  windowSeconds: number;
+  now?: Date;
+}
+
+export type AccountAllowanceResult =
+  /** `bucket` identifies the counter, for `returnAccountAllowance`. */
+  | { allowed: true; bucket: string }
+  | { allowed: false; retryAfterSeconds: number };
 
 /** Count and insert in one transaction so parallel clones cannot beat the cap. */
 export interface CreateWebSessionJobInput extends Omit<NewVoiceJob, 'webSessionId'> {
@@ -418,6 +436,16 @@ export interface JobStore {
   refreshWebSession(input: RefreshWebSessionInput): Promise<boolean>;
   /** Remove a session record (revocation and tests). */
   deleteWebSession(sessionId: string): Promise<boolean>;
+  /**
+   * Count one use of a per-account allowance (#116), e.g. email-change codes
+   * or password attempts, with a conditional write. Optional: a store without
+   * it (Firestore) does not limit these settings routes.
+   */
+  takeAccountAllowance?(
+    input: AccountAllowanceInput,
+  ): Promise<AccountAllowanceResult>;
+  /** Give back one use taken by `takeAccountAllowance` (a correct password). */
+  returnAccountAllowance?(bucket: string): Promise<void>;
   /** Atomically enforce both per-tab limits and create the job. */
   createWebSessionJob(
     input: CreateWebSessionJobInput,
@@ -498,6 +526,12 @@ export interface JobStore {
    */
   getCreditBalances(ids: string[]): Promise<CreditBalance[]>;
   /**
+   * Delete the listed credit balances (#116, account deletion). Missing ones
+   * are fine. A balance still holding an open reservation is left alone and
+   * returned in `inUse`, so the caller can retry once the clone has settled.
+   */
+  deleteCreditBalances(ids: string[]): Promise<{ inUse: string[] }>;
+  /**
    * Give an anonymous session's jobs to an account and add the seconds the
    * session spent to the account's balance (#115). The transfer happens at
    * most once per session; repeating the call only picks up stragglers.
@@ -577,6 +611,26 @@ export function isRunningStatus(status: VoiceJobStatus): boolean {
 /** `queued` plus every active worker state; used by per-session caps (#58). */
 export function isWebJobActive(status: VoiceJobStatus): boolean {
   return status === 'queued' || isRunningStatus(status);
+}
+
+/**
+ * The counter key and window of an account allowance (#116), shared by the
+ * stores. Windows start at multiples of `windowSeconds` since the epoch.
+ */
+export function accountAllowanceWindow(input: AccountAllowanceInput): {
+  bucket: string;
+  /** Epoch seconds at which this window ends. */
+  endsAt: number;
+  retryAfterSeconds: number;
+} {
+  const now = Math.floor((input.now ?? new Date()).getTime() / 1000);
+  const window = Math.max(1, Math.floor(input.windowSeconds));
+  const start = now - (now % window);
+  return {
+    bucket: `account:${input.action}:${input.ownerSub}:${start}`,
+    endsAt: start + window,
+    retryAfterSeconds: Math.max(1, start + window - now),
+  };
 }
 
 /** Shared by both stores so their atomic decisions cannot drift apart. */

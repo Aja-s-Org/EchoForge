@@ -4,6 +4,8 @@ import {
   ClaimWebSessionInput,
   ClaimWebSessionResult,
   CreditBalance,
+  AccountAllowanceInput,
+  AccountAllowanceResult,
   CreateWebSessionInput,
   CreateWebSessionJobInput,
   CreateWebSessionJobResult,
@@ -89,6 +91,24 @@ export class DatabaseService {
     return this.jobStore.deleteWebSession(sessionId);
   }
 
+  /**
+   * Count one use of an account allowance (#116). Stores without allowance
+   * counters (Firestore) allow everything.
+   */
+  async takeAccountAllowance(
+    input: AccountAllowanceInput
+  ): Promise<AccountAllowanceResult> {
+    if (!this.jobStore.takeAccountAllowance) {
+      return { allowed: true, bucket: '' };
+    }
+    return this.jobStore.takeAccountAllowance(input);
+  }
+
+  async returnAccountAllowance(bucket: string): Promise<void> {
+    if (!bucket || !this.jobStore.returnAccountAllowance) return;
+    await this.jobStore.returnAccountAllowance(bucket);
+  }
+
   async createWebSessionJob(
     input: CreateWebSessionJobInput,
   ): Promise<CreateWebSessionJobResult> {
@@ -102,6 +122,11 @@ export class DatabaseService {
   /** Current credit balances, in the order asked (#115). */
   async getCreditBalances(ids: string[]): Promise<CreditBalance[]> {
     return this.jobStore.getCreditBalances(ids);
+  }
+
+  /** Delete credit balances, leaving any with an open reservation (#116). */
+  async deleteCreditBalances(ids: string[]): Promise<{ inUse: string[] }> {
+    return this.jobStore.deleteCreditBalances(ids);
   }
 
   /** Give an anonymous session's clones and spent credits to an account (#115). */
