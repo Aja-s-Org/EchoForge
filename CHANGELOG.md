@@ -1,3 +1,13 @@
+## 0.1.0-alpha.18 (2026-12-06)
+
+### 🩹 Fixes
+
+- **ci:** let the AWS deploy replace indexed task definitions ([f10ac4c](https://github.com/Aja-s-Org/EchoForge/commit/f10ac4c))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.17 (2026-12-04)
 
 ### 🩹 Fixes
