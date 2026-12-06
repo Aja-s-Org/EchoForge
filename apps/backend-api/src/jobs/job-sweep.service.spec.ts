@@ -3,7 +3,7 @@ import { InMemoryJobStore } from './in-memory-job-store';
 import { InMemoryCloneJobQueue } from './job-queue';
 import { JobQueueService } from './job-queue.service';
 import { JobSweepService } from './job-sweep.service';
-import { JobFailureCleanup } from './job-failure-cleanup';
+import { JobFailureCleanup, JobFailureCleanupMode } from './job-failure-cleanup';
 import { VoiceJob } from './job-store';
 
 const newJob = {
@@ -185,14 +185,14 @@ describe('JobSweepService', () => {
       return { id, at };
     }
 
-    function harness(store: InMemoryJobStore) {
+    function harness(store: InMemoryJobStore, mode: JobFailureCleanupMode = 'inline') {
       const queue = new InMemoryCloneJobQueue();
       const launcher = { launch: vi.fn(), stopTasks: vi.fn().mockResolvedValue(undefined) };
       const storage = {
         listFiles: vi.fn(async (prefix: string) => [`${prefix}part0.wav`, `${prefix}1765000000000.wav`]),
         deleteFile: vi.fn().mockResolvedValue(undefined),
       };
-      const cleanup = new JobFailureCleanup(launcher, storage);
+      const cleanup = new JobFailureCleanup(launcher, storage, undefined, store, mode);
       const sweep = new JobSweepService(store, new JobQueueService(queue, store), launcher, cleanup);
       return { sweep, launcher, storage };
     }
@@ -240,6 +240,39 @@ describe('JobSweepService', () => {
       // The credit hold is refunded and the slot freed in the same write.
       expect((await store.getCreditBalances(['user:s:d']))[0]?.usedSeconds).toBe(0);
       expect(await store.releaseTerminalSlots()).toBe(0);
+    });
+
+    it('leaves cleanup to the jobs table stream on AWS', async () => {
+      const store = new InMemoryJobStore();
+      const { id, at } = await runningSplit(store);
+      await store.update(id, { partHeartbeats: { '0': at(5), '1': at(120), '2': at(15) } });
+      const { sweep, launcher, storage } = harness(store, 'stream');
+
+      expect((await sweep.run()).failedStaleParts).toBe(1);
+      expect((await store.get(id))!.status).toBe('failed');
+      // The stream record of this write triggers cleanup, not the sweep.
+      expect(launcher.stopTasks).not.toHaveBeenCalled();
+      expect(storage.deleteFile).not.toHaveBeenCalled();
+    });
+
+    it('does not fail a job whose parts claim just after the lease', async () => {
+      const store = new InMemoryJobStore();
+      const { id } = await runningSplit(store);
+      const now = Date.now();
+      const seconds = (value: number) => new Date(now - value * 1000).toISOString();
+      // Lease ended 40 s ago, part 0 claimed 20 s later, part 1 20 s after
+      // that (now), part 2 not yet: still inside the grace from part 0's claim.
+      await store.update(id, {
+        leaseUntil: new Date(now - 40_000),
+        partClaims: { '0': seconds(20), '1': seconds(0) },
+        partHeartbeats: { '0': seconds(20), '1': seconds(0) },
+        partOutputs: undefined,
+      });
+      const { sweep, launcher } = harness(store);
+
+      expect((await sweep.run()).failedUnclaimedParts).toBe(0);
+      expect((await store.get(id))!.status).toBe('generating');
+      expect(launcher.stopTasks).not.toHaveBeenCalled();
     });
 
     it('fails the job when a part never claims within the lease', async () => {

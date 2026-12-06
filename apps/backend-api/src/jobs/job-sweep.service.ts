@@ -3,13 +3,13 @@ import { JobQueueService } from './job-queue.service';
 import { JOB_STORE } from './job-store.factory';
 import { JobStore, VoiceJob } from './job-store';
 import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from './job-launcher';
-import { JobFailureCleanup } from './job-failure-cleanup';
+import { JobFailureCleanup, JobFailureHook } from './job-failure-cleanup';
 import {
   DEFAULT_HARD_LIMIT_FACTOR,
   DEFAULT_HARD_LIMIT_MARGIN_MS,
   DEFAULT_MAX_RUNTIME_MS,
-  DEFAULT_PART_HEARTBEAT_TIMEOUT_MS,
   StuckJobLimits,
+  partHeartbeatTimeout,
   stuckJob,
 } from './job-health';
 
@@ -38,7 +38,12 @@ const DEFAULT_REPUBLISH_AFTER_MS = 30 * 60 * 1000;
 @Injectable()
 export class JobSweepService {
   private readonly logger = new Logger(JobSweepService.name);
-  private readonly cleanup: JobFailureCleanup;
+  /**
+   * After the sweep fails a job (#132): cleans up at once where there is no
+   * jobs table stream, and does nothing on AWS, where the stream does it.
+   */
+  private readonly failureHook: JobFailureHook;
+  private partTimeoutWarning: string | undefined;
 
   constructor(
     @Inject(JOB_STORE) private readonly store: JobStore,
@@ -48,7 +53,9 @@ export class JobSweepService {
     private readonly launcher?: VoiceJobLauncher,
     @Optional() cleanup?: JobFailureCleanup
   ) {
-    this.cleanup = cleanup ?? new JobFailureCleanup(launcher);
+    this.failureHook = (cleanup ?? new JobFailureCleanup(launcher)).hook;
+    // Warn at start-up about a part heartbeat timeout under 2.5 worker beats.
+    this.warnAboutPartTimeout();
   }
 
   async run(): Promise<SweepSummary> {
@@ -72,7 +79,7 @@ export class JobSweepService {
       ) {
         failedStaleRunning += 1;
         failed.add(job.id);
-        await this.cleanup.afterFailure(job);
+        await this.failureHook.jobFailed(job);
       }
     }
 
@@ -95,7 +102,7 @@ export class JobSweepService {
         stuckCounts[stuck.kind] += 1;
         failed.add(job.id);
         this.logger.warn(`Failed job ${job.id}: ${stuck.error}`);
-        await this.cleanup.afterFailure(job);
+        await this.failureHook.jobFailed(job);
       }
     }
 
@@ -220,10 +227,7 @@ export class JobSweepService {
   private get stuckJobLimits(): StuckJobLimits {
     const deadlineSeconds = positiveEnv('VOICE_JOB_DEADLINE_SECONDS', 0);
     return {
-      partHeartbeatTimeoutMs: positiveEnv(
-        'VOICE_JOB_PART_HEARTBEAT_TIMEOUT_MS',
-        DEFAULT_PART_HEARTBEAT_TIMEOUT_MS
-      ),
+      partHeartbeatTimeoutMs: this.warnAboutPartTimeout(),
       hardLimitFactor: DEFAULT_HARD_LIMIT_FACTOR,
       hardLimitMarginMs:
         positiveEnv('VOICE_JOB_HARD_LIMIT_MARGIN_SECONDS', DEFAULT_HARD_LIMIT_MARGIN_MS / 1000) *
@@ -234,6 +238,16 @@ export class JobSweepService {
           deadlineSeconds > 0 ? deadlineSeconds : DEFAULT_MAX_RUNTIME_MS / 1000
         ) * 1000,
     };
+  }
+
+  /** The part heartbeat timeout; logs a too-short setting once per value. */
+  private warnAboutPartTimeout(): number {
+    const { timeoutMs, warning } = partHeartbeatTimeout();
+    if (warning && warning !== this.partTimeoutWarning) {
+      this.partTimeoutWarning = warning;
+      this.logger.warn(warning);
+    }
+    return timeoutMs;
   }
 
   private get republishAfterMs(): number {

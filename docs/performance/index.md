@@ -70,22 +70,40 @@ API-key (service and admin) callers also get `parts` with each part's stage and 
 
 ### When a part fails
 
-A clone never sits "in progress" after it broke (#132). Whatever fails it, the same write frees its concurrency slots and refunds its credits, and the API then stops every ECS task the job still has (`StopTask` on the task ARNs in `metadata.ecsLaunch`) and deletes its files: each `voice_results/<job>-part<i>.wav` and anything else under `voice_results/<job>-`, such as a partial joined result. The 1-day S3 lifecycle rule stays as the backstop.
+A clone never sits "in progress" after it broke (#132). Whatever fails it, the job record moves to `failed`, and that transition triggers cleanup: the API stops every ECS task the job still has (`StopTask` on the task ARNs in `metadata.ecsLaunch`) and deletes its files, each `voice_results/<job>-part<i>.wav` and anything else under `voice_results/<job>-`, such as a partial joined result. The 1-day S3 lifecycle rule stays as the backstop.
 
-| What happens                                         | Who notices                                                     | Shows **Failed** within              |
-| ---------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------ |
-| A part raises an error                               | The part publishes `failed`; the event handler fails the job    | seconds; siblings stop within ~1 min |
-| A part's task dies silently (OOM, Spot or host loss) | The sweep: that part's `partHeartbeats.<i>` is over 75 s old    | about 2 min                          |
-| A part never claims its slot                         | The sweep: no `partClaims.<i>` when the dispatch lease runs out | the lease (10 min after dispatch)    |
-| Every task dies                                      | The sweep: the job's `heartbeatAt` is over 3 min old            | about 4 min                          |
-| The clone hangs                                      | The sweep: running past estimate × 2 + 10 min                   | that limit, at most 3 h              |
+**Cleanup is event driven.** On AWS the jobs table has a DynamoDB Stream, and a filtered event source mapping invokes the API Lambda only for records whose new image has `status = failed` and whose old image did not. Every route to `failed` writes the table, so every route triggers cleanup exactly once, plus harmless retries:
 
-- **Per-part heartbeats.** Each part's worker writes `partHeartbeats.<i>` (and the job's `heartbeatAt`) every 30 seconds. The every-minute sweep lists every running job from the DynamoDB `status-index` and fails it if any unfinished part (no `partOutputs.<i>` yet) is stale, measured from its claim if it never beat. Jobs from a worker that writes no part heartbeats fall back to the job heartbeat.
-- **Running parts stop themselves.** Each heartbeat returns the job, and between chunks the worker reads the job's status again (DynamoDB `GetItem`, at most every 10 seconds, `VOICE_JOB_STATUS_CHECK_SECONDS`). Once the job is `failed`, the part stops at the next chunk boundary, drops the chunks it hasn't started, uploads nothing and publishes nothing. So a missed `StopTask` still ends quickly, with no new permission.
+```text
+event handler (part published `failed`) ─┐
+sweep (stale part, unclaimed part, limit) ┼─► jobs table: status → failed ─► stream ─► API Lambda
+worker fallback (couldn't publish)       ─┘                                             │
+                                                         stop the job's ECS tasks ◄──────┤
+                                                 delete voice_results/<job>-* ◄──────────┤
+                                     free a slot the worker's own write left ◄───────────┘
+```
+
+- The API's own failure writes free the slot and refund the credits in the same transaction. A worker's fallback write can't, so the stream handler frees a leftover slot; the every-minute sweep settles its credits.
+- The handler re-reads the job, and skips one that is no longer `failed`. Every step is idempotent, so a redelivered record is harmless. Errors are logged; a record is reported for a retry (up to 3, for at most an hour, with the batch bisected) only when the job couldn't be read, a task couldn't be stopped or the slot couldn't be freed. A file that can't be deleted isn't worth a retry: the lifecycle rule removes it.
+- Locally, in tests and on the shelved Google Cloud path there is no stream (`JOB_FAILURE_CLEANUP` is unset, so `inline`): the event handler and the sweep run the same cleanup straight after their own write. Locally every route to `failed` is one of the API's own writes, because the local launcher sends its events through the API. Lambda sets `JOB_FAILURE_CLEANUP=stream`, so those paths do nothing more there.
+- **Late uploads.** A worker reads the job right before each upload (its part file, the joined result, or a single task's result) and skips it for a failed job. It reads the job again right after the upload, and deletes what it just wrote if the job failed meanwhile. Cleanup lists the job's files only after the job is marked failed, so either the object existed when cleanup listed (and cleanup deletes it), or the failure was already written when the worker re-read (and the worker deletes it). An object survives only if that re-read or the delete itself fails; the lifecycle rule removes it within a day.
+
+| What happens                                         | Who notices                                                                                             | Shows **Failed** within              |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| A part raises an error                               | The part publishes `failed`; the event handler fails the job                                            | seconds; siblings stop within ~1 min |
+| A part's task dies silently (OOM, Spot or host loss) | The sweep: that part's `partHeartbeats.<i>` is over 75 s old                                            | about 2 min                          |
+| A part never claims its slot                         | The sweep: no `partClaims.<i>` by the later of the dispatch lease and 75 s after the first part's claim | the lease (10 min after dispatch)    |
+| Every task dies                                      | The sweep: the job's `heartbeatAt` is over 3 min old                                                    | about 4 min                          |
+| The clone hangs                                      | The sweep: running past estimate × 2 + 10 min                                                           | that limit, at most 3 h              |
+
+- **Per-part heartbeats.** Each part's worker writes `partHeartbeats.<i>` when it claims its part, then (with the job's `heartbeatAt`) every `VOICE_JOB_HEARTBEAT_SECONDS` (30). The every-minute sweep lists running jobs from the DynamoDB `status-index` (at most `VOICE_JOB_SWEEP_ACTIVE_LIMIT`, 500, with a warning past that) and fails one if any unfinished part (no `partOutputs.<i>` yet) is stale, measured from its claim if it never beat. Because the claim writes the first heartbeat, every split job a current worker claimed is judged per part from its first claim; only a job no current worker ever claimed (no `partHeartbeats` at all, such as one in flight during a deploy) falls back to the job heartbeat. A beat that loses every write race with its sibling parts logs a warning.
+- **Late claims.** A part must claim by the end of the dispatch lease, or within one part heartbeat timeout of the first part's claim if that is later, so a part starting seconds after a sibling that itself claimed late doesn't fail the job.
+- **Running parts stop themselves.** Each heartbeat returns the job, and between chunks the worker reads the job's status again (DynamoDB `GetItem`, at most every 10 seconds, `VOICE_JOB_STATUS_CHECK_SECONDS`). Once the job is `failed`, the part stops at the next chunk boundary, drops the chunks it hasn't started, uploads nothing and publishes nothing. So a missed `StopTask` still ends quickly. This check is the backstop to the stream.
+- **A failed job stays failed.** The worker's fallback terminal write (used only when it can't publish the event) is conditional on the job not being `completed` or `failed` already, so it can never flip one into the other.
 - **Hard upper limit.** Any running clone, split or not, CPU or GPU, still unfinished at `startedAt` + estimate × 2 + `VOICE_JOB_HARD_LIMIT_MARGIN_SECONDS` (600) fails. The limit is capped by `VOICE_JOB_MAX_RUNTIME_SECONDS`, else the worker deadline, else 3 hours, because ECS tasks have no timeout of their own.
 - **The GPU path** follows the same rules once a GPU task has claimed its job; before that, the [CPU fallback](/deploy/gpu) applies.
 
-The API's tuning variables are `VOICE_JOB_PART_HEARTBEAT_TIMEOUT_MS` (75000), `VOICE_JOB_HEARTBEAT_TIMEOUT_MS` (180000), `VOICE_JOB_HARD_LIMIT_MARGIN_SECONDS` and `VOICE_JOB_MAX_RUNTIME_SECONDS`. None of this adds an AWS service or permission: the worker already reads its job, and the API already has `ecs:StopTask`, `s3:ListBucket` and `s3:DeleteObject` on `voice_results/*`.
+The API's tuning variables are `VOICE_JOB_PART_HEARTBEAT_TIMEOUT_MS` (2.5 × `VOICE_JOB_HEARTBEAT_SECONDS`, so 75000), `VOICE_JOB_HEARTBEAT_TIMEOUT_MS` (180000), `VOICE_JOB_HARD_LIMIT_MARGIN_SECONDS`, `VOICE_JOB_MAX_RUNTIME_SECONDS` and `VOICE_JOB_SWEEP_ACTIVE_LIMIT`. The infrastructure for this is the jobs table stream, its event source mapping on the API Lambda and the stream read permissions (see [AWS deploy](/deploy/aws)), plus `s3:DeleteObject` on `voice_results/*` for the worker, so it can remove its own late uploads. The stream is free, and the filter means the Lambda runs only once per failed clone.
 
 **What it costs:** generation time is the same, but each extra part pays the start-up again (about 210 seconds). Each part's estimate allows for parts up to 15% longer than average, because parts end at sentence boundaries.
 

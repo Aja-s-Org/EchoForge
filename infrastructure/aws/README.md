@@ -214,7 +214,7 @@ cd apps/voice-inference && PYTHONPATH=src python3 -m pytest
 
 The API launches one Fargate task per clone part with `RunTask`, passing `JOB_ID` and `PART_INDEX` in container overrides. ECS has no Cloud Run-style task index, so `PART_INDEX` is explicit and the worker falls back to `CLOUD_RUN_TASK_INDEX` for GCP. Before the first `RunTask`, the API writes an `ecsLaunch` gate to the job metadata; workers wait for it to become `ready` before claiming, and exit if it becomes `aborted`. If a later `RunTask` fails or returns no task ARN, the API marks the gate aborted and stops any tasks already started.
 
-The CPU task definition is 4 vCPU / 16 GiB with 30 GiB ephemeral storage and `TORCH_NUM_THREADS=4`, sized for the model copy and CPU inference. The task role has the same scoped storage, DynamoDB and queue permissions as the GCP worker service account. The sweep marks stale/expired jobs failed or requeued and calls `StopTask` for task ARNs recorded in job metadata, because ECS has no task timeout. Model copy vs Mountpoint-for-S3 startup tradeoff is tracked in #81.
+The CPU task definition is 4 vCPU / 16 GiB with 30 GiB ephemeral storage and `TORCH_NUM_THREADS=4`, sized for the model copy and CPU inference. The task role has the same scoped storage, DynamoDB and queue permissions as the GCP worker service account. The sweep marks stale/expired jobs failed or requeued; `StopTask` for the task ARNs recorded in job metadata comes from the requeue path and, for failed jobs, from the [failure cleanup stream](#failure-cleanup-stream), because ECS has no task timeout. Model copy vs Mountpoint-for-S3 startup tradeoff is tracked in #81.
 
 Set `voice_inference_image_tag` and `backend_api_image_tag` to pushed `v*` release image tags before applying Terraform (ECR repositories are immutable, so `:latest` is not usable). The API Lambda (#78) is configured with these ECS/queue/DynamoDB/storage env vars by Terraform and has `ecs_api_policy_arn` attached.
 
@@ -257,7 +257,16 @@ task and capacity provider; CPU remains available.
 
 ## API Lambda
 
-The backend API runs as a single Node.js Lambda behind a Function URL (HTTPS, scales to zero). The same function handles HTTP requests, SQS clone-jobs/job-events through event source mappings (`ReportBatchItemFailures`), and the EventBridge sweep. `/internal/*` HTTP routes return 404 on AWS; queue/schedule invocations go directly to the Lambda handler.
+The backend API runs as a single Node.js Lambda behind a Function URL (HTTPS, scales to zero). The same function handles HTTP requests, SQS clone-jobs/job-events through event source mappings (`ReportBatchItemFailures`), the jobs table stream's failed jobs, and the EventBridge sweep. `/internal/*` HTTP routes return 404 on AWS; queue/schedule invocations go directly to the Lambda handler.
+
+### Failure cleanup stream
+
+Every route to a failed clone (a part's `failed` event, the sweep, or a worker's fallback write when it can't publish) ends in a write that moves the job item's `status` to `failed`. The `voice_jobs` table has a DynamoDB Stream (`NEW_AND_OLD_IMAGES`), and `aws_lambda_event_source_mapping.job_failures` feeds it to the API Lambda with a filter that passes only `MODIFY` records whose new image is `failed` and whose old image was not. The Lambda then stops the job's ECS tasks, deletes `voice_results/<job>-*` and frees a slot a worker's own write left behind (#132, see [When a part fails](../../docs/performance/index.md#when-a-part-fails)). `JOB_FAILURE_CLEANUP=stream` tells the API not to clean up inline as well.
+
+- **In place.** Turning the stream on is an `UpdateTable` (StreamSpecification), so the plan shows the table `updated in-place`, not replaced; the deploy's replacement guard would refuse a replacement anyway.
+- **Mapping.** Starting position `LATEST`, batch size 5, no batching window, `bisect_batch_on_function_error`, 3 retries and a 1-hour maximum record age, with `ReportBatchItemFailures`. Cleanup is idempotent, so retries are harmless; a record is reported for a retry only when a task couldn't be stopped, the job couldn't be read or the slot couldn't be freed.
+- **IAM.** The API role gets `dynamodb:DescribeStream`, `GetRecords` and `GetShardIterator` on this table's stream ARN, and `ListStreams` (which has no resource scope). The worker role gets `s3:DeleteObject` on `voice_results/*`, so a worker that finds its job failed right after an upload deletes what it wrote.
+- **Cost.** Streams themselves are free, Lambda reads of them are free, and filtered-out records aren't billed, so the Lambda runs once per failed clone.
 
 Secrets are managed in Secrets Manager: `web-session-signing-key` and `api-keys` have Terraform-managed initial versions (sensitive outputs/state, like GCP), and `turnstile-secret-key` is created empty for out-of-band rotation. To turn on Turnstile, add a version with `aws secretsmanager put-secret-value --secret-id echoforge/turnstile-secret-key --secret-string file://turnstile.txt` (a file keeps the key out of shell history); the API reads it on its next cold start, with no Terraform change. With `web_session_require_turnstile=true` (default), web sessions are refused until configured.
 

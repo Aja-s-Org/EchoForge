@@ -101,6 +101,16 @@ resource "aws_dynamodb_table" "voice_jobs" {
     enabled        = true
   }
 
+  # Event-driven failure cleanup (#132): every write that moves a job to
+  # `failed` (the API's event handler or sweep, or a worker's own fallback
+  # write) lands on this stream, and the API Lambda's filtered event source
+  # mapping in lambda.tf stops the job's tasks and deletes its files. Turning
+  # a stream on is an in-place UpdateTable (StreamSpecification), not a
+  # replacement; the stream itself costs nothing, and the Lambda's reads of
+  # it are free.
+  stream_enabled   = true
+  stream_view_type = "NEW_AND_OLD_IMAGES"
+
   point_in_time_recovery {
     enabled = true
   }
@@ -164,6 +174,24 @@ data "aws_iam_policy_document" "dynamodb_api" {
       aws_dynamodb_table.voice_jobs.arn,
       "${aws_dynamodb_table.voice_jobs.arn}/index/*",
     ]
+  }
+
+  # The jobs table stream's event source mapping polls with the API role
+  # (#132). ListStreams has no resource scope.
+  statement {
+    sid = "JobsTableStream"
+    actions = [
+      "dynamodb:DescribeStream",
+      "dynamodb:GetRecords",
+      "dynamodb:GetShardIterator",
+    ]
+    resources = [aws_dynamodb_table.voice_jobs.stream_arn]
+  }
+
+  statement {
+    sid       = "ListStreams"
+    actions   = ["dynamodb:ListStreams"]
+    resources = ["*"]
   }
 
   statement {

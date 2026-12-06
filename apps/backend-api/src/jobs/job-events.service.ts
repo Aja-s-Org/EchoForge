@@ -17,10 +17,11 @@ export type JobFailedListener = (job: VoiceJob) => Promise<void>;
  * local/in-memory pipeline on exactly the same code path as GCP.
  *
  * Any failure fails the whole job at once (#132): when an event (from any
- * part) moves a job to `failed`, the listeners stop the job's other tasks and
- * delete its files before `handle` returns, so a Lambda invocation does not
- * freeze with the cleanup half done. The store write itself has already
- * freed the slot and refunded the credits.
+ * part) moves a job to `failed`, the store write frees the slot and refunds
+ * the credits, and the listeners run before `handle` returns, so a Lambda
+ * invocation does not freeze half done. JobFailureCleanup's hook is the
+ * listener: it cleans up at once where there is no jobs table stream, and
+ * does nothing on AWS, where the stream triggers cleanup.
  */
 @Injectable()
 export class JobEventsService implements JobEventHandler {
@@ -31,7 +32,7 @@ export class JobEventsService implements JobEventHandler {
 
   /**
    * Register work to run after an event fails a job. JobFailureCleanup
-   * registers itself; it can't be injected here because the local launcher
+   * registers its hook; it can't be injected here because the local launcher
    * it uses depends on this handler.
    */
   onJobFailed(listener: JobFailedListener): void {
@@ -48,8 +49,7 @@ export class JobEventsService implements JobEventHandler {
     if (result.outcome === 'applied' && result.job?.status === 'failed') {
       const job = result.job;
       this.logger.warn(
-        `Job ${job.id} failed${event.part !== undefined ? ` in part ${event.part}` : ''}; ` +
-          'stopping its tasks and deleting its files'
+        `Job ${job.id} failed${event.part !== undefined ? ` in part ${event.part}` : ''}`
       );
       for (const listener of this.failedListeners) {
         try {

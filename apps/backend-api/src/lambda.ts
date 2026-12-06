@@ -12,6 +12,11 @@ import { AppModule } from './app/app.module';
 import { getTrustProxyHops } from './config/trust-proxy.config';
 import { JobDispatcherService } from './jobs/job-dispatcher.service';
 import { JobEventsService } from './jobs/job-events.service';
+import { JobFailureCleanup } from './jobs/job-failure-cleanup';
+import {
+  isDynamoDbStreamEvent,
+  JobFailureStreamHandler,
+} from './jobs/job-failure-stream';
 import { JobSweepService } from './jobs/job-sweep.service';
 import {
   isSqsEvent,
@@ -21,10 +26,16 @@ import {
 
 /**
  * Lambda handler for AWS (#75/#78): SQS clone-jobs/job-events, EventBridge
- * sweep, and HTTP requests via Function URL / API Gateway HTTP API.
+ * sweep, the jobs table stream's failed jobs (#132), and HTTP requests via Function URL / API Gateway HTTP API.
  * A single Nest app is created once per execution environment and reused.
  */
-let runtime: Promise<{ http: Handler; queue: QueueEventHandler }> | undefined;
+interface Runtime {
+  http: Handler;
+  queue: QueueEventHandler;
+  failures: JobFailureStreamHandler;
+}
+
+let runtime: Promise<Runtime> | undefined;
 let secretsLoaded: Promise<void> | undefined;
 let secretsClient: SecretsManagerClient | undefined;
 
@@ -82,10 +93,7 @@ async function loadSecretsFromManager(): Promise<void> {
   );
 }
 
-async function createRuntime(): Promise<{
-  http: Handler;
-  queue: QueueEventHandler;
-}> {
+async function createRuntime(): Promise<Runtime> {
   secretsLoaded ??= loadSecretsFromManager().catch((error) => {
     secretsLoaded = undefined;
     throw error;
@@ -110,6 +118,7 @@ async function createRuntime(): Promise<{
       handleEvent: (event) => events.handle(event),
       sweep: () => sweep.run(),
     }),
+    failures: new JobFailureStreamHandler(app.get(JobFailureCleanup)),
   };
 }
 
@@ -139,7 +148,11 @@ export async function handler(
     runtime = undefined;
     throw error;
   });
-  const { http, queue } = await runtime;
+  const { http, queue, failures } = await runtime;
+
+  if (isDynamoDbStreamEvent(event)) {
+    return failures.handle(event);
+  }
 
   if (isSqsEvent(event) || isSweepEvent(event)) {
     return queue.handle(event);
