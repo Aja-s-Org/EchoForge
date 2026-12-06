@@ -32,6 +32,8 @@ export interface CloneRequest {
   voiceSampleFile: string;
   transcription: string;
   language?: string;
+  /** The ticked voice-consent box (#119); admins send none. */
+  voiceConsent?: { accepted: true; version: string };
 }
 
 export interface CloneAccepted {

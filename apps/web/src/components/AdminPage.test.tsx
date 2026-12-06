@@ -287,6 +287,28 @@ describe('admin page (#117)', () => {
     expect(await screen.findByText(`Signed-in user ${USER_SUB}`)).toBeTruthy();
     expect(screen.getByText('1,234 characters')).toBeTruthy();
     expect(screen.getByText('2 min reserved, 1.5 min charged')).toBeTruthy();
+    expect(screen.getByText(/Not recorded/)).toBeTruthy();
+  });
+
+  it('shows the voice-consent record on a clone (#119)', async () => {
+    const consented = {
+      ...CLONE,
+      voiceConsent: {
+        version: 'consent-v1',
+        acceptedAt: '2026-12-05T10:00:00.000Z',
+        ownerSub: USER_SUB,
+        webSessionId: 'b'.repeat(32),
+        ipHash: 'c'.repeat(64),
+      },
+    };
+    setup(
+      (url) => (url === `/api/voice/admin/clones/${JOB_ID}` ? json(200, consented) : undefined),
+      { hash: `#/admin/clones/${JOB_ID}` }
+    );
+
+    const consent = await screen.findByText(/consent-v1, /);
+    expect(consent.textContent).toContain(`by user ${USER_SUB}`);
+    expect(consent.textContent).toContain(`IP hash ${'c'.repeat(16)}…`);
   });
 
   it('explains a refused call', async () => {

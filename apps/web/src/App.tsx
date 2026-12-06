@@ -144,6 +144,7 @@ export function App() {
               draft={draft}
               credits={credits}
               signedIn={Boolean(accountSub)}
+              admin={account?.user.admin === true}
               onCreditsChanged={() => void refreshCredits()}
               onStarted={() =>
                 document.getElementById('files-title')?.scrollIntoView?.({ behavior: 'smooth' })

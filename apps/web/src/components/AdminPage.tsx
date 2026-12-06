@@ -648,6 +648,33 @@ function CloneDetailView({ jobId }: { jobId: string }) {
               <dd>{data.error}</dd>
             </>
           )}
+          <dt>Voice consent</dt>
+          <dd>
+            {data.voiceConsent ? (
+              <>
+                {data.voiceConsent.version}, {formatDate(data.voiceConsent.acceptedAt)}
+                {data.voiceConsent.ownerSub
+                  ? ` by user ${data.voiceConsent.ownerSub}`
+                  : ' by an anonymous session'}
+                {data.voiceConsent.webSessionId && (
+                  <span className="small muted mono">
+                    {' '}
+                    · session {shortId(data.voiceConsent.webSessionId)}
+                  </span>
+                )}
+                {data.voiceConsent.ipHash && (
+                  <span className="small muted mono">
+                    {' '}
+                    · IP hash {data.voiceConsent.ipHash.slice(0, 16)}…
+                  </span>
+                )}
+              </>
+            ) : data.scope === 'service' ? (
+              'Not required: API key (the key holder is responsible)'
+            ) : (
+              'Not recorded (admin clone, or made before consent was required)'
+            )}
+          </dd>
         </dl>
       )}
     </section>

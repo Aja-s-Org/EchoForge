@@ -514,6 +514,26 @@ button {
   color: var(--text);
   font: inherit;
 }
+/* Voice-consent attestation on the clone form (#119). */
+.consent-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.consent-check input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--teal);
+  cursor: pointer;
+}
+.consent-check input:disabled,
+.consent-check input:disabled + span { cursor: default; }
 .submit-row { gap: 16px; padding-top: 4px; }
 .form-status {
   flex: 1 1 240px;
