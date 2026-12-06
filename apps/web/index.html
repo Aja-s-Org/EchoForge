@@ -5,6 +5,26 @@
     <title>EchoForge · clone a voice</title>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#0B1114" />
+    <script>
+      // Theme before the first paint (#116), so light mode never flashes
+      // dark. ThemeService (src/state/theme.ts) takes over from here and
+      // uses the same key, values and colours.
+      (function () {
+        var dark = true;
+        try {
+          var stored = localStorage.getItem('echoforge.theme');
+          if (stored === 'light') dark = false;
+          else if (stored !== 'dark' && window.matchMedia) {
+            dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          }
+        } catch (e) {}
+        var theme = dark ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', theme);
+        document.documentElement.style.colorScheme = theme;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', dark ? '#0B1114' : '#F5F8F9');
+      })();
+    </script>
     <meta name="description" content="Clone a voice from a short recording and have it read your script." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />

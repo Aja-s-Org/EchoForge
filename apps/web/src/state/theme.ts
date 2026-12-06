@@ -36,6 +36,12 @@ export class ThemeService {
   private readonly media = darkQuery();
   /** Last theme seen in the account's token, so only changes are applied. */
   private accountTheme: string | undefined;
+  /** The newest choice waiting to be saved to the account. */
+  private queuedSave: ThemePreference | undefined;
+  /** The value most recently sent to the account. */
+  private sentTheme: ThemePreference | undefined;
+  /** Set while account saves run, one at a time. */
+  private saving: Promise<void> | undefined;
 
   constructor() {
     this.preference = readStored();
@@ -80,10 +86,49 @@ export class ThemeService {
       const theme = accounts.getSnapshot()?.user.theme;
       if (theme === this.accountTheme) return;
       this.accountTheme = theme;
+      // While this page saves a theme, a token may still carry an older one;
+      // and the value just sent is this page's own choice coming back.
+      if (this.saving || theme === this.sentTheme) return;
       if (isThemePreference(theme) && theme !== this.preference) {
         this.set(theme);
       }
     });
+  }
+
+  /**
+   * Saves a choice to the account with `save`, one request at a time (#116).
+   * Choices made while a save is running replace each other, and only the
+   * newest is sent next, so quick changes (arrow keys through the options)
+   * always leave the account on the last one. Resolves when the account has
+   * the newest choice; rejects if that last save failed.
+   */
+  saveToAccount(
+    preference: ThemePreference,
+    save: (preference: ThemePreference) => Promise<void>
+  ): Promise<void> {
+    this.queuedSave = preference;
+    this.saving ??= this.runSaves(save).finally(() => {
+      this.saving = undefined;
+    });
+    return this.saving;
+  }
+
+  private async runSaves(
+    save: (preference: ThemePreference) => Promise<void>
+  ): Promise<void> {
+    let failure: { error: unknown } | undefined;
+    while (this.queuedSave !== undefined) {
+      const next = this.queuedSave;
+      this.queuedSave = undefined;
+      this.sentTheme = next;
+      try {
+        await save(next);
+        failure = undefined;
+      } catch (error) {
+        failure = { error };
+      }
+    }
+    if (failure) throw failure.error;
   }
 
   private readonly onSystemChange = (): void => {
