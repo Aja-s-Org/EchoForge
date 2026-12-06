@@ -43,13 +43,12 @@ export const CloneVoiceSchema = z.object({
       message: 'speed must be between 0.5 and 2.0',
     }),
 
-  // Required for web clones by anonymous and signed-in users (#119); the
-  // controller checks it so a missing, false or old one gets its own code.
+  // Required for web clones by anonymous and signed-in users (#119). Any shape
+  // passes here: the controller classifies it (voiceConsentProblem), so a
+  // malformed one gets VoiceConsentRequired/Outdated with currentVersion, not
+  // a generic 400, and admins and API-key clients can ignore it entirely.
   voiceConsent: z
-    .object({
-      accepted: z.boolean(),
-      version: z.string().max(64, 'voiceConsent.version must be 64 characters or fewer'),
-    })
+    .unknown()
     .optional()
     .describe('The voice-consent attestation the user ticked: { accepted: true, version }.'),
 });

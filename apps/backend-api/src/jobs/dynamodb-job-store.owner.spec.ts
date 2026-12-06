@@ -221,6 +221,34 @@ describe('DynamoDBJobStore clone history (scripted client)', () => {
     expect(page.jobs[0]!.voiceConsent).toEqual(voiceConsent);
   });
 
+  it('writes the voice-consent exemption marker and reads it back (#119)', async () => {
+    const { client, sent } = fakeClient((entry) =>
+      entry.name === QueryCommand.name
+        ? {
+            Items: [
+              {
+                ...item('a'.repeat(32), 'sub-root', '2026-12-01T11:00:00.000Z'),
+                voiceConsentExempt: 'admin',
+              },
+            ],
+          }
+        : {}
+    );
+    const store = new DynamoDBJobStore({ client, tableName: 'jobs' });
+
+    await store.create({
+      voiceSampleFile: 'uploads/a.wav',
+      transcription: 'Hi',
+      ownerSub: 'sub-root',
+      voiceConsentExempt: 'admin',
+    });
+    const put = sent.find((entry) => entry.name === PutCommand.name)!;
+    expect((put.input['Item'] as Record<string, unknown>)['voiceConsentExempt']).toBe('admin');
+
+    const page = await store.listOwnerJobs('sub-root', { limit: 1 });
+    expect(page.jobs[0]!.voiceConsentExempt).toBe('admin');
+  });
+
   describe('deleteOwnedJob', () => {
     function storeWith(stored: Record<string, unknown> | undefined) {
       const { client, sent } = fakeClient((entry) =>

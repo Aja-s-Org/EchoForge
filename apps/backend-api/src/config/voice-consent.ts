@@ -40,15 +40,30 @@ export interface VoiceConsentRecord {
   ipHash?: string;
 }
 
+/**
+ * Why a clone was allowed without the attestation, stored on its job as
+ * `voiceConsentExempt` so the admin page can tell an exempt clone from one
+ * made before consent was recorded.
+ */
+export type VoiceConsentExemption = 'admin' | 'api-key';
+
 export type VoiceConsentProblem =
   | { code: typeof VOICE_CONSENT_REQUIRED_CODE; message: string }
   | { code: typeof VOICE_CONSENT_OUTDATED_CODE; message: string };
 
-/** Null when the attestation is accepted and current; otherwise why not. */
-export function voiceConsentProblem(
-  consent: Partial<VoiceConsentInput> | undefined,
-): VoiceConsentProblem | null {
-  if (!consent || consent.accepted !== true) {
+/**
+ * Null when the attestation is accepted and current; otherwise why not.
+ * Takes the raw request field, whatever its shape: anything that isn't an
+ * object with `accepted: true` (a string `"true"`, a bare `true`, `null`, an
+ * array) is `VoiceConsentRequired`; a missing, non-string or old `version` is
+ * `VoiceConsentOutdated`.
+ */
+export function voiceConsentProblem(consent: unknown): VoiceConsentProblem | null {
+  const input =
+    typeof consent === 'object' && consent !== null && !Array.isArray(consent)
+      ? (consent as Partial<Record<keyof VoiceConsentInput, unknown>>)
+      : undefined;
+  if (!input || input.accepted !== true) {
     return {
       code: VOICE_CONSENT_REQUIRED_CODE,
       message:
@@ -56,7 +71,7 @@ export function voiceConsentProblem(
         `to clone their voice (voiceConsent: { accepted: true, version: "${VOICE_CONSENT_VERSION}" }).`,
     };
   }
-  if (consent.version !== VOICE_CONSENT_VERSION) {
+  if (typeof input.version !== 'string' || input.version !== VOICE_CONSENT_VERSION) {
     return {
       code: VOICE_CONSENT_OUTDATED_CODE,
       message:

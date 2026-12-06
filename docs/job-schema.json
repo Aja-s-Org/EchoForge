@@ -216,6 +216,11 @@
         }
       }
     },
+    "voiceConsentExempt": {
+      "description": "Set instead of voiceConsent when the API accepted a clone without the attestation (#119): 'admin' for a signed-in admin, 'api-key' for a service API-key client. A job with neither field was made before consent was recorded.",
+      "type": "string",
+      "enum": ["admin", "api-key"]
+    },
     "audioDurationMs": {
       "description": "Length of the finished audio in milliseconds, reported by the worker on completed (#115).",
       "type": "integer",
