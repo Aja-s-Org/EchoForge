@@ -186,6 +186,15 @@ data "aws_iam_policy_document" "storage_api" {
     actions   = ["s3:ListBucket"]
     resources = [aws_s3_bucket.samples.arn]
   }
+
+  # Deleting a clone from the history (#118) removes its result and part files,
+  # which the worker writes as voice_results/<job>-<time>.wav and
+  # voice_results/<job>-part<i>.wav. Uploaded samples are left to the lifecycle.
+  statement {
+    sid       = "DeleteResults"
+    actions   = ["s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.samples.arn}/voice_results/*"]
+  }
 }
 
 data "aws_iam_policy_document" "storage_worker" {

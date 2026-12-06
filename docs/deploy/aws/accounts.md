@@ -25,6 +25,8 @@ Outputs: `cognito_user_pool_id` and `cognito_web_client_id`. The client secret i
 
 DynamoDB builds the index in the background after the apply (minutes for a table this size); until it is `ACTIVE`, `GET /api/voice/history` fails. Only jobs with an `ownerSub` enter the index, so anonymous clones add nothing to it. Owned records live 30 days instead of one; at a few hundred bytes to a few KB each, the extra storage is negligible. The API role already has `dynamodb:Query` on `index/*`, and the deploy role's PowerUserAccess covers the table change.
 
+Deleting a clone from the history removes its result files, so the API's `echoforge-storage-api` policy grants `s3:DeleteObject` on the samples bucket's `voice_results/*` (the final audio and the split-clone parts) and nothing else. The API does not delete uploaded voice samples; the bucket's one-day lifecycle rule removes them. Without this permission, deleting any completed clone returns `503`.
+
 ## Checking a deploy
 
 After a release, on the deployed site:
