@@ -7,6 +7,7 @@ import { AdminController } from './admin.controller';
 import { AdminService } from '../admin/admin.service';
 import { AdminUsersService } from '../admin/admin-users.service';
 import { AdminAuthMiddleware } from '../middleware/admin-auth.middleware';
+import { AdminAccessService } from '../auth/admin-access.service';
 import { InternalController } from './internal.controller';
 import { StorageService } from '../services/storage.service';
 import { VoiceService } from '../services/voice.service';
@@ -170,6 +171,7 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
       useFactory: () => new AdminUsersService(),
     },
     AdminService,
+    AdminAccessService,
     AdminAuthMiddleware,
     {
       provide: APP_FILTER,

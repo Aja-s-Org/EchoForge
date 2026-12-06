@@ -25,11 +25,11 @@ function adminRequest(): AuthenticatedRequest {
 }
 
 describe('AdminController (#117)', () => {
-  it('grants whole seconds from minutes and records who granted them', async () => {
+  it('grants minutes as seconds and records who granted them', async () => {
     const admin = { grantCredits: vi.fn().mockResolvedValue({}) };
     const controller = new AdminController(admin as unknown as AdminService);
-    await controller.grantCredits({ sub: SUB }, { minutes: 2.5, note: 'demo' }, adminRequest());
-    expect(admin.grantCredits).toHaveBeenCalledWith(SUB, 150, 'demo', 'account_root');
+    await controller.grantCredits({ sub: SUB }, { minutes: 3, note: 'demo' }, adminRequest());
+    expect(admin.grantCredits).toHaveBeenCalledWith(SUB, 180, 'demo', 'account_root');
   });
 
   it('passes the acting admin to disable, so they cannot disable themselves', async () => {
@@ -74,6 +74,7 @@ describe('admin request validation (#117)', () => {
     [{ minutes: 0 }],
     [{ minutes: -5 }],
     [{ minutes: 1441 }],
+    [{ minutes: 2.5 }],
     [{ minutes: '10' }],
     [{ minutes: 10, note: 'x'.repeat(201) }],
   ])('refuses the grant %j with 400', (body) => {

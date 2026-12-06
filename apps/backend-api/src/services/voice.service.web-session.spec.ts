@@ -89,6 +89,22 @@ describe('VoiceService web sessions', () => {
       );
     });
 
+    it('refuses a clone from a disabled account with 403 AccountDisabled (#117)', async () => {
+      await store.setOwnerDisabled('sub-ada', true);
+      const error = await service
+        .cloneVoice(request, undefined, SID_A, 'sub-ada')
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        code: 'AccountDisabled',
+      });
+      // An admin's exemptions don't help either.
+      await expect(
+        service.cloneVoice(request, undefined, SID_A, 'sub-ada', { admin: true }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(await store.list()).toEqual([]);
+    });
+
     it('keeps anonymous web clones unowned with a one-day record', async () => {
       const result = await service.cloneVoice(request, undefined, SID_A);
       const job = (await store.get(result.jobId))!;

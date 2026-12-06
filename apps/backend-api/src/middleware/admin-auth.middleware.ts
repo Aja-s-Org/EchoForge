@@ -10,11 +10,8 @@ import {
   ACCOUNT_TOKEN_VERIFIER,
   AccountTokenVerifier,
 } from '../auth/cognito-token-verifier';
-import {
-  ADMIN_ACCOUNT_PERMISSIONS,
-  ADMIN_ROLE,
-  isAdmin,
-} from '../auth/admin-role';
+import { ADMIN_ACCOUNT_PERMISSIONS, ADMIN_ROLE } from '../auth/admin-role';
+import { AdminAccessService } from '../auth/admin-access.service';
 
 /**
  * Authentication for `/voice/admin/*` (#117). It accepts what AuthMiddleware
@@ -23,8 +20,11 @@ import {
  * can call these routes.
  *
  * A verified ID token always becomes an `account` caller. Only a member of
- * the `admin` group also gets the `admin` role and the admin permissions, so
- * RolesGuard answers 403 to everyone else. Web-session tokens are JWTs too,
+ * the `admin` group whose account is not disabled (AdminAccessService) also
+ * gets the `admin` role and the admin permissions, so RolesGuard answers 403
+ * to everyone else. Admin accounts get only `voice.monitor`, enough for the
+ * System tab; `/voice/admin/jobs`, which returns raw jobs with their text,
+ * stays for `sk_` service keys. Web-session tokens are JWTs too,
  * but they are not from the user pool, so they fail verification and get 401
  * exactly as before.
  */
@@ -35,7 +35,8 @@ export class AdminAuthMiddleware extends AuthMiddleware {
   constructor(
     @Optional()
     @Inject(ACCOUNT_TOKEN_VERIFIER)
-    private readonly verifier?: AccountTokenVerifier
+    private readonly verifier: AccountTokenVerifier | undefined,
+    private readonly access: AdminAccessService
   ) {
     super();
   }
@@ -51,12 +52,14 @@ export class AdminAuthMiddleware extends AuthMiddleware {
       return;
     }
     return this.verifier.verify(token).then(
-      (claims) => {
+      async (claims) => {
         if (!claims) {
           super.use(req, res, next);
           return;
         }
-        const admin = isAdmin(claims);
+        // The group claim outlives a disable until the token expires, so a
+        // disabled account's marker (#117) takes the admin role away now.
+        const admin = await this.access.isActiveAdmin(claims);
         req.user = {
           id: `account_${claims.sub}`,
           email: claims.email,

@@ -92,7 +92,7 @@ export class AdminController {
   ): Promise<AdminCredits> {
     return this.admin.grantCredits(
       params.sub,
-      Math.round(body.minutes * 60),
+      body.minutes * 60,
       body.note,
       req.user?.id ?? 'unknown'
     );

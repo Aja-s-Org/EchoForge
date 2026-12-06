@@ -146,6 +146,30 @@ export class DatabaseService {
     return this.jobStore.listRecentJobs(limit);
   }
 
+  /** Fail a job only if it is still queued; null when it was not (#117). */
+  async cancelQueuedJob(
+    jobId: string,
+    error: string,
+    now?: Date
+  ): Promise<DatabaseVoiceCloningJob | null> {
+    return this.jobStore.cancelQueuedJob(jobId, error, now);
+  }
+
+  /** Write or delete an account's disabled marker (#117). */
+  async setOwnerDisabled(ownerSub: string, disabled: boolean): Promise<void> {
+    return this.jobStore.setOwnerDisabled(ownerSub, disabled);
+  }
+
+  /** Whether an admin disabled the account (#117), from a consistent read. */
+  async isOwnerDisabled(ownerSub: string): Promise<boolean> {
+    return this.jobStore.isOwnerDisabled(ownerSub);
+  }
+
+  /** Remove one user's per-user usage entries for the listed days (#116). */
+  async deleteUserUsage(ownerSub: string, days: string[]): Promise<void> {
+    return this.jobStore.deleteUserUsage(ownerSub, days);
+  }
+
   /** Give an anonymous session's clones and spent credits to an account (#115). */
   async claimWebSession(
     input: ClaimWebSessionInput,

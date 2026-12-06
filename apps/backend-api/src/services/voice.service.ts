@@ -106,6 +106,9 @@ export interface ResultPlaybackLink {
 /** 403 code: an anonymous visitor asked for a download (#115). */
 export const SIGN_UP_TO_DOWNLOAD_CODE = 'SignUpToDownload';
 
+/** 403 code: an admin disabled the signed-in account (#117). */
+export const ACCOUNT_DISABLED_CODE = 'AccountDisabled';
+
 /**
  * Who may download a finished clone (#115): API-key clients, and a signed-in
  * user for a clone their account owns (started signed in, or claimed at
@@ -349,6 +352,15 @@ export class VoiceService {
         },
         now,
       );
+    }
+
+    if (result.outcome === 'owner-disabled') {
+      // An admin disabled the account (#117); its ID token may still verify.
+      throw new ForbiddenException({
+        statusCode: 403,
+        code: ACCOUNT_DISABLED_CODE,
+        message: 'This account has been disabled. Contact support if you think this is a mistake.',
+      });
     }
 
     if (result.outcome === 'session-claimed') {

@@ -1,10 +1,13 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { DatabaseService } from '../services/database.service';
+import { AdminAccessService } from '../auth/admin-access.service';
 import { AdminUserRecord, AdminUsersService } from './admin-users.service';
 import {
   creditDay,
@@ -19,6 +22,7 @@ import {
 import {
   CreditBalance,
   CreditGrant,
+  GrantLimitError,
   OWNER_JOBS_MAX_LIMIT,
   VoiceJob,
   VoiceJobBackend,
@@ -68,6 +72,11 @@ export interface AdminUserDetail {
   recentClones: AdminClone[];
 }
 
+/**
+ * Usage is settled, charged seconds: what finished clones were charged when
+ * their reservation settled. Reservations still open, granted minutes and
+ * refunded (failed or cancelled) clones are not usage.
+ */
 export interface AdminUsageReport {
   /** Oldest first, one entry per UTC day, today last. */
   days: Array<{ day: string; accountSeconds: number; anonymousSeconds: number }>;
@@ -80,6 +89,11 @@ export const ADMIN_TOP_USERS = 10;
 /** Pages of a disabled user's history checked for queued clones. */
 const CANCEL_SCAN_PAGES = 4;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * The second cancel pass waits this long, inside the request: the API runs
+ * on Lambda, where work after the response is not guaranteed to run.
+ */
+export const DISABLE_RECHECK_MS = 2_000;
 
 export const DISABLED_CANCEL_ERROR =
   'Cancelled: the account was disabled by an administrator';
@@ -91,10 +105,13 @@ export const DISABLED_CANCEL_ERROR =
 @Injectable()
 export class AdminService {
   private readonly logger = new Logger(AdminService.name);
+  /** Wait before the second pass over a disabled user's queued clones. */
+  cancelRecheckMs = DISABLE_RECHECK_MS;
 
   constructor(
     private readonly database: DatabaseService,
-    private readonly users: AdminUsersService
+    private readonly users: AdminUsersService,
+    @Optional() private readonly access?: AdminAccessService
   ) {}
 
   searchUsers(email: string): Promise<AdminUserRecord[]> {
@@ -116,9 +133,22 @@ export class AdminService {
   }
 
   /**
-   * Disable the account and cancel its queued clones: they are marked
-   * failed, which refunds their reserved minutes in the same store write.
-   * Clones already dispatched to a worker finish normally.
+   * Disable the account and cancel its queued clones.
+   *
+   * 1. The store's disabled marker is written first. From then on the store
+   *    refuses new clones owned by the account in the clone's own
+   *    transaction, and the admin checks stop treating it as an admin, even
+   *    though its ID token stays valid for up to 15 minutes.
+   * 2. Cognito disables the account and signs it out everywhere.
+   * 3. Queued clones are failed with `cancelQueuedJob`, which refunds their
+   *    minutes in the same write and only applies while a job is still
+   *    queued. A clone the dispatcher already sent to a worker finishes
+   *    normally.
+   *
+   * The owner index is eventually consistent, so a clone committed just
+   * before the marker could be missing from the first pass. The marker
+   * means no clone can be added after it, so one more pass a moment later
+   * catches those stragglers.
    */
   async disableUser(
     sub: string,
@@ -128,8 +158,21 @@ export class AdminService {
       throw new BadRequestException('You can’t disable your own account');
     }
     await this.users.require(sub);
-    await this.users.disable(sub);
-    const cancelledClones = await this.cancelQueuedClones(sub);
+    await this.database.setOwnerDisabled(sub, true);
+    this.access?.remember(sub, true);
+    try {
+      await this.users.disable(sub);
+    } catch (error) {
+      // Cognito still has the account enabled: don't leave it half-disabled.
+      await this.database.setOwnerDisabled(sub, false);
+      this.access?.remember(sub, false);
+      throw error;
+    }
+    let cancelledClones = await this.cancelQueuedClones(sub);
+    if (this.cancelRecheckMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, this.cancelRecheckMs));
+    }
+    cancelledClones += await this.cancelQueuedClones(sub);
     this.logger.log(
       `Admin ${actorSub ?? 'unknown'} disabled an account; ${cancelledClones} queued clones cancelled`
     );
@@ -142,6 +185,8 @@ export class AdminService {
   ): Promise<{ user: AdminUserRecord }> {
     await this.users.require(sub);
     await this.users.enable(sub);
+    await this.database.setOwnerDisabled(sub, false);
+    this.access?.remember(sub, false);
     this.logger.log(`Admin ${actorSub ?? 'unknown'} enabled an account`);
     return { user: await this.users.require(sub) };
   }
@@ -170,6 +215,9 @@ export class AdminService {
         now,
       });
     } catch (error) {
+      if (error instanceof GrantLimitError) {
+        throw new ConflictException(error.message);
+      }
       throw translateCreditsError(error);
     }
     // The note can hold anything; the log records only that there was one.
@@ -203,13 +251,25 @@ export class AdminService {
     const top = [...perUser.entries()]
       .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
       .slice(0, ADMIN_TOP_USERS);
+    // At most ADMIN_TOP_USERS Cognito lookups. A failed one shows the sub
+    // without an email instead of failing the report.
+    let lookupFailures = 0;
     const topUsers = await Promise.all(
       top.map(async ([sub, seconds]) => {
-        // A deleted account keeps its usage; it just has no email any more.
-        const user = await this.users.get(sub).catch(() => null);
+        // A deleted account keeps no per-user usage (#116), but one deleted
+        // before that, or a failed lookup, just has no email.
+        const user = await this.users.get(sub).catch(() => {
+          lookupFailures += 1;
+          return null;
+        });
         return { sub, ...(user?.email ? { email: user.email } : {}), seconds };
       })
     );
+    if (lookupFailures > 0) {
+      this.logger.warn(
+        `Usage report: ${lookupFailures} of ${top.length} top-user lookups failed; shown without an email`
+      );
+    }
     return {
       days: usage.map(({ day, accountSeconds, anonymousSeconds }) => ({
         day,
@@ -255,15 +315,14 @@ export class AdminService {
         ...(cursor ? { cursor } : {}),
       });
       for (const job of result.jobs) {
+        // The index snapshot may be stale; the store decides, atomically,
+        // whether the job is still queued. Only those are counted.
         if (job.status !== 'queued') continue;
-        // The store re-reads the job; the dispatcher only starts queued jobs,
-        // and the sweep frees a slot held by a job that became terminal.
-        const updated = await this.database.updateJob(job.id, {
-          status: 'failed',
-          error: DISABLED_CANCEL_ERROR,
-          completedAt: new Date(),
-        });
-        if (updated) cancelled += 1;
+        const failed = await this.database.cancelQueuedJob(
+          job.id,
+          DISABLED_CANCEL_ERROR
+        );
+        if (failed) cancelled += 1;
       }
       cursor = result.nextCursor;
       if (!cursor) break;

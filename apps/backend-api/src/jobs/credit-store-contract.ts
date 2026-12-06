@@ -2,9 +2,12 @@ import { expect, it } from 'vitest';
 import {
   CreditAccount,
   CreateWebSessionJobResult,
+  GrantLimitError,
   JobStore,
+  MAX_GRANTS_PER_BALANCE,
   OWNED_VOICE_JOB_TTL_MS,
   VoiceJob,
+  usageBucketOf,
 } from './job-store';
 
 /**
@@ -618,6 +621,120 @@ export function creditStoreContract(makeStore: () => JobStore): void {
         (after?.anonymousSeconds ?? 0) - (before?.anonymousSeconds ?? 0)
       ).toBe(26);
       expect(after?.users[sub]).toBe(40);
+    });
+
+    it('keeps per-user usage for many users across the hash buckets', async () => {
+      const store = makeStore();
+      const subs = Array.from({ length: 40 }, () => newSub());
+      // Each user's bucket differs; together they cover most buckets.
+      expect(new Set(subs.map(usageBucketOf)).size).toBeGreaterThan(8);
+      for (const [index, sub] of subs.entries()) {
+        const job = await created(
+          reserve(store, newSid(), 60, [account(`user:${sub}:d`)], { ownerSub: sub })
+        );
+        await running(store, job.id);
+        await store.applyEvent(
+          event(job.id, 1, 'completed', { durationMs: (index + 1) * 1000 })
+        );
+      }
+      const [usage] = await store.getDailyUsage([today()]);
+      for (const [index, sub] of subs.entries()) {
+        expect(usage?.users[sub]).toBe(index + 1);
+      }
+
+      // Account deletion (#116) removes one user's entry and nobody else's.
+      await store.deleteUserUsage(subs[0]!, [today(), '1999-01-01']);
+      const [after] = await store.getDailyUsage([today()]);
+      expect(after?.users[subs[0]!]).toBeUndefined();
+      expect(after?.users[subs[1]!]).toBe(2);
+      expect(after?.accountSeconds).toBe(usage?.accountSeconds);
+      // A day without usage is not created by the deletion.
+      await expect(store.getDailyUsage(['1999-01-01'])).resolves.toEqual([
+        { day: '1999-01-01', accountSeconds: 0, anonymousSeconds: 0, users: {} },
+      ]);
+    });
+
+    it(`refuses more than ${MAX_GRANTS_PER_BALANCE} grants on one balance`, async () => {
+      const store = makeStore();
+      const id = `user:${newSub()}:d`;
+      for (let index = 0; index < MAX_GRANTS_PER_BALANCE; index += 1) {
+        await store.grantCredits({
+          account: account(id, 900),
+          seconds: 60,
+          grantedBy: 'account_root',
+        });
+      }
+      await expect(
+        store.grantCredits({ account: account(id, 900), seconds: 60, grantedBy: 'account_root' })
+      ).rejects.toBeInstanceOf(GrantLimitError);
+      const [balance] = await store.getCreditBalances([id]);
+      expect(balance?.grantedSeconds).toBe(60 * MAX_GRANTS_PER_BALANCE);
+      expect(balance?.grants).toHaveLength(MAX_GRANTS_PER_BALANCE);
+    });
+
+    it('cancels a queued job, refunding it, but never one already dispatched', async () => {
+      const store = makeStore();
+      const sub = newSub();
+      const id = `user:${sub}:d`;
+      const queued = await created(
+        reserve(store, newSid(), 60, [account(id, 900)], { ownerSub: sub })
+      );
+      const dispatched = await created(
+        reserve(store, newSid(), 60, [account(id, 900)], { ownerSub: sub })
+      );
+      expect(
+        (
+          await store.reserveDispatch({
+            jobId: dispatched.id,
+            maxConcurrent: 1000,
+            leaseUntil: new Date(Date.now() + 60_000),
+          })
+        ).outcome
+      ).toBe('reserved');
+
+      const cancelled = await store.cancelQueuedJob(queued.id, 'disabled');
+      expect(cancelled).toMatchObject({
+        status: 'failed',
+        error: 'disabled',
+        credits: { reservedSeconds: 60, chargedSeconds: 0 },
+      });
+      expect(await store.cancelQueuedJob(dispatched.id, 'disabled')).toBeNull();
+      expect(await store.cancelQueuedJob(queued.id, 'again')).toBeNull();
+      expect(await store.cancelQueuedJob('f'.repeat(32), 'missing')).toBeNull();
+
+      expect((await store.get(dispatched.id))?.status).toBe('dispatched');
+      expect((await store.get(dispatched.id))?.error).toBeUndefined();
+      expect((await store.get(queued.id))?.error).toBe('disabled');
+      // Only the cancelled clone was refunded.
+      expect(await used(store, id)).toEqual([60]);
+      await store.releaseDispatch(dispatched.id);
+    });
+
+    it('refuses jobs owned by a disabled account until it is enabled', async () => {
+      const store = makeStore();
+      const sub = newSub();
+      const other = newSub();
+      await store.setOwnerDisabled(sub, true);
+      expect(await store.isOwnerDisabled(sub)).toBe(true);
+      expect(await store.isOwnerDisabled(other)).toBe(false);
+
+      const sid = newSid();
+      await expect(
+        reserve(store, sid, 60, [account(`user:${sub}:d`, 900)], { ownerSub: sub })
+      ).resolves.toEqual({ outcome: 'owner-disabled' });
+      // Nothing was reserved for the refused clone.
+      expect(await used(store, `user:${sub}:d`)).toEqual([0]);
+      await created(
+        reserve(store, newSid(), 60, [account(`user:${other}:d`, 900)], {
+          ownerSub: other,
+        })
+      );
+
+      await store.setOwnerDisabled(sub, false);
+      expect(await store.isOwnerDisabled(sub)).toBe(false);
+      await created(
+        reserve(store, sid, 60, [account(`user:${sub}:d`, 900)], { ownerSub: sub })
+      );
     });
 
     it('reads a day without usage as zeros', async () => {

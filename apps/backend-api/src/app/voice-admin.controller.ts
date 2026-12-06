@@ -137,7 +137,8 @@ export class VoiceAdminController {
 
   @Get('jobs')
   @HttpCode(200)
-  @RequireRoles('service', 'admin')
+  // Raw jobs, with their text: service keys only, never admin accounts (#117).
+  @RequireRoles('service')
   @RequirePermissions('voice.list')
   async listJobs(
     @Query('status') status?: string,

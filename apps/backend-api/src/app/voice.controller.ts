@@ -17,7 +17,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { WebApiKeyGuard } from '../auth/web-api-key.guard';
 import { AccountTokenGuard } from '../auth/account-token.guard';
-import { isAdmin } from '../auth/admin-role';
+import { AdminAccessService } from '../auth/admin-access.service';
 import { ErrorHandlerService } from '../services/error-handler.service';
 import { StorageService } from '../services/storage.service';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
@@ -65,6 +65,7 @@ export class VoiceController {
     private readonly errorHandler: ErrorHandlerService,
     private readonly storageService: StorageService,
     private readonly credits: CreditsService,
+    private readonly adminAccess: AdminAccessService,
   ) {}
 
   @Post('clone')
@@ -95,8 +96,9 @@ export class VoiceController {
       if (!ownerSub) {
         return await this.voiceService.cloneVoice(request, clientIp, sessionId);
       }
-      // Admins (#117) clone without credit or per-tab limits.
-      return isAdmin(req.user?.account)
+      // Admins (#117) clone without credit or per-tab limits, unless their
+      // account was disabled since the ID token was issued.
+      return (await this.adminAccess.isActiveAdmin(req.user?.account))
         ? await this.voiceService.cloneVoice(request, clientIp, sessionId, ownerSub, {
             admin: true,
           })
@@ -135,7 +137,9 @@ export class VoiceController {
       ...(webSessionId ? { webSessionId } : {}),
       ...(ownerSub ? { ownerSub } : {}),
       ...(clientIp ? { clientIp } : {}),
-      ...(ownerSub && isAdmin(req.user?.account) ? { admin: true } : {}),
+      ...(ownerSub && (await this.adminAccess.isActiveAdmin(req.user?.account))
+        ? { admin: true }
+        : {}),
     });
   }
 

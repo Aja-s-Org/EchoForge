@@ -30,10 +30,10 @@ export const AdminGrantCreditsSchema = z.object({
       required_error: 'minutes is required',
       invalid_type_error: 'minutes must be a number',
     })
+    // Whole minutes only: no rounding decides what an admin granted.
+    .int('minutes must be a whole number')
     .positive('minutes must be more than 0')
-    .max(ADMIN_MAX_GRANT_MINUTES, `minutes must be at most ${ADMIN_MAX_GRANT_MINUTES}`)
-    // Balances are whole seconds; a grant must add at least one.
-    .refine((minutes) => Math.round(minutes * 60) >= 1, 'minutes must be at least 1 second'),
+    .max(ADMIN_MAX_GRANT_MINUTES, `minutes must be at most ${ADMIN_MAX_GRANT_MINUTES}`),
   note: z
     .string()
     .trim()

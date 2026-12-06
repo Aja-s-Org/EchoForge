@@ -5,6 +5,7 @@ import { RateLimitException } from '../auth/rate-limit.exception';
 import { DatabaseService } from '../services/database.service';
 import { InMemoryJobStore } from '../jobs/in-memory-job-store';
 import type { AccountTokenVerifier } from '../auth/cognito-token-verifier';
+import { AdminAccessService } from '../auth/admin-access.service';
 
 const ADMIN_TOKEN = 'admin.id.token';
 const USER_TOKEN = 'user.id.token';
@@ -21,15 +22,26 @@ const verifier: AccountTokenVerifier = {
 
 describe('WebSessionController per-IP limit (#117)', () => {
   let controller: WebSessionController;
+  let database: DatabaseService;
 
   beforeEach(() => {
     vi.stubEnv('WEB_SESSION_SIGNING_KEY', 'w'.repeat(64));
     vi.stubEnv('TURNSTILE_SECRET_KEY', '');
     vi.stubEnv('WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR', '1');
+    database = new DatabaseService(new InMemoryJobStore());
     controller = new WebSessionController(
-      new WebSessionService(new DatabaseService(new InMemoryJobStore())),
+      new WebSessionService(database),
       verifier,
+      new AdminAccessService(database),
     );
+  });
+
+  it('keeps the per-IP limit for a disabled admin', async () => {
+    await database.setOwnerDisabled('root', true);
+    await controller.createSession({}, request());
+    await expect(
+      controller.createSession({}, request({ 'x-account-token': ADMIN_TOKEN })),
+    ).rejects.toBeInstanceOf(RateLimitException);
   });
 
   afterEach(() => {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BadRequestException,
+  ConflictException,
   NotFoundException,
   NotImplementedException,
 } from '@nestjs/common';
@@ -9,7 +10,10 @@ import type { AdminUserRecord, AdminUsersService } from './admin-users.service';
 import { DatabaseService } from '../services/database.service';
 import { InMemoryJobStore } from '../jobs/in-memory-job-store';
 import { creditDay } from '../credits/credit-math';
-import { CreditsUnsupportedError } from '../jobs/job-store';
+import {
+  CreditsUnsupportedError,
+  MAX_GRANTS_PER_BALANCE,
+} from '../jobs/job-store';
 
 const NOW = new Date();
 const TODAY = creditDay(NOW);
@@ -68,6 +72,7 @@ describe('AdminService (#117)', () => {
       new DatabaseService(store),
       users as unknown as AdminUsersService
     );
+    service.cancelRecheckMs = 0;
   });
 
   afterEach(() => {
@@ -169,6 +174,92 @@ describe('AdminService (#117)', () => {
     // The cancelled clone's minute went back; the running one still holds its.
     const [balance] = await store.getCreditBalances([`user:${ADA}:${TODAY}`]);
     expect(balance?.usedSeconds).toBe(60);
+  });
+
+  it('leaves a clone dispatched while the stale history page was read', async () => {
+    const job = await ownedClone(ADA, 60);
+    // The owner index answers with the job still queued, but the dispatcher
+    // reserves a slot for it before the cancel writes.
+    const listOwnerJobs = store.listOwnerJobs.bind(store);
+    vi.spyOn(store, 'listOwnerJobs').mockImplementation(async (...args) => {
+      const page = await listOwnerJobs(...args);
+      await store.reserveDispatch({
+        jobId: job.id,
+        maxConcurrent: 5,
+        leaseUntil: new Date(Date.now() + 60_000),
+      });
+      return page;
+    });
+
+    const result = await service.disableUser(ADA, ROOT);
+
+    expect(result.cancelledClones).toBe(0);
+    const after = await store.get(job.id);
+    expect(after?.status).toBe('dispatched');
+    expect(after?.error).toBeUndefined();
+    // Still reserved, not refunded: the worker is spending it.
+    const [balance] = await store.getCreditBalances([`user:${ADA}:${TODAY}`]);
+    expect(balance?.usedSeconds).toBe(60);
+  });
+
+  it('refuses new clones from a disabled user until they are enabled', async () => {
+    await service.disableUser(ADA, ROOT);
+    await expect(store.isOwnerDisabled(ADA)).resolves.toBe(true);
+    await expect(ownedClone(ADA)).rejects.toThrow('owner-disabled');
+    // Other accounts and anonymous tabs are unaffected.
+    await expect(ownedClone(ROOT)).resolves.toBeDefined();
+
+    await service.enableUser(ADA, ROOT);
+    await expect(store.isOwnerDisabled(ADA)).resolves.toBe(false);
+    await expect(ownedClone(ADA)).resolves.toBeDefined();
+  });
+
+  it('runs a second cancel pass for clones the index showed late', async () => {
+    const job = await ownedClone(ADA, 60);
+    const listOwnerJobs = store.listOwnerJobs.bind(store);
+    let calls = 0;
+    vi.spyOn(store, 'listOwnerJobs').mockImplementation(async (...args) => {
+      calls += 1;
+      // The first pass does not see the clone yet.
+      return calls === 1 ? { jobs: [] } : listOwnerJobs(...args);
+    });
+
+    const result = await service.disableUser(ADA, ROOT);
+
+    expect(result.cancelledClones).toBe(1);
+    expect((await store.get(job.id))?.status).toBe('failed');
+  });
+
+  it('removes the disabled marker again when Cognito refuses the disable', async () => {
+    users.disable.mockRejectedValueOnce(new Error('Cognito down'));
+    await expect(service.disableUser(ADA, ROOT)).rejects.toThrow('Cognito down');
+    await expect(store.isOwnerDisabled(ADA)).resolves.toBe(false);
+  });
+
+  it('refuses a grant past the daily limit on grants with 409', async () => {
+    for (let index = 0; index < MAX_GRANTS_PER_BALANCE; index += 1) {
+      await service.grantCredits(ADA, 60, undefined, `account_${ROOT}`, NOW);
+    }
+    await expect(
+      service.grantCredits(ADA, 60, undefined, `account_${ROOT}`, NOW)
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('shows a top user without an email when their lookup fails', async () => {
+    const job = await ownedClone(ADA);
+    await store.claim(job.id, 'exec-1');
+    await store.applyEvent({
+      jobId: job.id,
+      executionName: 'exec-1',
+      seq: 1,
+      type: 'completed',
+      at: new Date().toISOString(),
+      outputFile: `voice_results/${job.id}.wav`,
+      durationMs: 30_000,
+    });
+    users.get.mockRejectedValueOnce(new Error('throttled'));
+    const report = await service.usage(1, NOW);
+    expect(report.topUsers).toEqual([{ sub: ADA, seconds: 30 }]);
   });
 
   it('refuses to let an admin disable their own account', async () => {

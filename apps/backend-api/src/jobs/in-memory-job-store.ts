@@ -45,6 +45,8 @@ import {
   CreditGrant,
   DailyUsage,
   GrantCreditsInput,
+  GrantLimitError,
+  MAX_GRANTS_PER_BALANCE,
   creditUsageOf,
   usageDay,
 } from './job-store';
@@ -106,6 +108,8 @@ export class InMemoryJobStore implements JobStore {
   private readonly allowances = new Map<string, number>();
   /** Daily usage aggregates by UTC day (#117). */
   private readonly usage = new Map<string, DailyUsage>();
+  /** Accounts an admin disabled (#117): their new clones are refused. */
+  private readonly disabledOwners = new Set<string>();
 
   constructor(
     private readonly options: {
@@ -317,6 +321,9 @@ export class InMemoryJobStore implements JobStore {
     );
     const outcome = webSessionLimitOutcome(jobs, input);
     if (outcome) return { outcome };
+    if (input.ownerSub && this.disabledOwners.has(input.ownerSub)) {
+      return { outcome: 'owner-disabled' };
+    }
 
     const reservation = input.creditReservation;
     if (reservation) {
@@ -432,6 +439,9 @@ export class InMemoryJobStore implements JobStore {
   async grantCredits(input: GrantCreditsInput): Promise<CreditBalance> {
     const id = input.account.id;
     const balance = this.balances.get(id) ?? { used: 0 };
+    if ((balance.grants?.length ?? 0) >= MAX_GRANTS_PER_BALANCE) {
+      throw new GrantLimitError();
+    }
     const grant: CreditGrant = {
       seconds: input.seconds,
       ...(input.note ? { note: input.note } : {}),
@@ -460,6 +470,40 @@ export class InMemoryJobStore implements JobStore {
       .sort(newestFirst)
       .slice(0, Math.max(0, limit))
       .map(cloneJob);
+  }
+
+  async cancelQueuedJob(
+    jobId: string,
+    error: string,
+    now: Date = new Date()
+  ): Promise<VoiceJob | null> {
+    // Synchronous check-and-write: the dispatcher cannot move the job between.
+    const job = this.jobs.get(jobId);
+    if (!job || job.status !== 'queued') return null;
+    const updated = this.settleHold(jobId, {
+      ...job,
+      status: 'failed' as const,
+      error,
+      completedAt: now,
+      updatedAt: now,
+    });
+    this.jobs.set(jobId, updated);
+    return cloneJob(updated);
+  }
+
+  async setOwnerDisabled(ownerSub: string, disabled: boolean): Promise<void> {
+    if (disabled) this.disabledOwners.add(ownerSub);
+    else this.disabledOwners.delete(ownerSub);
+  }
+
+  async isOwnerDisabled(ownerSub: string): Promise<boolean> {
+    return this.disabledOwners.has(ownerSub);
+  }
+
+  async deleteUserUsage(ownerSub: string, days: string[]): Promise<void> {
+    for (const day of days) {
+      delete this.usage.get(day)?.users[ownerSub];
+    }
   }
 
   private readBalances(ids: string[]): CreditBalance[] {

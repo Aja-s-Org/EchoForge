@@ -14,7 +14,7 @@ import {
   ACCOUNT_TOKEN_VERIFIER,
   AccountTokenVerifier,
 } from '../auth/cognito-token-verifier';
-import { isAdmin } from '../auth/admin-role';
+import { AdminAccessService } from '../auth/admin-access.service';
 import { headerString } from '../middleware/auth.middleware';
 import {
   clientIpFromRequest,
@@ -36,7 +36,8 @@ export class WebSessionController {
     private readonly webSessions: WebSessionService,
     @Optional()
     @Inject(ACCOUNT_TOKEN_VERIFIER)
-    private readonly accountTokens?: AccountTokenVerifier,
+    private readonly accountTokens: AccountTokenVerifier | undefined,
+    private readonly adminAccess: AdminAccessService,
   ) {}
 
   /**
@@ -76,6 +77,7 @@ export class WebSessionController {
     if (!token || token.split('.').length !== 3 || !this.accountTokens) {
       return false;
     }
-    return isAdmin(await this.accountTokens.verify(token));
+    // A disabled admin (#117) is not exempt, even with a valid token.
+    return this.adminAccess.isActiveAdmin(await this.accountTokens.verify(token));
   }
 }

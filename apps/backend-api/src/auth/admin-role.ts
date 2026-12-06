@@ -12,15 +12,13 @@ export const ADMIN_GROUP = 'admin';
 export const ADMIN_ROLE = 'admin';
 
 /**
- * Permissions an admin account holds on `/voice/admin/*`: the ones the
- * existing system endpoints check (the same as an `sk_` service key's).
+ * Permissions an admin account holds on `/voice/admin/*`: only what the web
+ * app's System tab calls (metrics, queue-stats, alerts, and performance),
+ * which return counts, never job text. `/voice/admin/jobs` needs
+ * `voice.list` and returns raw jobs with transcripts, session IDs and S3
+ * keys, so it stays for `sk_` service keys: an admin account gets 403 there.
  */
-export const ADMIN_ACCOUNT_PERMISSIONS = [
-  'voice.monitor',
-  'voice.configure',
-  'voice.list',
-  'voice.read',
-] as const;
+export const ADMIN_ACCOUNT_PERMISSIONS = ['voice.monitor'] as const;
 
 /**
  * The one place that decides whether a caller is an admin (#117). Pass the
