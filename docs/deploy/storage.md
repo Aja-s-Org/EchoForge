@@ -23,7 +23,7 @@ Because the browser uploads straight to the bucket, the bucket's CORS rule must 
 
 ## Retention
 
-On AWS, an S3 lifecycle rule deletes uploaded samples and generated audio after 1 day, and DynamoDB TTL expires job and web-session records. Both run in the background, so objects and records can outlive their expiry by up to about a day. The API doesn't clean up in-process; the lifecycle rule and TTL are what remove data.
+On AWS, an S3 lifecycle rule and DynamoDB TTL remove samples, results and job records; see [AWS › Storage › Retention](./aws/storage#retention).
 
 ## Google Cloud (shelved): GCS details
 
