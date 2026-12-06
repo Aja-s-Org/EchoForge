@@ -16,6 +16,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { WebApiKeyGuard } from '../auth/web-api-key.guard';
+import { AccountTokenGuard } from '../auth/account-token.guard';
 import { ErrorHandlerService } from '../services/error-handler.service';
 import { StorageService } from '../services/storage.service';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
@@ -63,7 +64,9 @@ export class VoiceController {
 
   @Post('clone')
   @HttpCode(202)
-  @UseGuards(WebApiKeyGuard)
+  // Guards run in order: the web session or API key first, then the optional
+  // X-Account-Token that records the logged-in owner (#118).
+  @UseGuards(WebApiKeyGuard, AccountTokenGuard)
   @UsePipes(new ZodValidationPipe(CloneVoiceSchema))
   async cloneVoice(
     @Body() body: CloneVoiceDto,
@@ -82,9 +85,11 @@ export class VoiceController {
       const clientIp = clientIpFromRequest(req);
 
       const sessionId = req.user?.webSessionId;
-      return sessionId
-        ? await this.voiceService.cloneVoice(request, clientIp, sessionId)
-        : await this.voiceService.cloneVoice(request, clientIp);
+      const ownerSub = req.user?.account?.sub;
+      if (!sessionId) return await this.voiceService.cloneVoice(request, clientIp);
+      return ownerSub
+        ? await this.voiceService.cloneVoice(request, clientIp, sessionId, ownerSub)
+        : await this.voiceService.cloneVoice(request, clientIp, sessionId);
     } catch (error) {
       if (error instanceof HttpException) {
         throw error;

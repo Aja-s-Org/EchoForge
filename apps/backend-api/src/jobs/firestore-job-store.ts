@@ -43,6 +43,10 @@ import {
   isTerminalStatus,
   isWorkerActiveStatus,
   webSessionLimitOutcome,
+  DeleteOwnedJobOutcome,
+  ListOwnerJobsOptions,
+  OwnerHistoryUnsupportedError,
+  OwnerJobsPage,
 } from './job-store';
 
 export interface FirestoreJobStoreOptions {
@@ -148,6 +152,24 @@ export class FirestoreJobStore implements JobStore {
     }
     await ref.delete();
     return true;
+  }
+
+  /**
+   * Clone history (#118) is AWS only: there is no Firestore owner index, and
+   * GCP has no accounts. The rest of this store is unchanged.
+   */
+  async listOwnerJobs(
+    _ownerSub: string,
+    _options: ListOwnerJobsOptions
+  ): Promise<OwnerJobsPage> {
+    throw new OwnerHistoryUnsupportedError('Firestore');
+  }
+
+  async deleteOwnedJob(
+    _jobId: string,
+    _ownerSub: string
+  ): Promise<DeleteOwnedJobOutcome> {
+    throw new OwnerHistoryUnsupportedError('Firestore');
   }
 
   async list(options: ListJobsOptions = {}): Promise<VoiceJob[]> {

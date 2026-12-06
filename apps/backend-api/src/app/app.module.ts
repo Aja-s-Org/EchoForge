@@ -20,6 +20,9 @@ import { WebSessionController } from './web-session.controller';
 import { AccountController } from './account.controller';
 import { AccountsService } from '../accounts/accounts.service';
 import { AccountGuard } from '../auth/account.guard';
+import { AccountTokenGuard } from '../auth/account-token.guard';
+import { HistoryController } from './history.controller';
+import { HistoryService } from '../services/history.service';
 import {
   ACCOUNT_TOKEN_VERIFIER,
   CognitoIdTokenVerifier,
@@ -54,6 +57,7 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
     InternalController,
     WebSessionController,
     AccountController,
+    HistoryController,
   ],
   providers: [
     {
@@ -119,6 +123,8 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
       useFactory: () => new CognitoIdTokenVerifier(),
     },
     AccountGuard,
+    AccountTokenGuard,
+    HistoryService,
     {
       provide: APP_FILTER,
       useClass: RateLimitHeadersFilter,

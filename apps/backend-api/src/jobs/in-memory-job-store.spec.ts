@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { InMemoryJobStore } from './in-memory-job-store';
-import { VOICE_JOB_TTL_MS } from './job-store';
+import {
+  InvalidCursorError,
+  OWNED_VOICE_JOB_TTL_MS,
+  VOICE_JOB_TTL_MS,
+} from './job-store';
 
 const newJob = {
   voiceSampleFile: 'uploads/1234567890-audio.wav',
@@ -405,5 +409,66 @@ describe('InMemoryJobStore', () => {
         })
       ).outcome
     ).toBe('reserved');
+  });
+});
+
+describe('InMemoryJobStore clone history (#118)', () => {
+  it('keeps an owned job for 30 days and an anonymous one for a day', async () => {
+    const store = new InMemoryJobStore();
+    const owned = await store.create({ ...newJob, ownerSub: 'sub-a' });
+    const anonymous = await store.create(newJob);
+
+    expect(owned.ownerSub).toBe('sub-a');
+    expect(owned.expiresAt.getTime() - owned.createdAt.getTime()).toBe(
+      OWNED_VOICE_JOB_TTL_MS
+    );
+    expect(anonymous.ownerSub).toBeUndefined();
+    expect(anonymous.expiresAt.getTime() - anonymous.createdAt.getTime()).toBe(
+      VOICE_JOB_TTL_MS
+    );
+  });
+
+  it('pages one owner newest first and never shows other jobs', async () => {
+    const store = new InMemoryJobStore();
+    const base = Date.now();
+    const mine = [];
+    for (let i = 0; i < 3; i += 1) {
+      const result = await store.createWebSessionJob({
+        ...newJob,
+        webSessionId: 'a'.repeat(32),
+        ownerSub: 'sub-a',
+        maxActiveJobs: 10,
+        maxClonesPerHour: 10,
+        clonesSince: new Date(base - 3_600_000),
+        now: new Date(base + i * 1000),
+      });
+      if (result.outcome === 'created') mine.push(result.job);
+    }
+    await store.create({ ...newJob, ownerSub: 'sub-b' });
+    await store.create(newJob);
+
+    const first = await store.listOwnerJobs('sub-a', { limit: 2 });
+    expect(first.jobs.map((job) => job.id)).toEqual([mine[2]!.id, mine[1]!.id]);
+    const second = await store.listOwnerJobs('sub-a', {
+      limit: 2,
+      cursor: first.nextCursor,
+    });
+    expect(second.jobs.map((job) => job.id)).toEqual([mine[0]!.id]);
+    expect(second.nextCursor).toBeUndefined();
+    await expect(
+      store.listOwnerJobs('sub-a', { limit: 2, cursor: '!!' })
+    ).rejects.toBeInstanceOf(InvalidCursorError);
+  });
+
+  it('deletes only the owner’s finished jobs', async () => {
+    const store = new InMemoryJobStore();
+    const job = await store.create({ ...newJob, ownerSub: 'sub-a' });
+
+    expect(await store.deleteOwnedJob(job.id, 'sub-a')).toBe('active');
+    await store.update(job.id, { status: 'failed', error: 'boom' });
+    expect(await store.deleteOwnedJob(job.id, 'sub-b')).toBe('not-found');
+    expect(await store.deleteOwnedJob('f'.repeat(32), 'sub-a')).toBe('not-found');
+    expect(await store.deleteOwnedJob(job.id, 'sub-a')).toBe('deleted');
+    expect(await store.get(job.id)).toBeNull();
   });
 });

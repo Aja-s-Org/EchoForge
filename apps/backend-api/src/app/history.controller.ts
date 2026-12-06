@@ -1,0 +1,61 @@
+import {
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Query,
+  Req,
+  UnauthorizedException,
+  UseGuards,
+} from '@nestjs/common';
+import { AccountGuard } from '../auth/account.guard';
+import { AuthenticatedRequest } from '../middleware/auth.middleware';
+import { ZodValidationPipe } from '../pipes/zod-validation.pipe';
+import { HistoryPage, HistoryService } from '../services/history.service';
+import {
+  HistoryEntryParamsDto,
+  HistoryEntryParamsSchema,
+  HistoryQueryDto,
+  HistoryQuerySchema,
+} from './dto/history.schemas';
+
+/**
+ * A logged-in user's clone history (#118): `Authorization: Bearer <Cognito
+ * ID token>`. Only the caller's own jobs are listed or deleted; anyone else's
+ * job ID answers 404, exactly like an unknown one.
+ */
+@Controller('voice/history')
+@UseGuards(AccountGuard)
+export class HistoryController {
+  constructor(private readonly history: HistoryService) {}
+
+  @Get()
+  @HttpCode(200)
+  async list(
+    @Query(new ZodValidationPipe(HistoryQuerySchema)) query: HistoryQueryDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<HistoryPage> {
+    return this.history.list(ownerOf(req), {
+      cursor: query.cursor,
+      limit: query.limit,
+    });
+  }
+
+  @Delete(':jobId')
+  @HttpCode(204)
+  async remove(
+    @Param(new ZodValidationPipe(HistoryEntryParamsSchema))
+    params: HistoryEntryParamsDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<void> {
+    await this.history.delete(ownerOf(req), params.jobId);
+  }
+}
+
+function ownerOf(req: AuthenticatedRequest): string {
+  const sub = req.user?.account?.sub;
+  // AccountGuard always sets it; refuse rather than query an empty owner.
+  if (!sub) throw new UnauthorizedException('Log in to continue');
+  return sub;
+}

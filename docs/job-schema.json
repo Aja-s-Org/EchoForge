@@ -156,6 +156,12 @@
       "type": "string",
       "pattern": "^[a-f0-9]{32}$"
     },
+    "ownerSub": {
+      "description": "Cognito sub of the logged-in account that started the clone from the web app (#118). Only owned jobs carry it; they appear in the account's history (DynamoDB ownerSub-createdAt-index) and keep their record for 30 days instead of one.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
     "outputFile": {
       "type": "string",
       "minLength": 1

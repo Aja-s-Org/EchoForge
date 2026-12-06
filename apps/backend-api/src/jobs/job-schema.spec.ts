@@ -144,6 +144,18 @@ describe('shared job schema', () => {
     expect(validate(schema, toJsonJob(job))).toEqual([]);
   });
 
+  it('accepts a job owned by a logged-in account (#118)', async () => {
+    const store = new InMemoryJobStore();
+    const job = await store.create({
+      voiceSampleFile: `uploads/${'a'.repeat(32)}/123-audio.wav`,
+      transcription: 'Hello, this is a test.',
+      webSessionId: 'a'.repeat(32),
+      ownerSub: '8f0c2f1e-1234-4abc-9def-0123456789ab',
+    });
+
+    expect(validate(schema, toJsonJob(job))).toEqual([]);
+  });
+
   it('rejects a job without an expiry', async () => {
     const store = new InMemoryJobStore();
     const job = await store.create({

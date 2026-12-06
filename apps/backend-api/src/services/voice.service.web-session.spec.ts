@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NotFoundException } from '@nestjs/common';
+import { GoneException, NotFoundException } from '@nestjs/common';
+import { OWNED_VOICE_JOB_TTL_MS, VOICE_JOB_TTL_MS } from '../jobs/job-store';
 import { VoiceService } from './voice.service';
 import { StorageService } from './storage.service';
 import { DatabaseService } from './database.service';
@@ -59,6 +60,68 @@ describe('VoiceService web sessions', () => {
     );
 
     expect((await store.get(result.jobId))?.webSessionId).toBe(SID_A);
+  });
+
+  describe('account owner (#118)', () => {
+    const request = {
+      voiceSampleFile: sampleKey(SID_A),
+      transcription: 'Hello, this is a test.',
+    };
+
+    it('records the owner and a 30-day record on a logged-in web clone', async () => {
+      const result = await service.cloneVoice(request, undefined, SID_A, 'sub-ada');
+      const job = (await store.get(result.jobId))!;
+
+      expect(job.ownerSub).toBe('sub-ada');
+      expect(job.webSessionId).toBe(SID_A);
+      expect(job.expiresAt.getTime() - job.createdAt.getTime()).toBe(
+        OWNED_VOICE_JOB_TTL_MS,
+      );
+    });
+
+    it('keeps anonymous web clones unowned with a one-day record', async () => {
+      const result = await service.cloneVoice(request, undefined, SID_A);
+      const job = (await store.get(result.jobId))!;
+
+      expect(job.ownerSub).toBeUndefined();
+      expect(job.expiresAt.getTime() - job.createdAt.getTime()).toBe(VOICE_JOB_TTL_MS);
+    });
+
+    it('never gives an API-key clone (no web session) an owner', async () => {
+      const result = await service.cloneVoice(
+        { ...request, voiceSampleFile: 'uploads/1234567890-audio.wav' },
+        undefined,
+        undefined,
+        'sub-ada',
+      );
+      const job = (await store.get(result.jobId))!;
+
+      expect(job.ownerSub).toBeUndefined();
+      expect(job.expiresAt.getTime() - job.createdAt.getTime()).toBe(VOICE_JOB_TTL_MS);
+    });
+
+    it('still applies the tab’s limits to a logged-in clone', async () => {
+      vi.stubEnv('WEB_SESSION_MAX_CLONES_PER_HOUR', '1');
+      await service.cloneVoice(request, undefined, SID_A, 'sub-ada');
+      await expect(
+        service.cloneVoice(request, undefined, SID_A, 'sub-ada'),
+      ).rejects.toBeInstanceOf(RateLimitException);
+    });
+
+    it('stops handing out links for an owned job once its audio has expired', async () => {
+      const result = await service.cloneVoice(request, undefined, SID_A, 'sub-ada');
+      await store.update(result.jobId, {
+        status: 'completed',
+        outputFile: 'results/x.wav',
+        completedAt: new Date(Date.now() - 25 * 60 * 60 * 1000),
+      });
+
+      const status = await service.getJobStatus(result.jobId, SID_A);
+      expect(status.downloadUrl).toBeUndefined();
+      await expect(
+        service.getResultDownload(result.jobId, SID_A),
+      ).rejects.toBeInstanceOf(GoneException);
+    });
   });
 
   it('refuses a sample uploaded by another session with 404', async () => {
