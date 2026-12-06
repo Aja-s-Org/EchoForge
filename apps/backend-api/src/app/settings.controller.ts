@@ -16,6 +16,7 @@ import {
 } from '../auth/account-access.guard';
 import type { AccountClaims } from '../auth/cognito-token-verifier';
 import { AccountDeletionService } from '../accounts/account-deletion.service';
+import { AccountSecurityService } from '../accounts/account-security.service';
 import { AccountSettingsService } from '../accounts/account-settings.service';
 import { CodeDelivery } from '../accounts/accounts.service';
 import { ZodValidationPipe } from '../pipes/zod-validation.pipe';
@@ -35,13 +36,18 @@ import {
  * `Authorization: Bearer <ID token>` and `X-Account-Access-Token: <access
  * token>` for the same user, and only ever changes that user's account: there
  * is no account ID in the path or body to point at anyone else.
+ *
+ * Changing the email and deleting the account also need the current
+ * password (`currentPassword`), checked against Cognito and limited per
+ * account by AccountSecurityService; email changes are limited per hour too.
  */
 @Controller('account')
 @UseGuards(AccountGuard, AccountAccessGuard)
 export class SettingsController {
   constructor(
     private readonly settings: AccountSettingsService,
-    private readonly deletion: AccountDeletionService
+    private readonly deletion: AccountDeletionService,
+    private readonly security: AccountSecurityService
   ) {}
 
   @Patch('profile')
@@ -60,7 +66,10 @@ export class SettingsController {
     @Body(new ZodValidationPipe(ChangeEmailSchema)) body: ChangeEmailDto,
     @Req() req: AccountAccessRequest
   ): Promise<CodeDelivery> {
-    const { accessToken } = caller(req);
+    const { account, accessToken } = caller(req);
+    // Password first, so a wrong guess never uses up an email-change slot.
+    await this.security.verifyPassword(account, body.currentPassword);
+    await this.security.takeEmailChange(account);
     return this.settings.changeEmail(accessToken, body.email);
   }
 
@@ -81,7 +90,8 @@ export class SettingsController {
     @Req() req: AccountAccessRequest
   ): Promise<void> {
     const { account, accessToken } = caller(req);
-    await this.deletion.deleteAccount(account, accessToken, body.confirmEmail);
+    await this.security.verifyPassword(account, body.currentPassword);
+    await this.deletion.deleteAccount(account, accessToken);
   }
 }
 

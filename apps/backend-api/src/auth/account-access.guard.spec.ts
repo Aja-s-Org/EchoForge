@@ -147,6 +147,16 @@ describe('AccountAccessGuard (settings routes, #116)', () => {
       }),
     ],
     [
+      'from another issuer (another user pool)',
+      () => ({
+        'x-account-access-token': signJwt(
+          accessClaims({
+            iss: `https://cognito-idp.${POOL.region}.amazonaws.com/us-west-2_OtherPool9`,
+          })
+        ),
+      }),
+    ],
+    [
       'signed with another key',
       () => ({ 'x-account-access-token': signJwt(accessClaims(), otherKey) }),
     ],

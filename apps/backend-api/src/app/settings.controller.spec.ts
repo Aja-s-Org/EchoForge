@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { UnauthorizedException } from '@nestjs/common';
+import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { SettingsController } from './settings.controller';
 import { AccountGuard } from '../auth/account.guard';
@@ -7,8 +7,12 @@ import {
   AccountAccessGuard,
   AccountAccessRequest,
 } from '../auth/account-access.guard';
-import { AccountSettingsService } from '../accounts/account-settings.service';
+import {
+  AccountSettingsService,
+  incorrectPassword,
+} from '../accounts/account-settings.service';
 import { AccountDeletionService } from '../accounts/account-deletion.service';
+import { AccountSecurityService } from '../accounts/account-security.service';
 import {
   ChangeEmailSchema,
   DeleteAccountSchema,
@@ -23,12 +27,18 @@ function controller() {
     verifyEmail: vi.fn().mockResolvedValue(undefined),
   };
   const deletion = { deleteAccount: vi.fn().mockResolvedValue(undefined) };
+  const security = {
+    verifyPassword: vi.fn().mockResolvedValue(undefined),
+    takeEmailChange: vi.fn().mockResolvedValue(undefined),
+  };
   return {
     settings,
     deletion,
+    security,
     controller: new SettingsController(
       settings as unknown as AccountSettingsService,
-      deletion as unknown as AccountDeletionService
+      deletion as unknown as AccountDeletionService,
+      security as unknown as AccountSecurityService
     ),
   };
 }
@@ -55,7 +65,7 @@ describe('SettingsController (#116)', () => {
   });
 
   it('acts only with the caller’s own access token and claims', async () => {
-    const { settings, deletion, controller: c } = controller();
+    const { settings, deletion, security, controller: c } = controller();
 
     await c.updateProfile({ name: 'Ada', theme: 'dark' }, asCaller());
     expect(settings.updateProfile).toHaveBeenCalledWith('access-ada', {
@@ -64,8 +74,13 @@ describe('SettingsController (#116)', () => {
     });
 
     await expect(
-      c.changeEmail({ email: 'new@example.com' }, asCaller())
+      c.changeEmail(
+        { email: 'new@example.com', currentPassword: 'pw-ada' },
+        asCaller()
+      )
     ).resolves.toEqual({ destination: 'n***@e***' });
+    expect(security.verifyPassword).toHaveBeenCalledWith(ACCOUNT, 'pw-ada');
+    expect(security.takeEmailChange).toHaveBeenCalledWith(ACCOUNT);
     expect(settings.changeEmail).toHaveBeenCalledWith(
       'access-ada',
       'new@example.com'
@@ -73,13 +88,43 @@ describe('SettingsController (#116)', () => {
 
     await c.verifyEmail({ code: '123456' }, asCaller());
     expect(settings.verifyEmail).toHaveBeenCalledWith('access-ada', '123456');
+    // Verifying the code needs no password again.
+    expect(security.verifyPassword).toHaveBeenCalledTimes(1);
 
-    await c.deleteAccount({ confirmEmail: 'ada@example.com' }, asCaller());
-    expect(deletion.deleteAccount).toHaveBeenCalledWith(
-      ACCOUNT,
-      'access-ada',
-      'ada@example.com'
+    await c.deleteAccount({ currentPassword: 'pw-ada' }, asCaller());
+    expect(security.verifyPassword).toHaveBeenLastCalledWith(ACCOUNT, 'pw-ada');
+    expect(deletion.deleteAccount).toHaveBeenCalledWith(ACCOUNT, 'access-ada');
+  });
+
+  it('changes nothing after a wrong password', async () => {
+    const { settings, deletion, security, controller: c } = controller();
+    security.verifyPassword.mockRejectedValue(incorrectPassword());
+
+    await expect(
+      c.changeEmail(
+        { email: 'new@example.com', currentPassword: 'wrong' },
+        asCaller()
+      )
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      c.deleteAccount({ currentPassword: 'wrong' }, asCaller())
+    ).rejects.toMatchObject({ status: 403 });
+
+    // A wrong guess never uses up an email-change slot.
+    expect(security.takeEmailChange).not.toHaveBeenCalled();
+    expect(settings.changeEmail).not.toHaveBeenCalled();
+    expect(deletion.deleteAccount).not.toHaveBeenCalled();
+  });
+
+  it('passes on the 409 for a running clone from account deletion', async () => {
+    const { deletion, controller: c } = controller();
+    deletion.deleteAccount.mockRejectedValue(
+      new ConflictException('A clone is still running.')
     );
+
+    await expect(
+      c.deleteAccount({ currentPassword: 'pw-ada' }, asCaller())
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('refuses when the guards attached no access token', async () => {
@@ -108,8 +153,28 @@ describe('SettingsController (#116)', () => {
     expect(
       UpdateProfileSchema.safeParse({ theme: 'dark', sub: 'sub-eve' }).success
     ).toBe(false);
-    expect(ChangeEmailSchema.safeParse({ email: 'nope' }).success).toBe(false);
+    expect(
+      ChangeEmailSchema.safeParse({ email: 'nope', currentPassword: 'pw' })
+        .success
+    ).toBe(false);
+    expect(
+      ChangeEmailSchema.safeParse({ email: 'new@example.com' }).success
+    ).toBe(false);
     expect(VerifyEmailSchema.safeParse({ code: '12345' }).success).toBe(false);
     expect(DeleteAccountSchema.safeParse({}).success).toBe(false);
+    expect(
+      DeleteAccountSchema.safeParse({ confirmEmail: 'ada@example.com' }).success
+    ).toBe(false);
+    // Passwords are not trimmed: spaces are part of them.
+    expect(DeleteAccountSchema.parse({ currentPassword: ' pw ' })).toEqual({
+      currentPassword: ' pw ',
+    });
+  });
+
+  it('never echoes the password in validation errors', () => {
+    const secret = 'S3cret-'.padEnd(300, 'x');
+    const result = DeleteAccountSchema.safeParse({ currentPassword: secret });
+    expect(result.success).toBe(false);
+    expect(JSON.stringify(result.error?.errors)).not.toContain('S3cret');
   });
 });

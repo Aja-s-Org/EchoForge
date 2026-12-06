@@ -10,15 +10,19 @@ import {
 import {
   DeleteUserAttributesCommand,
   DeleteUserCommand,
+  InitiateAuthCommand,
+  RevokeTokenCommand,
   UpdateUserAttributesCommand,
   VerifyUserAttributeCommand,
 } from '@aws-sdk/client-cognito-identity-provider';
 import {
   AccountSettingsService,
+  SETTINGS_ERROR_CODES,
   THEME_ATTRIBUTE,
 } from './account-settings.service';
-import { CognitoClientLike } from './accounts.service';
+import { CognitoClientLike, secretHash } from './accounts.service';
 import { CognitoConfig } from '../config/accounts.config';
+import type { AccountClaims } from '../auth/cognito-token-verifier';
 
 const CONFIG: CognitoConfig = {
   region: 'us-west-2',
@@ -68,6 +72,136 @@ describe('AccountSettingsService (#116)', () => {
     expect(command.input).toEqual({
       AccessToken: 'access-1',
       UserAttributeNames: ['name'],
+    });
+  });
+
+  it('removes the name before saving the theme, and reports a partial save', async () => {
+    const { service, send } = setup((command) => {
+      if (command instanceof UpdateUserAttributesCommand) {
+        throw cognitoError('InternalErrorException');
+      }
+      return {};
+    });
+
+    const error = await service
+      .updateProfile('access-1', { name: '', theme: 'dark' })
+      .catch((caught: unknown) => caught);
+
+    expect(send.mock.calls.map(([command]) => command?.constructor)).toEqual([
+      DeleteUserAttributesCommand,
+      UpdateUserAttributesCommand,
+    ]);
+    expect(error).toBeInstanceOf(HttpException);
+    expect((error as HttpException).getStatus()).toBe(502);
+    expect((error as HttpException).getResponse()).toMatchObject({
+      code: SETTINGS_ERROR_CODES.partiallySaved,
+    });
+  });
+
+  it('saves nothing else when removing the name fails', async () => {
+    const { service, send } = setup(() => {
+      throw cognitoError('InternalErrorException');
+    });
+    await expect(
+      service.updateProfile('access-1', { name: '', theme: 'dark' })
+    ).rejects.toBeInstanceOf(BadGatewayException);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  describe('verifyPassword', () => {
+    const ADA: AccountClaims = {
+      sub: 'sub-ada',
+      username: 'sub-ada',
+      email: 'ada@example.com',
+      groups: [],
+    };
+    const idToken = (sub: string) =>
+      `h.${Buffer.from(JSON.stringify({ sub })).toString('base64url')}.s`;
+
+    it('checks the password with log-in’s flow and revokes the tokens it gets', async () => {
+      const { service, send } = setup((command) =>
+        command instanceof InitiateAuthCommand
+          ? {
+              AuthenticationResult: {
+                IdToken: idToken('sub-ada'),
+                AccessToken: 'a',
+                RefreshToken: 'refresh-extra',
+              },
+            }
+          : {}
+      );
+
+      await expect(
+        service.verifyPassword(ADA, 'pw-ada')
+      ).resolves.toBeUndefined();
+
+      const auth = send.mock.calls[0]?.[0] as InitiateAuthCommand;
+      expect(auth).toBeInstanceOf(InitiateAuthCommand);
+      expect(auth.input).toEqual({
+        ClientId: 'client-id',
+        AuthFlow: 'USER_PASSWORD_AUTH',
+        AuthParameters: {
+          USERNAME: 'sub-ada',
+          PASSWORD: 'pw-ada',
+          SECRET_HASH: secretHash(CONFIG, 'sub-ada'),
+        },
+      });
+      const revoke = send.mock.calls[1]?.[0] as RevokeTokenCommand;
+      expect(revoke).toBeInstanceOf(RevokeTokenCommand);
+      expect(revoke.input.Token).toBe('refresh-extra');
+    });
+
+    it('refuses when Cognito authenticated someone else', async () => {
+      const { service } = setup(() => ({
+        AuthenticationResult: { IdToken: idToken('sub-eve') },
+      }));
+      await expect(service.verifyPassword(ADA, 'pw')).rejects.toMatchObject({
+        status: 403,
+      });
+    });
+
+    it.each([
+      [
+        'NotAuthorizedException',
+        'Incorrect username or password.',
+        403,
+        'IncorrectPassword',
+      ],
+      [
+        'NotAuthorizedException',
+        'Password attempts exceeded',
+        429,
+        'TooManyPasswordAttempts',
+      ],
+      [
+        'TooManyRequestsException',
+        'Rate exceeded',
+        429,
+        'TooManyPasswordAttempts',
+      ],
+      ['LimitExceededException', 'Limit', 429, 'TooManyPasswordAttempts'],
+      ['PasswordResetRequiredException', 'Reset', 403, 'PasswordResetRequired'],
+    ])('maps %s (%s) to %i %s', async (name, message, status, code) => {
+      const { service } = setup(() => {
+        const error = new Error(message);
+        error.name = name;
+        throw error;
+      });
+      const error = (await service
+        .verifyPassword(ADA, 'secret-pw')
+        .catch((caught: unknown) => caught)) as HttpException;
+      expect(error.getStatus()).toBe(status);
+      expect(error.getResponse()).toMatchObject({ code });
+      expect(JSON.stringify(error.getResponse())).not.toContain('secret-pw');
+    });
+
+    it('treats a challenge as a password that must be reset', async () => {
+      const { service } = setup(() => ({
+        ChallengeName: 'NEW_PASSWORD_REQUIRED',
+      }));
+      await expect(service.verifyPassword(ADA, 'pw')).rejects.toMatchObject({
+        status: 403,
+      });
     });
   });
 

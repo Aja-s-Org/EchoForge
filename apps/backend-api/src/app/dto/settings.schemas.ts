@@ -31,8 +31,17 @@ export const UpdateProfileSchema = z
   });
 export type UpdateProfileDto = z.infer<typeof UpdateProfileSchema>;
 
+/**
+ * The current password, checked against Cognito (#116). Not trimmed: spaces
+ * are part of a password. Validation errors name the field, never the value.
+ */
+const currentPassword = z
+  .string({ required_error: 'currentPassword is required' })
+  .min(1, 'Enter your current password')
+  .max(256, 'currentPassword must be 256 characters or fewer');
+
 /** `POST /account/email`: Cognito emails a code to the new address. */
-export const ChangeEmailSchema = z.object({ email });
+export const ChangeEmailSchema = z.object({ email, currentPassword });
 export type ChangeEmailDto = z.infer<typeof ChangeEmailSchema>;
 
 /** `POST /account/email/verify`. */
@@ -44,12 +53,6 @@ export const VerifyEmailSchema = z.object({
 });
 export type VerifyEmailDto = z.infer<typeof VerifyEmailSchema>;
 
-/** `DELETE /account`: the user types their current email to confirm. */
-export const DeleteAccountSchema = z.object({
-  confirmEmail: z
-    .string({ required_error: 'confirmEmail is required' })
-    .trim()
-    .min(1, 'Type your email address to confirm')
-    .max(254, 'confirmEmail must be 254 characters or fewer'),
-});
+/** `DELETE /account`: the user confirms with their current password. */
+export const DeleteAccountSchema = z.object({ currentPassword });
 export type DeleteAccountDto = z.infer<typeof DeleteAccountSchema>;

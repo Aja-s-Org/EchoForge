@@ -28,6 +28,7 @@ import { SettingsController } from './settings.controller';
 import { AccountSettingsService } from '../accounts/account-settings.service';
 import { AccountDeletionService } from '../accounts/account-deletion.service';
 import { AccountDataCleaner } from '../accounts/account-data-cleaner';
+import { AccountSecurityService } from '../accounts/account-security.service';
 import { AccountAccessGuard } from '../auth/account-access.guard';
 import {
   ACCOUNT_ACCESS_TOKEN_VERIFIER,
@@ -150,6 +151,14 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
     AccountAccessGuard,
     AccountDataCleaner,
     AccountDeletionService,
+    {
+      provide: AccountSecurityService,
+      useFactory: (
+        database: DatabaseService,
+        settings: AccountSettingsService
+      ) => new AccountSecurityService(database, settings),
+      inject: [DatabaseService, AccountSettingsService],
+    },
     {
       provide: APP_FILTER,
       useClass: RateLimitHeadersFilter,
