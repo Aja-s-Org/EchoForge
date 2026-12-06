@@ -60,40 +60,55 @@ The API then calls Cognito with that access token (`UpdateUserAttributes`, `Veri
 | Route                            | Body                                                                                          | Success                                               |
 | -------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
 | `PATCH /api/account/profile`     | `name` (up to 64 characters; `""` removes it), `theme` (`light`, `dark` or `system`), or both | `204`                                                 |
-| `POST /api/account/email`        | `email`                                                                                       | `200 { destination }`; a code goes to the new address |
+| `POST /api/account/email`        | `email`, `currentPassword`                                                                    | `200 { destination }`; a code goes to the new address |
 | `POST /api/account/email/verify` | `code`                                                                                        | `204`                                                 |
-| `DELETE /api/account`            | `confirmEmail`: the account's current email, typed by the user                                | `204`                                                 |
+| `DELETE /api/account`            | `currentPassword`                                                                             | `204`                                                 |
 
-The ID token carries `name`, `email` and `custom:theme`, so after a change the web app refreshes its tokens to show the new values.
+The ID token carries `name`, `email` and `custom:theme`, so after a change the web app refreshes its tokens to show the new values. A name and a theme sent together are saved in one Cognito call. Removing the name (`""`) is a separate call that runs first; if the theme then fails, the error has `code: "ProfilePartiallySaved"`, and sending the same request again is harmless.
 
-**Changing the email.** The new address only takes over once its code is confirmed. Until then the account keeps the old email, which still logs in, and the new one does not. After `email/verify` succeeds, only the new email logs in. Asking again sends a new code; the codes come out of the same daily email allowance as sign-up.
+**The current password.** Changing the email and deleting the account need the current password, so a stolen or left-open login cannot take over or delete the account. The API checks it with the same Cognito call as log-in (`InitiateAuth`, `USER_PASSWORD_AUTH` with the client's `SECRET_HASH`), using the username from the verified ID token, and refuses unless Cognito authenticated the same `sub`. The tokens that call returns are revoked and never sent back. The password is never logged, and validation errors name the field, never the value. Verifying the code (`email/verify`) does not ask again.
+
+**Limits.** Per account and hour (fixed windows starting on the hour):
+
+- 5 wrong passwords on these routes (`ACCOUNT_PASSWORD_FAILURES_PER_HOUR`). After that the API answers `429` (`code: "TooManyPasswordAttempts"`) without asking Cognito, so these routes cannot guess passwords faster than Cognito's own lockout. A correct password does not count.
+- 3 `POST /api/account/email` requests (`ACCOUNT_EMAIL_CHANGES_PER_HOUR`), each of which sends an email; then `429` (`code: "TooManyEmailChanges"`). A wrong password is refused before this count.
+
+Both answer with `Retry-After` (seconds until the window ends). The counters are conditional `ADD` writes on `__limit:account:*` items in the web-sessions table, next to the per-IP session limits, and DynamoDB TTL removes them an hour after their window. The Firestore store has no counters and does not apply these limits. There is no Turnstile check on the settings routes: the caller is already logged in, and these limits cover the routes that send email or check a password.
+
+**Changing the email.** The new address only takes over once its code is confirmed. Until then the account keeps the old email, which still logs in, and the new one does not. After `email/verify` succeeds, only the new email logs in. Asking again (**Resend code** in the web app, which asks for the password again) sends a new code; the codes come out of the same daily email allowance as sign-up.
 
 Errors:
 
-| Status | When                                                                                                     |
-| ------ | -------------------------------------------------------------------------------------------------------- |
-| `400`  | Invalid input, a wrong or expired code, or a `confirmEmail` that doesn't match                           |
-| `401`  | Missing or invalid ID token; access token missing, invalid, expired, revoked or for another user         |
-| `409`  | The new email belongs to another account, or (deletion) a clone is still running                         |
-| `429`  | Too many attempts; Cognito's own limits                                                                  |
-| `503`  | Accounts are not configured, Cognito could not send the email, or (deletion) a file could not be deleted |
+| Status | When                                                                                                                                                                                            |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid input, or a wrong or expired code                                                                                                                                                       |
+| `401`  | Missing or invalid ID token; access token missing, invalid, expired, revoked or for another user                                                                                                |
+| `403`  | Wrong current password (`code: "IncorrectPassword"`), or a password reset is required (`code: "PasswordResetRequired"`)                                                                         |
+| `409`  | The new email belongs to another account, or (deletion) a clone is still running or clones kept being added                                                                                     |
+| `429`  | Too many wrong passwords (`code: "TooManyPasswordAttempts"`, also when Cognito locks the user out for a while), too many email changes (`code: "TooManyEmailChanges"`), or Cognito's own limits |
+| `503`  | Accounts are not configured, Cognito could not send the email, or (deletion) a file could not be deleted                                                                                        |
 
 ### Deleting an account {#delete-account}
 
 `DELETE /api/account` is permanent. In order:
 
-1. The typed email must match the account, and none of the account's clones may still be queued or running (`409`: wait for it to finish). Nothing is deleted before these checks pass.
+1. The current password must be right, and none of the account's clones may still be queued or running (`409`: wait for it to finish). Nothing is deleted before these checks pass.
 2. Every job the account owns is deleted the same way as [deleting a history entry](./history#delete-voice-history-jobid): its result and part files first, then the record.
-3. The account's credit records are deleted (once credits exist, [#115](https://github.com/Aja-s-Org/EchoForge/issues/115)).
-4. The Cognito user is deleted. Its refresh tokens stop working and the email can sign up again straight away.
+3. Just before the user is deleted, the owned jobs are listed again, and step 2 runs for any clone another tab added meanwhile (a running one gets the same `409`). If new clones still appear after 5 rounds, the API answers `409` without deleting the user; trying again finishes the job.
+4. The account's credit records are deleted (once credits exist, [#115](https://github.com/Aja-s-Org/EchoForge/issues/115)).
+5. The Cognito user is deleted. Its refresh tokens stop working and the email can sign up again straight away.
 
-The Cognito user goes last so a failure part way is safe to retry: until then the user can still log in and try again, jobs already deleted are no longer listed, and a user that is already gone counts as deleted. Voice samples are not tied to the account; they expire with the bucket's 1-day rule. The web app logs out afterwards.
+The Cognito user goes last so a failure part way is safe to retry: until then the user can still log in and try again, jobs already deleted are no longer listed, and a user that is already gone counts as deleted. Voice samples are not tied to the account; they expire with the bucket's 1-day rule. The web app logs out afterwards and forgets the tab's own list of clones.
+
+One window remains: ID tokens are checked statelessly, so one issued before the deletion stays valid for up to 15 minutes afterwards, and the owner index is eventually consistent. A clone started with such a token, or one the index had not listed yet, can still be recorded for the deleted account. Nobody can list it, and its record expires with the jobs table's 30-day TTL.
 
 ## In the web app
 
 The pages are at `#/sign-up`, `#/confirm`, `#/log-in`, `#/forgot-password` and `#/settings`; the header has the log-in, sign-up and log-out buttons, **Settings**, and **History** when logged in. The login is kept in `localStorage`, so it lasts across tabs until logout.
 
-The theme (light, dark, or follow the system, the default) is on the settings page for everyone. It applies at once and is kept in `localStorage` (`echoforge.theme`). For a logged-in user it is also saved as the `custom:theme` attribute; logging in on another browser applies the saved theme.
+The theme (light, dark, or follow the system, the default) is on the settings page for everyone. It applies at once and is kept in `localStorage` (`echoforge.theme`). For a logged-in user it is also saved as the `custom:theme` attribute; logging in on another browser applies the saved theme. Saves go one at a time and only the newest choice is sent next, so quick changes always leave the account on the last one. A small script in `index.html` sets the theme before the page paints, so light mode never flashes dark.
+
+The change-email form and the delete confirmation ask for the current password, which is cleared from the form after each attempt. The code step of an email change survives a reload of the tab (`sessionStorage`, `echoforge.pendingEmailChange`) and has a **Resend code** action.
 
 ## Clones while logged in
 

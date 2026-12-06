@@ -34,7 +34,8 @@ The [settings](/api/accounts#settings) routes add one custom attribute to the us
 - Cognito only lets a pool's schema grow. Adding a custom attribute is an in-place `AddCustomAttributes` call: the plan shows `aws_cognito_user_pool.accounts` as **update in-place**. Changing or removing a `schema` block is refused by Cognito, and the only way around it is a new pool, which deletes every account. If a plan ever says `must be replaced`, stop.
 - The app client's read and write attributes are updated in place (`UpdateUserPoolClient`); its ID and secret stay the same.
 - Changing the email keeps the old one until the new one is confirmed (`attributes_require_verification_before_update = ["email"]`, set since #114).
-- The settings routes call Cognito with the user's own access token, so the API role needs no `cognito-idp` permissions.
+- The settings routes call Cognito with the user's own access token, so the API role needs no `cognito-idp` permissions. The current-password check on email changes and deletion uses the app client's existing `ALLOW_USER_PASSWORD_AUTH` flow with its secret, as log-in does, so neither the app client nor IAM changes for it.
+- The per-account limits on those routes (`ACCOUNT_EMAIL_CHANGES_PER_HOUR`, default 3, and `ACCOUNT_PASSWORD_FAILURES_PER_HOUR`, default 5) are counter items in the web-sessions table, which the API role can already update and which already has TTL on `expiresAt`. Set the variables on the Lambda only to change the defaults.
 - Deleting an account deletes the user's result files, which needs `s3:DeleteObject` on the samples bucket for the API role, as for [clone history](/api/history) deletes.
 
 ## Checking a deploy
