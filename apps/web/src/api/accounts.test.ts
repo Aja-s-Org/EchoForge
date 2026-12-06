@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ACCOUNT_KEY, AccountService } from './accounts';
+import {
+  LOGIN_ENDED_MESSAGE,
+  LOGIN_RENEWAL_FAILED_MESSAGE,
+  LoginEndedError,
+  LoginRenewalFailedError,
+} from './errors';
 
 const NOW = Date.parse('2026-12-06T12:00:00.000Z');
 
@@ -72,21 +78,129 @@ describe('AccountService', () => {
     const listener = vi.fn();
     accounts.subscribe(listener);
 
-    await expect(accounts.idToken(NOW)).resolves.toBeUndefined();
+    // Fails rather than returning nothing, so no caller carries on anonymously.
+    const error = await accounts
+      .idToken(NOW)
+      .catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(LoginEndedError);
+    expect(error).toMatchObject({ status: 401, message: LOGIN_ENDED_MESSAGE });
     expect(accounts.getSnapshot()).toBeUndefined();
     expect(window.localStorage.getItem(ACCOUNT_KEY)).toBeNull();
     expect(listener).toHaveBeenCalled();
+    // The log-in page shows why.
+    expect(accounts.peekNotice()).toBe(LOGIN_ENDED_MESSAGE);
   });
 
-  it('stays logged in when the refresh fails for network reasons', async () => {
+  it('stays logged in with a retryable error when the refresh fails for network reasons', async () => {
     stored(NOW - 1000);
     const accounts = new AccountService({
       fetch: vi.fn(async () => {
         throw new TypeError('Failed to fetch');
       }),
     });
-    await expect(accounts.idToken(NOW)).rejects.toThrow('Failed to fetch');
+    const error = await accounts
+      .idToken(NOW)
+      .catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(LoginRenewalFailedError);
+    expect(error).toMatchObject({
+      status: 0,
+      message: LOGIN_RENEWAL_FAILED_MESSAGE,
+    });
     expect(accounts.getSnapshot()).toBeDefined();
+  });
+
+  it('stays logged in with a retryable error when the refresh hits a server error', async () => {
+    stored(NOW - 1000);
+    const accounts = new AccountService({
+      fetch: vi.fn(async () => json(502, { message: 'Bad gateway' })),
+    });
+    const error = await accounts
+      .idToken(NOW)
+      .catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(LoginRenewalFailedError);
+    expect(error).toMatchObject({
+      status: 502,
+      message: LOGIN_RENEWAL_FAILED_MESSAGE,
+    });
+    expect(accounts.getSnapshot()).toBeDefined();
+  });
+
+  it('refreshes a refused ID token even when the clock says it is fresh', async () => {
+    stored(NOW + 14 * 60_000);
+    const fetch = vi.fn(async () =>
+      json(200, {
+        idToken: 'new.id.token',
+        expiresAt: new Date(NOW + 3_600_000).toISOString(),
+        user: { sub: 'sub-1', username: 'sub-1' },
+      })
+    );
+    const accounts = new AccountService({ fetch });
+
+    await expect(accounts.refreshIdToken('old.id.token')).resolves.toBe(
+      'new.id.token'
+    );
+    // Already replaced: a second caller gets the new token without a refresh.
+    await expect(accounts.refreshIdToken('old.id.token')).resolves.toBe(
+      'new.id.token'
+    );
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries an account request once with a refreshed token after a 401', async () => {
+    stored(Date.now() + 3_600_000);
+    const auths: (string | null)[] = [];
+    const fetch = vi.fn(
+      async (input: RequestInfo | URL, init: RequestInit = {}) => {
+        if (String(input) === '/api/auth/refresh') {
+          return json(200, {
+            idToken: 'new.id.token',
+            expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+            user: { sub: 'sub-1', username: 'sub-1' },
+          });
+        }
+        const auth = new Headers(init.headers).get('Authorization');
+        auths.push(auth);
+        return auth === 'Bearer new.id.token'
+          ? json(200, { entries: [] })
+          : json(401, { message: 'Unauthorized' });
+      }
+    );
+    const accounts = new AccountService({ fetch });
+
+    await expect(accounts.request('/voice/history')).resolves.toEqual({
+      entries: [],
+    });
+    expect(auths).toEqual(['Bearer old.id.token', 'Bearer new.id.token']);
+  });
+
+  it('does not retry an account request more than once', async () => {
+    stored(Date.now() + 3_600_000);
+    const fetch = vi.fn(async (input: RequestInfo | URL) =>
+      String(input) === '/api/auth/refresh'
+        ? json(200, {
+            idToken: 'new.id.token',
+            expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+            user: { sub: 'sub-1', username: 'sub-1' },
+          })
+        : json(401, { message: 'Unauthorized' })
+    );
+    const accounts = new AccountService({ fetch });
+
+    await expect(accounts.request('/voice/history')).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('logs out when an account request is refused and so is the refresh', async () => {
+    stored(Date.now() + 3_600_000);
+    const fetch = vi.fn(async () => json(401, { message: 'Unauthorized' }));
+    const accounts = new AccountService({ fetch });
+
+    await expect(accounts.request('/voice/history')).rejects.toBeInstanceOf(
+      LoginEndedError
+    );
+    expect(accounts.getSnapshot()).toBeUndefined();
   });
 
   it('forgets the login even when revocation fails', async () => {

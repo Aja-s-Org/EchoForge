@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { ApiError } from '../api/errors';
+import { ApiError, isLoginRenewalError } from '../api/errors';
 import {
   deleteHistoryEntry,
   fetchHistory,
@@ -49,6 +49,7 @@ function formatWhen(iso: string): string {
 }
 
 function historyError(error: unknown): string {
+  if (isLoginRenewalError(error)) return error.message;
   if (!(error instanceof ApiError)) {
     return 'Could not reach EchoForge. Check your connection and try again.';
   }
@@ -187,7 +188,8 @@ export function HistoryPage() {
 
   useEffect(() => {
     if (sub) return;
-    accounts.setNotice('Log in to see your clone history.');
+    // Keep a notice already set, such as "Your login has ended".
+    if (!accounts.peekNotice()) accounts.setNotice('Log in to see your clone history.');
     navigate(accountHref('log-in'));
   }, [accounts, sub]);
 

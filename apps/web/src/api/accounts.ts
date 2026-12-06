@@ -1,4 +1,10 @@
-import { ApiError, apiErrorFrom } from './errors';
+import {
+  ApiError,
+  apiErrorFrom,
+  LOGIN_ENDED_MESSAGE,
+  LoginEndedError,
+  LoginRenewalFailedError,
+} from './errors';
 
 type Fetch = typeof fetch;
 
@@ -69,7 +75,7 @@ export class AccountService {
   private readonly fetchImpl: Fetch;
   private session: AccountSession | undefined;
   private readonly listeners = new Set<() => void>();
-  private pendingRefresh: Promise<AccountSession | undefined> | undefined;
+  private pendingRefresh: Promise<AccountSession> | undefined;
   /** One-off message for the next page, e.g. "Email confirmed". */
   private notice: string | undefined;
 
@@ -209,68 +215,100 @@ export class AccountService {
   }
 
   /**
-   * A current ID token for `Authorization: Bearer`, refreshed when it is about
-   * to expire. Undefined when nobody is logged in or the login has ended.
+   * A current ID token, refreshed when it is about to expire by this
+   * browser's clock. Undefined only when nobody is logged in.
+   *
+   * Fails with `LoginEndedError` (after logging out locally) when the refresh
+   * token is refused, and with `LoginRenewalFailedError` (still logged in)
+   * when the server can't be reached. Callers must not carry on anonymously
+   * in either case: the user believes they are logged in.
    */
   async idToken(now = Date.now()): Promise<string | undefined> {
     const current = this.session;
     if (!current) return undefined;
     if (Date.parse(current.expiresAt) - REFRESH_MARGIN_MS > now)
       return current.idToken;
-    return (await this.refresh())?.idToken;
+    return (await this.refresh()).idToken;
+  }
+
+  /**
+   * A new ID token after the API refused `refused`, whatever this browser's
+   * clock says (#118). If another caller has already replaced that token,
+   * the current one is returned without a second refresh. Fails like
+   * `idToken`.
+   */
+  async refreshIdToken(refused: string): Promise<string> {
+    const current = this.session;
+    if (!current) throw new LoginEndedError();
+    if (current.idToken !== refused) return current.idToken;
+    return (await this.refresh()).idToken;
   }
 
   /**
    * A request as the logged-in user (`Authorization: Bearer <ID token>`), for
    * account routes such as the clone history (#118). Fails with 401 when
-   * nobody is logged in.
+   * nobody is logged in. If the API refuses the ID token, the login is
+   * refreshed once and the request retried once.
    */
   async request<T = void>(path: string, init: RequestInit = {}): Promise<T> {
     const token = await this.idToken();
     if (!token) throw new ApiError(401, 'Log in to continue.');
-    const headers = new Headers(init.headers);
-    headers.set('Accept', 'application/json');
-    headers.set('Authorization', `Bearer ${token}`);
-    const response = await this.fetchImpl(`${this.basePath}${path}`, {
-      ...init,
-      headers,
-    });
+    let response = await this.send(path, init, token);
+    if (response.status === 401) {
+      response = await this.send(path, init, await this.refreshIdToken(token));
+    }
     if (!response.ok) throw await apiErrorFrom(response);
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   }
 
-  private refresh(): Promise<AccountSession | undefined> {
+  private send(
+    path: string,
+    init: RequestInit,
+    token: string
+  ): Promise<Response> {
+    const headers = new Headers(init.headers);
+    headers.set('Accept', 'application/json');
+    headers.set('Authorization', `Bearer ${token}`);
+    return this.fetchImpl(`${this.basePath}${path}`, { ...init, headers });
+  }
+
+  private refresh(): Promise<AccountSession> {
     this.pendingRefresh ??= this.doRefresh().finally(() => {
       this.pendingRefresh = undefined;
     });
     return this.pendingRefresh;
   }
 
-  private async doRefresh(): Promise<AccountSession | undefined> {
+  private async doRefresh(): Promise<AccountSession> {
     const current = this.session;
-    if (!current) return undefined;
+    if (!current) throw new LoginEndedError();
+    let response: SessionResponse;
     try {
-      const response = await this.post<SessionResponse>('/auth/refresh', {
+      response = await this.post<SessionResponse>('/auth/refresh', {
         refreshToken: current.refreshToken,
         username: current.user.username,
       });
-      return this.remember({
-        ...response,
-        refreshToken: response.refreshToken ?? current.refreshToken,
-      });
     } catch (error) {
-      // A refused refresh token means the login is over; network trouble
-      // does not, so the user stays logged in and can try again.
+      // A refused refresh token means the login is over: log out here and
+      // tell the user. Network trouble or a server error does not, so the
+      // user stays logged in and can try again.
       if (
         error instanceof ApiError &&
         (error.status === 400 || error.status === 401)
       ) {
+        this.notice = LOGIN_ENDED_MESSAGE;
         this.forget();
-        return undefined;
+        throw new LoginEndedError();
       }
-      throw error;
+      throw new LoginRenewalFailedError(
+        error instanceof ApiError ? error.status : 0
+      );
     }
+    return this.remember({
+      ...response,
+      refreshToken: response.refreshToken ?? current.refreshToken,
+    });
   }
 
   private remember(session: AccountSession): AccountSession {

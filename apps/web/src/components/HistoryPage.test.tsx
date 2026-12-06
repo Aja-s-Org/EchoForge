@@ -77,6 +77,9 @@ describe('history page (#118)', () => {
     setup(() => json(200, { entries: [] }));
     const link = screen.getByRole('link', { name: 'History' });
     expect(link.getAttribute('href')).toBe('#/history');
+    // Let the history load finish inside the test, so its state updates are
+    // wrapped in act().
+    expect(await screen.findByText('No clones yet')).toBeTruthy();
   });
 
   it('lists clones newest first with status, text, backend and audio state', async () => {
@@ -206,11 +209,51 @@ describe('history page (#118)', () => {
     expect(screen.getByRole('link', { name: 'Start a clone' }).getAttribute('href')).toBe('#/');
   });
 
-  it('says so when the login has ended', async () => {
-    setup((url) =>
-      url.startsWith('/api/voice/history?') ? json(401, { message: 'Log in to continue' }) : undefined
-    );
+  it('refreshes the login once and retries when the ID token is refused', async () => {
+    const { calls } = setup((url) => {
+      if (url === '/api/auth/refresh') {
+        return json(200, { ...SESSION, idToken: 'n.e.w', refreshToken: undefined });
+      }
+      if (url.startsWith('/api/voice/history?')) {
+        return calls.at(-1)?.auth === 'Bearer n.e.w'
+          ? json(200, { entries: [entry({ firstLine: 'After refresh' })] })
+          : json(401, { message: 'Log in to continue' });
+      }
+      return undefined;
+    });
 
-    expect((await screen.findByRole('alert')).textContent).toMatch(/login has ended/);
+    expect(await screen.findByText('“After refresh”')).toBeTruthy();
+    expect(calls.map((call) => call.url)).toEqual([
+      '/api/voice/history?limit=20',
+      '/api/auth/refresh',
+      '/api/voice/history?limit=20',
+    ]);
+  });
+
+  it('logs out and says so when the refused login cannot be refreshed', async () => {
+    const { services } = setup((url) => {
+      if (url === '/api/auth/refresh') return json(401, { message: 'Refresh token revoked' });
+      if (url.startsWith('/api/voice/history?')) return json(401, { message: 'Log in to continue' });
+      return undefined;
+    });
+
+    await waitFor(() => expect(window.location.hash).toBe('#/log-in'));
+    expect(await screen.findByText('Your login has ended, please log in again.')).toBeTruthy();
+    expect(services.accounts.getSnapshot()).toBeUndefined();
+    expect(window.localStorage.getItem(ACCOUNT_KEY)).toBeNull();
+    expect(screen.queryByRole('link', { name: 'History' })).toBeNull();
+  });
+
+  it('stays logged in with a retryable error when the refresh cannot reach the server', async () => {
+    const { services } = setup((url) => {
+      if (url === '/api/auth/refresh') return json(503, { message: 'down' });
+      if (url.startsWith('/api/voice/history?')) return json(401, { message: 'Log in to continue' });
+      return undefined;
+    });
+
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      "Couldn't reach the server, try again."
+    );
+    expect(services.accounts.getSnapshot()).toBeDefined();
   });
 });

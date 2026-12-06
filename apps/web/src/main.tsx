@@ -25,7 +25,11 @@ const accounts = new AccountService();
 const services = {
   // A logged-in user's clones carry their ID token so they land in their
   // history (#118); anonymous clones send only the tab's web session.
-  api: new ApiClient({ turnstileToken, accountToken: () => accounts.idToken() }),
+  api: new ApiClient({
+    turnstileToken,
+    accountToken: () => accounts.idToken(),
+    refreshAccountToken: (refused) => accounts.refreshIdToken(refused),
+  }),
   jobs: new JobStore(),
   accounts,
   turnstile,
