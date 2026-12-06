@@ -1,3 +1,22 @@
+## 0.1.0-alpha.21 (2026-12-06)
+
+### 🚀 Features
+
+- **aws:** add a Cognito user pool for accounts ([#114](https://github.com/Aja-s-Org/EchoForge/pull/114))
+- **aws:** shorten account token lifetimes to 15 minutes and 3 days ([#114](https://github.com/Aja-s-Org/EchoForge/pull/114))
+- **backend-api:** add Cognito accounts and an ID token guard ([#114](https://github.com/Aja-s-Org/EchoForge/pull/114))
+- **web:** add sign up, confirm, log in and forgot password pages ([#114](https://github.com/Aja-s-Org/EchoForge/pull/114))
+
+### 🩹 Fixes
+
+- **aws:** drop the expiry claim from the Cognito code email ([#114](https://github.com/Aja-s-Org/EchoForge/pull/114))
+- **backend-api:** make account routes fail closed without a Turnstile secret ([#114](https://github.com/Aja-s-Org/EchoForge/pull/114))
+- **web:** keep the login in step across tabs ([#114](https://github.com/Aja-s-Org/EchoForge/pull/114))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.20 (2026-12-06)
 
 ### 🩹 Fixes
