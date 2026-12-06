@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountHref, HISTORY_HREF, jobHref, parseRoute } from './useRoute';
+import { accountHref, HISTORY_HREF, jobHref, parseRoute, SETTINGS_HREF } from './useRoute';
 
 describe('parseRoute', () => {
   it('reads job pages and falls back to home', () => {
@@ -23,5 +23,10 @@ describe('parseRoute', () => {
   it('reads the history page (#118)', () => {
     expect(parseRoute(HISTORY_HREF)).toEqual({ name: 'history' });
     expect(parseRoute('#/history/x')).toEqual({ name: 'home' });
+  });
+
+  it('reads the settings page (#116)', () => {
+    expect(parseRoute(SETTINGS_HREF)).toEqual({ name: 'settings' });
+    expect(parseRoute('#/settings/x')).toEqual({ name: 'home' });
   });
 });
