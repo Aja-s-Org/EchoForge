@@ -20,6 +20,7 @@ import {
 } from '../auth/cognito-token-verifier';
 import { WebApiKeyGuard } from '../auth/web-api-key.guard';
 import { WebSessionService } from '../auth/web-session.service';
+import { CreditsService } from '../credits/credits.service';
 import { InMemoryJobStore } from '../jobs/in-memory-job-store';
 import { InMemoryCloneJobQueue } from '../jobs/job-queue';
 import { JobQueueService } from '../jobs/job-queue.service';
@@ -48,7 +49,7 @@ const CLAIMS: AccountClaims = {
  */
 Reflect.defineMetadata(
   'design:paramtypes',
-  [VoiceService, ErrorHandlerService, StorageService],
+  [VoiceService, ErrorHandlerService, StorageService, CreditsService],
   VoiceController
 );
 Reflect.defineMetadata(
@@ -107,6 +108,10 @@ describe('POST /voice/clone with an account token (HTTP, #118)', () => {
           useValue: new ErrorHandlerService(database, metrics),
         },
         { provide: StorageService, useValue: storage },
+        {
+          provide: CreditsService,
+          useValue: new CreditsService(database, sessions),
+        },
       ],
     })
     class CloneRouteModule {}
