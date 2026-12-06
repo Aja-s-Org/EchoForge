@@ -4,23 +4,11 @@
 The Google Cloud deployment is shelved as of 2026-12-06, so this page's Google Cloud sections aren't maintained or tested, and may fall behind AWS: accounts, credits and the Chatterbox model will be AWS-only. AWS is the supported deploy target; see [AWS](/deploy/aws/).
 :::
 
-The [web app](/components/web-app) is static files. Both deployments serve the
-same `dist/apps/web` build and forward `/api/**` to the API on the same origin,
-so the page and the API share one origin and browser API calls need no CORS.
-
-## Google Cloud (Firebase Hosting)
-
-The web app is served by Firebase Hosting at `https://<project>.web.app`
-(`terraform output web_url`).
-
-- `hosting.tf` enables the Firebase APIs, adds Firebase to the project and creates the default Hosting site.
-- The release build's `deploy-web` step uploads `dist/apps/web` with `firebase deploy`, after `terraform apply`.
-- `firebase.json` at the repository root rewrites `/api/**` to the `echoforge-api` Cloud Run service.
-
-### Settings that follow from the rewrite
-
-- **`api_trust_proxy_hops = 2`.** The rewrite adds a proxy in front of Cloud Run. Without this, every visitor would share the Firebase proxy's address for the per-IP session limit. A caller going straight to the `run.app` URL can then put one made-up address in `X-Forwarded-For`; Turnstile (#62) is the real defence against that.
-- **`cors_origins` lists both Hosting domains**, because the browser uploads samples straight to the bucket.
+The [web app](/components/web-app) is static files. The AWS deployment (and the
+shelved Google Cloud one) serves the same `dist/apps/web` build and forwards
+`/api/**` to the API on the same origin, so the page and the API share one
+origin and browser API calls need no CORS. See also
+[AWS › Web hosting](./aws/hosting).
 
 ## AWS (S3 and CloudFront)
 
@@ -66,18 +54,26 @@ Set `web_custom_domain` and either an issued `web_certificate_arn` in
 certificate and the alias records. See
 [AWS › Web app](https://github.com/Aja-s-Org/EchoForge/blob/main/infrastructure/aws/README.md#web-app).
 
+## Google Cloud (shelved): Firebase Hosting
+
+The web app is served by Firebase Hosting at `https://<project>.web.app`
+(`terraform output web_url`).
+
+- `hosting.tf` enables the Firebase APIs, adds Firebase to the project and creates the default Hosting site.
+- The release build's `deploy-web` step uploads `dist/apps/web` with `firebase deploy`, after `terraform apply`.
+- `firebase.json` at the repository root rewrites `/api/**` to the `echoforge-api` Cloud Run service.
+
+### Settings that follow from the rewrite
+
+- **`api_trust_proxy_hops = 2`.** The rewrite adds a proxy in front of Cloud Run. Without this, every visitor would share the Firebase proxy's address for the per-IP session limit. A caller going straight to the `run.app` URL can then put one made-up address in `X-Forwarded-For`; Turnstile (#62) is the real defence against that.
+- **`cors_origins` lists both Hosting domains**, because the browser uploads samples straight to the bucket.
+
 ## Redeploy only the site
 
 From a checkout of a release tag:
 
 ```bash
 npx nx build web
-```
-
-On Google Cloud:
-
-```bash
-npx firebase-tools deploy --only hosting --project <project>
 ```
 
 On AWS:
@@ -112,4 +108,10 @@ aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "assets/" \
   done
 aws s3 cp "$CUR" "s3://$BUCKET/$MANIFEST" --cache-control "no-cache"
 aws cloudfront create-invalidation --distribution-id "$DIST" --paths '/*'
+```
+
+On the shelved Google Cloud deployment:
+
+```bash
+npx firebase-tools deploy --only hosting --project <project>
 ```

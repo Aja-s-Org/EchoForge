@@ -12,7 +12,7 @@ Skipped jobs count as passing, so pull requests can still be merged.
 
 ## Deploy target
 
-The repository variable `DEPLOY_TARGET` picks where a release deploys. `aws` is the supported value. `gcp` still works but selects the [shelved Google Cloud deployment](/deploy/gcp), which isn't maintained or tested.
+The repository variable `DEPLOY_TARGET` picks where a release deploys. `aws` is the supported value. `gcp` still selects the [shelved Google Cloud deployment](/deploy/gcp) workflow, which isn't maintained or tested.
 
 | `DEPLOY_TARGET`         | A release tag runs                                                                        | Also needs                                                      |
 | ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------- |

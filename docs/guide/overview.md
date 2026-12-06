@@ -19,7 +19,7 @@ It's an Nx monorepo.
 ## Key ideas
 
 - **Files never pass through the API.** Samples go straight to cloud storage on a signed URL, and results come back the same way. Storage itself rejects an upload that's too big or the wrong type.
-- **Clones are background jobs.** The API queues a job and returns at once. Each clone runs as its own ECS task, so nothing runs, or costs money, between clones.
+- **Clones are background jobs.** The API queues a job and returns at once. Each clone runs as its own ECS task (or a Cloud Run job execution on the shelved Google Cloud deployment), so nothing runs, or costs money, between clones.
 - **Long scripts are split.** A script that would take more than about 30 minutes is cut at sentence ends into up to four parts that run side by side.
 - **Browsers don't hold keys.** Each tab gets its own short-lived token and can only see its own jobs.
 - **Nothing is kept for long.** Samples, results and job records are deleted after about a day.
