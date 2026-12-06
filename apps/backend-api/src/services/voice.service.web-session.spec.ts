@@ -118,6 +118,29 @@ describe('VoiceService web sessions', () => {
       ).rejects.toBeInstanceOf(RateLimitException);
     });
 
+    it('lets an admin skip the tab’s limits and credits, still recording usage (#117)', async () => {
+      vi.stubEnv('WEB_SESSION_MAX_CLONES_PER_HOUR', '1');
+      vi.stubEnv('WEB_SESSION_MAX_ACTIVE_JOBS', '1');
+      vi.stubEnv('VOICE_CREDITS_USER_DAILY_MINUTES', '0.1');
+      const long = { ...request, transcription: 'A much longer script. '.repeat(20) };
+      for (let index = 0; index < 3; index += 1) {
+        await service.cloneVoice(long, undefined, SID_A, 'sub-root', { admin: true });
+      }
+      const [balance] = await store.getCreditBalances([
+        `user:sub-root:${creditDay()}`,
+      ]);
+      expect(balance?.usedSeconds).toBeGreaterThan(6);
+      expect(await store.countWebSessionClones(SID_A, new Date(0))).toBe(3);
+    });
+
+    it('does not treat a non-admin as an admin by default (#117)', async () => {
+      vi.stubEnv('VOICE_CREDITS_USER_DAILY_MINUTES', '0.1');
+      const long = { ...request, transcription: 'A much longer script. '.repeat(20) };
+      await expect(
+        service.cloneVoice(long, undefined, SID_A, 'sub-ada'),
+      ).rejects.toMatchObject({ status: 402 });
+    });
+
     it('stops handing out links for an owned job once its audio has expired', async () => {
       const result = await service.cloneVoice(request, undefined, SID_A, 'sub-ada');
       await store.update(result.jobId, {

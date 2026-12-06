@@ -145,12 +145,17 @@ export class VoiceService {
    * (#118). It is only recorded alongside a web session: the tab's limits
    * still apply, and the job then keeps its record for 30 days in the
    * account's history. API-key clones never get an owner.
+   *
+   * `options.admin` (#117, from `isAdmin` in auth/admin-role.ts) marks a
+   * signed-in admin: no credit allowance (usage is still recorded) and no
+   * per-tab limits. The global concurrency caps still apply at dispatch.
    */
   async cloneVoice(
     request: CloneVoiceRequest,
     clientIp?: string,
     webSessionId?: string,
     ownerSub?: string,
+    options: { admin?: boolean } = {},
   ): Promise<CloneVoiceResponse> {
     if (webSessionId) {
       const expectedPrefix = `uploads/${webSessionId}/`;
@@ -271,6 +276,7 @@ export class VoiceService {
       ? await this.createWebSessionJob(newJob, webSessionId, {
           ...(ownerSub ? { ownerSub } : {}),
           ...(clientIp ? { clientIp } : {}),
+          ...(ownerSub && options.admin ? { admin: true } : {}),
         })
       : await this.databaseService.createJob(newJob);
 
@@ -296,9 +302,15 @@ export class VoiceService {
   private async createWebSessionJob(
     input: NewVoiceJob,
     webSessionId: string,
-    identity: { ownerSub?: string; clientIp?: string },
+    identity: { ownerSub?: string; clientIp?: string; admin?: boolean },
   ): Promise<VoiceJob> {
     const now = new Date();
+    // Admins (#117) skip the per-tab caps; the store still counts the job.
+    const unlimited = Number.MAX_SAFE_INTEGER;
+    const maxActiveJobs = identity.admin ? unlimited : getWebSessionMaxActiveJobs();
+    const maxClonesPerHour = identity.admin
+      ? unlimited
+      : getWebSessionMaxClonesPerHour();
     // The exact submitted text, untrimmed, as the web app estimates it.
     const estimateSeconds = estimateCreditSeconds(
       input.transcription,
@@ -312,8 +324,8 @@ export class VoiceService {
         result = await this.databaseService.createWebSessionJob({
           ...job,
           webSessionId,
-          maxActiveJobs: getWebSessionMaxActiveJobs(),
-          maxClonesPerHour: getWebSessionMaxClonesPerHour(),
+          maxActiveJobs,
+          maxClonesPerHour,
           clonesSince: new Date(now.getTime() - 60 * 60 * 1000),
           ...(plan
             ? { creditReservation: { seconds: estimateSeconds, accounts: plan.accounts } }
@@ -328,7 +340,15 @@ export class VoiceService {
       // balance is closed: charge the account that claimed it, and give it
       // the clone, as the claim would have.
       job = { ...input, ownerSub: result.claimedBy };
-      plan = creditPlanFor({ webSessionId, ownerSub: result.claimedBy }, now);
+      plan = creditPlanFor(
+        {
+          webSessionId,
+          ownerSub: result.claimedBy,
+          // Still an admin only if the admin's own account claimed the tab.
+          admin: identity.admin === true && result.claimedBy === identity.ownerSub,
+        },
+        now,
+      );
     }
 
     if (result.outcome === 'session-claimed') {

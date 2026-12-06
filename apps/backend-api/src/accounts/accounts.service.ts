@@ -23,6 +23,7 @@ import {
 import { createHmac } from 'crypto';
 import { CognitoConfig, getCognitoConfig } from '../config/accounts.config';
 import { RateLimitException } from '../auth/rate-limit.exception';
+import { isAdmin } from '../auth/admin-role';
 
 /** The subset of the SDK client the service uses; replaced in tests. */
 export interface CognitoClientLike {
@@ -38,6 +39,8 @@ export interface AccountUser {
   /** `custom:theme` (#116): light, dark or system. */
   theme?: string;
   username: string;
+  /** True for members of the `admin` group (#117); a UI hint only. */
+  admin?: boolean;
 }
 
 export interface AccountSession {
@@ -295,6 +298,9 @@ export class AccountsService {
         ...(typeof claims['custom:theme'] === 'string'
           ? { theme: claims['custom:theme'] }
           : {}),
+        // Only tells the web app to show the admin page (#117); every admin
+        // route checks the verified token's groups on the server.
+        ...(isAdmin({ groups: tokenGroups(claims) }) ? { admin: true } : {}),
       },
     };
   }
@@ -374,6 +380,14 @@ export class AccountsService {
         );
     }
   }
+}
+
+/** `cognito:groups` from a decoded (not verified) token payload. */
+function tokenGroups(claims: Record<string, unknown>): string[] {
+  const groups = claims['cognito:groups'];
+  return Array.isArray(groups)
+    ? groups.filter((group): group is string => typeof group === 'string')
+    : [];
 }
 
 export function normalizeEmail(email: string): string {

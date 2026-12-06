@@ -36,6 +36,11 @@ export interface CreditIdentity {
   ownerSub?: string;
   /** Anonymous visitors are also capped per IP per day. */
   clientIp?: string;
+  /**
+   * The signed-in user is an admin (#117): unlimited, usage still recorded.
+   * Ignored without `ownerSub`. Set it from `isAdmin(request.user.account)`.
+   */
+  admin?: boolean;
 }
 
 export interface CreditPlan {
@@ -103,18 +108,28 @@ export function ipAccountId(clientIp: string, day: string): string {
   return `ip:${ipLimitKey(clientIp)}:${day}`;
 }
 
-/** A signed-in user's balance for today. */
+/** The balance ID of a signed-in user's day, e.g. `user:<sub>:2026-12-06`. */
+export function userAccountId(ownerSub: string, day: string): string {
+  return `user:${ownerSub}:${day}`;
+}
+
+/**
+ * A signed-in user's balance for today. An admin's (#117, `isAdmin` in
+ * auth/admin-role.ts) has no allowance: the store still records every
+ * second they use, but never refuses a clone for credits.
+ */
 export function userAccount(
   ownerSub: string,
   now: Date = new Date(),
-  env: Env = process.env
+  env: Env = process.env,
+  options: { admin?: boolean } = {}
 ): CreditAccount {
   const day = creditDay(now);
   return {
-    id: `user:${ownerSub}:${day}`,
-    // TODO(#117): admins get no allowance here (unlimited): their usage is
-    // still recorded, but a clone is never refused.
-    allowanceSeconds: userDailyAllowanceSeconds(env),
+    id: userAccountId(ownerSub, day),
+    ...(options.admin
+      ? {}
+      : { allowanceSeconds: userDailyAllowanceSeconds(env) }),
     expiresAt: creditBalanceExpiresAt(day),
   };
 }
@@ -133,7 +148,11 @@ export function creditPlanFor(
   if (identity.ownerSub) {
     return {
       scope: 'account',
-      accounts: [userAccount(identity.ownerSub, now, env)],
+      accounts: [
+        userAccount(identity.ownerSub, now, env, {
+          admin: identity.admin === true,
+        }),
+      ],
     };
   }
   const day = creditDay(now);
@@ -163,13 +182,27 @@ export function creditPlanFor(
 /** What the web app shows: GET /voice/credits. */
 export interface CreditSummary {
   scope: 'account' | 'anonymous' | 'service';
-  /** True for API-key clients (no credits) and unlimited accounts. */
+  /** True for API-key clients (no credits) and admins (#117). */
   unlimited: boolean;
+  /** Today's allowance, including any minutes an admin granted (#117). */
   allowanceSeconds?: number;
+  /** Part of `allowanceSeconds` an admin granted for today (#117). */
+  grantedSeconds?: number;
   usedSeconds?: number;
   remainingSeconds?: number;
   /** Next 00:00 UTC, when daily balances reset. */
   resetsAt?: string;
+}
+
+/**
+ * What a balance allows today: its allowance plus any minutes an admin
+ * granted (#117). Only meaningful for an account that has an allowance.
+ */
+export function effectiveAllowanceSeconds(
+  account: Pick<CreditAccount, 'allowanceSeconds'>,
+  balance: Pick<CreditBalance, 'grantedSeconds'> | undefined
+): number {
+  return (account.allowanceSeconds ?? 0) + (balance?.grantedSeconds ?? 0);
 }
 
 /**
@@ -199,18 +232,23 @@ export function summarizeCredits(
   for (const entry of limited) {
     const left = remainingCreditSeconds(
       entry.balance?.usedSeconds ?? 0,
-      entry.account.allowanceSeconds ?? 0
+      effectiveAllowanceSeconds(entry.account, entry.balance)
     );
     if (left < remaining) {
       remaining = left;
       tightest = entry;
     }
   }
-  const allowanceSeconds = tightest.account.allowanceSeconds ?? 0;
+  const allowanceSeconds = effectiveAllowanceSeconds(
+    tightest.account,
+    tightest.balance
+  );
+  const grantedSeconds = tightest.balance?.grantedSeconds ?? 0;
   return {
     scope: plan.scope,
     unlimited: false,
     allowanceSeconds,
+    ...(grantedSeconds > 0 ? { grantedSeconds } : {}),
     usedSeconds: Math.min(
       allowanceSeconds,
       Math.max(0, tightest.balance?.usedSeconds ?? 0)
