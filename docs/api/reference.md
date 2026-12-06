@@ -86,13 +86,14 @@ Queues a clone from an uploaded sample. [Details](./clone-a-voice#_3-queue-the-c
 | `language` | string | no | `en` (default) or `zh` |
 | `speed` | number | no | `0.5` to `2.0`, default `1.0` |
 | `sampleTranscript` | string | no | Ignored for samples longer than about 12 seconds |
+| `voiceConsent` | object | web token, except admins | `{ "accepted": true, "version": "consent-v1" }`: the [voice-consent attestation](./clone-a-voice#voice-consent). API-key clients and admins are exempt; the key holder is responsible for consent |
 
 With a web token, an optional `X-Account-Token: <Cognito ID token>` header saves the clone to that account's [history](./history) and keeps its record for 30 days. API-key requests ignore the header.
 
 | Status | When |
 |---|---|
 | `202` | `{ jobId, status: "queued", estimatedTime }` |
-| `400` | Invalid body, or text too long to clone in time |
+| `400` | Invalid body, or text too long to clone in time. With a web token (not an admin): `voiceConsent` missing or not accepted (`code: "VoiceConsentRequired"`), or an old version (`code: "VoiceConsentOutdated"`); both carry `currentVersion` |
 | `401` | No valid credential, or an `X-Account-Token` that is not a valid ID token (`code: "AccountTokenInvalid"`) |
 | `404` | Web token, and the sample belongs to another session |
 | `402` | Web token, and the clone's estimated audio is more than the [credits](./credits#insufficient-credits) left (`code: "InsufficientCredits"`) |
@@ -136,7 +137,7 @@ The caller's minutes of audio left and when they reset. [Details](./credits#get-
 
 ### POST /voice/clone-with-upload
 
-Uploads a small sample and queues the clone in one `multipart/form-data` request. API key only.
+Uploads a small sample and queues the clone in one `multipart/form-data` request. API key only, so no `voiceConsent` is needed: the key holder is responsible for consent.
 
 | Form field | Required | Notes |
 |---|---|---|

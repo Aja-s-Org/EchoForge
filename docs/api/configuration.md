@@ -25,17 +25,24 @@ The API reads plain environment variables. It uses no cloud-specific secret SDK:
 
 ## Web sessions
 
-| Variable                                  | Default                     | Notes                                                                |
-| ----------------------------------------- | --------------------------- | -------------------------------------------------------------------- |
-| `WEB_SESSION_SIGNING_KEY`                 | none                        | At least 32 random bytes. Without it `/api/web/*` returns `503`      |
-| `TURNSTILE_SECRET_KEY`                    | none                        | Unset skips Turnstile. Local development only                        |
-| `WEB_SESSION_REQUIRE_TURNSTILE`           | `false` (Terraform: `true`) | With no Turnstile secret, return `503` instead of skipping the check |
-| `WEB_SESSION_TTL_SECONDS`                 | `43200` (12 h)              | Token lifetime                                                       |
-| `WEB_SESSION_MAX_AGE_SECONDS`             | `604800` (7 days)           | Refresh can't extend a session past this                             |
-| `WEB_SESSION_REFRESH_GRACE_SECONDS`       | `3600` (1 h)                | How long after expiry a token can still be refreshed                 |
-| `WEB_SESSION_MAX_ACTIVE_JOBS`             | `2`                         | Queued or running jobs per session                                   |
-| `WEB_SESSION_MAX_CLONES_PER_HOUR`         | `10`                        | Clones per session per hour                                          |
-| `WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR` | `20`                        | Sessions per IP per hour                                             |
+| Variable                                  | Default                      | Notes                                                                                      |
+| ----------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------ |
+| `WEB_SESSION_SIGNING_KEY`                 | none                         | At least 32 random bytes. Without it `/api/web/*` returns `503`                            |
+| `VOICE_CONSENT_IP_SALT`                   | derived from the signing key | Salt for the `ipHash` in [voice-consent records](./clone-a-voice#voice-consent). See below |
+| `TURNSTILE_SECRET_KEY`                    | none                         | Unset skips Turnstile. Local development only                                              |
+| `WEB_SESSION_REQUIRE_TURNSTILE`           | `false` (Terraform: `true`)  | With no Turnstile secret, return `503` instead of skipping the check                       |
+| `WEB_SESSION_TTL_SECONDS`                 | `43200` (12 h)               | Token lifetime                                                                             |
+| `WEB_SESSION_MAX_AGE_SECONDS`             | `604800` (7 days)            | Refresh can't extend a session past this                                                   |
+| `WEB_SESSION_REFRESH_GRACE_SECONDS`       | `3600` (1 h)                 | How long after expiry a token can still be refreshed                                       |
+| `WEB_SESSION_MAX_ACTIVE_JOBS`             | `2`                          | Queued or running jobs per session                                                         |
+| `WEB_SESSION_MAX_CLONES_PER_HOUR`         | `10`                         | Clones per session per hour                                                                |
+| `WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR` | `20`                         | Sessions per IP per hour                                                                   |
+
+### Voice-consent IP salt {#voice-consent-ip-salt}
+
+Each web clone's [voice-consent record](./clone-a-voice#voice-consent) keeps the client IP only as `ipHash`: a hex HMAC-SHA256 of the address under a secret salt. The salt is what stops anyone with the table from simply hashing every IPv4 address to recover the IP.
+
+By default the salt is derived from `WEB_SESSION_SIGNING_KEY` (an HMAC of a fixed label under it), so a deployment needs no extra secret and pays for none: every web clone already needs the signing key. Set `VOICE_CONSENT_IP_SALT` to pin the salt independently, for example before rotating the signing key, if hashes recorded before and after the rotation must stay comparable. Terraform doesn't set it. If neither is set, which can't happen for a web clone, no `ipHash` is stored.
 
 ## Accounts
 
