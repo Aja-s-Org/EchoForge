@@ -35,8 +35,12 @@
   --stripe-amber: #3a3220;
   --script-text: #c9d6da;
   --danger: #c2464a;
-  --danger-hover: #d65a5e;
+  --danger-hover: #ad3a3e;
   --danger-ink: #ffffff;
+  /* Filled buttons and chips with text, and the result waveform (#116). */
+  --primary-fill: #2bd4b4;
+  --primary-fill-hover: #4fe0c4;
+  --waveform: #2bd4b4;
   --radius-lg: 20px;
   --radius-md: 16px;
   --radius-sm: 12px;
@@ -62,7 +66,7 @@
   --divider: #dfe7e9;
   --teal: #0f9e85;
   --teal-ink: #ffffff;
-  --teal-text: #0b7f6b;
+  --teal-text: #0a7563;
   --teal-hover: #075c4e;
   --teal-soft: #e0f5f0;
   --teal-badge: #ccefe7;
@@ -71,7 +75,7 @@
   --text: #0f1b20;
   --muted: #4c6169;
   --subtle: #5f737b;
-  --amber: #9a6a07;
+  --amber: #865c05;
   --amber-soft: #fbf0d9;
   --red: #b3373b;
   --red-soft: #fbe5e5;
@@ -88,6 +92,10 @@
   --script-text: #22343b;
   --danger: #b3373b;
   --danger-hover: #9c2c30;
+  /* White text needs a darker fill than --teal for 4.5:1 (#116). */
+  --primary-fill: #0b7f6b;
+  --primary-fill-hover: #096b5a;
+  --waveform: #0b7f6b;
   color-scheme: light;
 }
 
@@ -150,7 +158,7 @@ button {
   top: -48px;
   padding: 8px 12px;
   border-radius: 8px;
-  background: var(--teal);
+  background: var(--primary-fill);
   color: var(--teal-ink);
   font-weight: 600;
   z-index: 10;
@@ -315,20 +323,22 @@ button {
 }
 .btn:disabled { cursor: not-allowed; }
 .btn-primary {
-  background: var(--teal);
+  background: var(--primary-fill);
   color: var(--teal-ink);
 }
-.btn-primary:hover:not(:disabled) { background: var(--teal-bright); color: var(--teal-ink); }
+.btn-primary:hover:not(:disabled) { background: var(--primary-fill-hover); color: var(--teal-ink); }
 .btn-primary:disabled {
   background: var(--primary-disabled);
   color: var(--primary-disabled-text);
 }
 .btn-primary[aria-busy='true'] {
-  background: var(--teal);
+  background: var(--primary-fill);
   color: var(--teal-ink);
   cursor: progress;
   opacity: 0.85;
 }
+/* Translucent white text on the light fill would drop below 4.5:1. */
+:root[data-theme='light'] .btn-primary[aria-busy='true'] { opacity: 1; }
 .btn-lg {
   min-height: 52px;
   padding: 0 28px;
@@ -706,7 +716,7 @@ button {
 }
 .state-chip.tone-waiting { background: var(--amber-soft); color: var(--amber); }
 .state-chip.tone-working { background: var(--teal-soft); color: var(--teal-text); }
-.state-chip.tone-ready { background: var(--teal); color: var(--teal-ink); }
+.state-chip.tone-ready { background: var(--primary-fill); color: var(--teal-ink); }
 .state-chip.tone-failed { background: var(--red-soft); color: var(--red); }
 .detail-title {
   font-family: var(--font-head);
