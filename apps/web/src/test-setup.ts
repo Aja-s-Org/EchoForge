@@ -11,5 +11,6 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   window.sessionStorage.clear();
+  window.localStorage.clear();
   window.location.hash = '';
 });

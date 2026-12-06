@@ -1,18 +1,31 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { AccountService } from './api/accounts';
 import { ApiClient } from './api/client';
-import { createTurnstileTokenSource } from './api/turnstile';
+import {
+  createTurnstileTokenSource,
+  type TurnstileFactory,
+} from './api/turnstile';
 import { App } from './App';
 import { AppContext } from './state/AppContext';
 import { JobStore } from './state/jobStore';
 import './styles.css';
 
-const turnstileToken = createTurnstileTokenSource({
-  siteKey: import.meta.env['VITE_TURNSTILE_SITE_KEY'] as string | undefined,
-});
+const siteKey = import.meta.env['VITE_TURNSTILE_SITE_KEY'] as
+  | string
+  | undefined;
+const turnstileToken = createTurnstileTokenSource({ siteKey });
+// The account forms use the same site key; each form gets its own widget and
+// action so the API can tell their tokens apart (#114).
+const turnstile: TurnstileFactory | undefined = siteKey?.trim()
+  ? (action, container) =>
+      createTurnstileTokenSource({ siteKey, action, container })
+  : undefined;
 const services = {
   api: new ApiClient({ turnstileToken }),
   jobs: new JobStore(),
+  accounts: new AccountService(),
+  turnstile,
 };
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing #root element');

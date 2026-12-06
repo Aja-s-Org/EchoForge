@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { AccountPages } from './components/AccountPages';
 import { Header } from './components/Header';
 import { JobDetail } from './components/JobDetail';
 import { JobList } from './components/JobList';
@@ -39,7 +40,9 @@ export function App() {
       <a className="skip-link" href="#main">Skip to content</a>
       <Header fileCount={list.length} />
       <main id="main" className="page">
-        {route.name === 'job' ? (
+        {route.name === 'account' ? (
+          <AccountPages page={route.page} />
+        ) : route.name === 'job' ? (
           <JobDetail
             job={list.find((job) => job.jobId === route.jobId)}
             tracked={statuses[route.jobId]}

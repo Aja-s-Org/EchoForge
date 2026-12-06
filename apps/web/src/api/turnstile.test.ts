@@ -36,6 +36,23 @@ function fakeTurnstile(answer: (callbacks: Callbacks, call: number) => void) {
 const container = () => document.createElement('div');
 
 describe('createTurnstileTokenSource', () => {
+  it('tags tokens with the form action, defaulting to web-session', async () => {
+    const api = fakeTurnstile(({ callback }) => callback('token'));
+    for (const action of [undefined, 'log-in']) {
+      const token = createTurnstileTokenSource({
+        siteKey: 'k',
+        loadApi: async () => api,
+        container,
+        action,
+      });
+      await token?.();
+    }
+    const actions = vi
+      .mocked(api.render)
+      .mock.calls.map(([, options]) => options['action']);
+    expect(actions).toEqual(['web-session', 'log-in']);
+  });
+
   it('sends no token without a site key, as in local development', () => {
     expect(createTurnstileTokenSource({ siteKey: undefined })).toBeUndefined();
     expect(createTurnstileTokenSource({ siteKey: '  ' })).toBeUndefined();

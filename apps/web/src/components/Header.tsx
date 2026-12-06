@@ -1,9 +1,62 @@
+import { useState, useSyncExternalStore } from 'react';
+import { useServices } from '../state/AppContext';
+import { accountHref, navigate } from '../state/useRoute';
 import { LogoMark, Wordmark } from './Logo';
 import { TabIcon } from './icons';
 
+/** Log in / sign up links, or who is logged in and a log-out button (#114). */
+function AccountMenu() {
+  const { accounts } = useServices();
+  const session = useSyncExternalStore(
+    accounts.subscribe,
+    accounts.getSnapshot
+  );
+  const [leaving, setLeaving] = useState(false);
+
+  if (!session) {
+    return (
+      <nav className="account-menu" aria-label="Account">
+        <a href={accountHref('log-in')} className="btn btn-ghost">
+          Log in
+        </a>
+        <a href={accountHref('sign-up')} className="btn btn-outline">
+          Sign up
+        </a>
+      </nav>
+    );
+  }
+
+  const who = session.user.name || session.user.email || 'your account';
+  return (
+    <nav className="account-menu" aria-label="Account">
+      <span className="account-name" title={session.user.email}>
+        {who}
+      </span>
+      <button
+        type="button"
+        className="btn btn-ghost"
+        disabled={leaving}
+        onClick={async () => {
+          setLeaving(true);
+          try {
+            await accounts.logOut();
+          } finally {
+            setLeaving(false);
+            navigate('#/');
+          }
+        }}
+      >
+        Log out
+      </button>
+    </nav>
+  );
+}
+
 export function Header({ fileCount }: { fileCount: number }) {
   const files =
-    fileCount === 0 ? 'no files yet' : `${fileCount} ${fileCount === 1 ? 'file' : 'files'}`;
+    fileCount === 0
+      ? 'no files yet'
+      : `${fileCount} ${fileCount === 1 ? 'file' : 'files'}`;
   return (
     <header className="site-header">
       <div className="site-header-inner">
@@ -16,6 +69,7 @@ export function Header({ fileCount }: { fileCount: number }) {
             <TabIcon size={16} />
             <span>This tab · {files}</span>
           </div>
+          <AccountMenu />
         </div>
       </div>
     </header>

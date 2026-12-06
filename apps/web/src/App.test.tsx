@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { AccountService } from './api/accounts';
 import { ApiClient } from './api/client';
 import { App } from './App';
 import { AppContext } from './state/AppContext';
@@ -33,7 +34,11 @@ function setup(jobStatus: () => Response) {
     if (url.startsWith('/api/voice/jobs/')) return jobStatus();
     return json(404, { message: 'not found' });
   });
-  const services = { api: new ApiClient({ fetch }), jobs: new JobStore() };
+  const services = {
+    api: new ApiClient({ fetch }),
+    jobs: new JobStore(),
+    accounts: new AccountService({ fetch }),
+  };
   render(
     <AppContext.Provider value={services}>
       <App />
