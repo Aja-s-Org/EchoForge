@@ -12,6 +12,9 @@ import { useCredits } from './state/useCredits';
 import { useJobStatuses } from './state/useJobStatuses';
 import { useRoute } from './state/useRoute';
 
+/** Delays before claiming this tab's clones again after a partial claim (#115). */
+const CLAIM_RETRY_DELAYS_MS = [3_000, 10_000, 30_000];
+
 /** Re-renders every few seconds so "time left" counts down between polls. */
 function useNow(intervalMs = 15_000): number {
   const [now, setNow] = useState(() => Date.now());
@@ -53,26 +56,47 @@ export function App() {
       return;
     }
     let current = true;
-    void api
-      .claimSession()
-      .catch((error: unknown) => {
-        // 409: another account claimed this tab's clones first. Say so,
-        // instead of leaving only "Sign up to download" on them. Other
-        // failures are retried on the next load.
-        if (current && error instanceof ApiError && error.status === 409) {
-          setClaimError(
-            'This tab’s clones already belong to another account, so they ' +
-              'stay listen-only here. Log in with that account to download them.'
-          );
-        }
-      })
-      .finally(() => {
-        if (!current) return;
-        void refreshAll();
-        void refreshCredits();
-      });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const claim = (attempt: number) => {
+      let retry = false;
+      void api
+        .claimSession()
+        .then((result) => {
+          // Some clones weren't moved this time (the credits have): claim
+          // again shortly instead of waiting for the next page load.
+          if (result && result.complete === false) retry = true;
+        })
+        .catch((error: unknown) => {
+          // 409: another account claimed this tab's clones first. Say so,
+          // instead of leaving only "Sign up to download" on them.
+          if (error instanceof ApiError && error.status === 409) {
+            if (current) {
+              setClaimError(
+                'This tab’s clones already belong to another account, so they ' +
+                  'stay listen-only here. Log in with that account to download them.'
+              );
+            }
+            return;
+          }
+          retry = true;
+        })
+        .finally(() => {
+          if (!current) return;
+          void refreshAll();
+          void refreshCredits();
+          // Right after logging in, claim once more anyway: a clone submitted
+          // just before the login may not be listed for the claim yet.
+          const again = retry || (changed && attempt === 0);
+          const delay = CLAIM_RETRY_DELAYS_MS[attempt];
+          if (again && delay !== undefined) {
+            timer = setTimeout(() => claim(attempt + 1), delay);
+          }
+        });
+    };
+    claim(0);
     return () => {
       current = false;
+      if (timer !== undefined) clearTimeout(timer);
     };
   }, [accountSub, api, refreshAll, refreshCredits]);
 

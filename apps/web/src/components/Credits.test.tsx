@@ -236,7 +236,12 @@ describe('listen-only player (#115)', () => {
 });
 
 describe('credits in the app (#115)', () => {
-  function setup(options: { loggedIn: boolean; claimStatus?: number }) {
+  function setup(options: {
+    loggedIn: boolean;
+    claimStatus?: number;
+    /** `complete` for each claim in turn; missing means complete. */
+    claimComplete?: boolean[];
+  }) {
     window.sessionStorage.setItem(
       SESSION_KEY,
       JSON.stringify({
@@ -286,7 +291,8 @@ describe('credits in the app (#115)', () => {
             });
           }
           claimed = true;
-          return json(200, { claimedJobs: 1, transferredSeconds: 42 });
+          const complete = options.claimComplete?.shift() ?? true;
+          return json(200, { claimedJobs: 1, transferredSeconds: 42, complete });
         }
         if (url === '/api/voice/credits')
           return json(200, claimed ? ACCOUNT : ANONYMOUS);
@@ -340,6 +346,25 @@ describe('credits in the app (#115)', () => {
     await waitFor(() =>
       expect(balanceText()).toMatch(/^9\.5 min of 15 min of audio left today/)
     );
+  });
+
+  it('claims again shortly when the API could not move every clone yet', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { calls } = setup({ loggedIn: true, claimComplete: [false, true] });
+      const claims = () =>
+        calls.filter((call) => call === 'POST /api/voice/history/claim').length;
+
+      await waitFor(() => expect(claims()).toBe(1));
+      await vi.advanceTimersByTimeAsync(3_000);
+      await waitFor(() => expect(claims()).toBe(2));
+
+      // Complete now (and this was a page load, not a login): no more claims.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(claims()).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says so when another account already claimed the tab’s clones', async () => {

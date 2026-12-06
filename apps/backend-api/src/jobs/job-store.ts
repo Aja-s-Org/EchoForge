@@ -304,6 +304,12 @@ export type ClaimWebSessionResult =
       jobs: number;
       /** Seconds added to the account's balance by this call (0 on a repeat). */
       transferredSeconds: number;
+      /**
+       * False when some of the session's clones could not be given the owner
+       * this time (contention or a failed write). The credits have still
+       * moved; claiming again picks up the rest.
+       */
+      complete: boolean;
     }
   | { outcome: 'claimed-by-other' };
 

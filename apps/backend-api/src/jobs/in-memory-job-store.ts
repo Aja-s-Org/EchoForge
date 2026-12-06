@@ -373,7 +373,7 @@ export class InMemoryJobStore implements JobStore {
       });
       moved += 1;
     }
-    return { outcome: 'claimed', jobs: moved, transferredSeconds };
+    return { outcome: 'claimed', jobs: moved, transferredSeconds, complete: true };
   }
 
   async settleTerminalCredits(): Promise<number> {

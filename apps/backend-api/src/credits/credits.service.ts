@@ -25,6 +25,11 @@ export interface ClaimResponse {
   claimedJobs: number;
   /** Seconds of audio the session had used, now counted against today. */
   transferredSeconds: number;
+  /**
+   * False when some clones couldn't be moved this time. The credits have
+   * moved; claim again shortly to pick up the rest.
+   */
+  complete: boolean;
 }
 
 /**
@@ -113,9 +118,15 @@ export class CreditsService {
         `Claimed web session: ${result.jobs} jobs, ${result.transferredSeconds} s of credits`
       );
     }
+    if (!result.complete) {
+      this.logger.warn(
+        'Claimed web session, but some clones were not moved yet; the client retries'
+      );
+    }
     return {
       claimedJobs: result.jobs,
       transferredSeconds: result.transferredSeconds,
+      complete: result.complete,
     };
   }
 }

@@ -100,4 +100,6 @@ export interface CreditSummary {
 export interface ClaimResult {
   claimedJobs: number;
   transferredSeconds: number;
+  /** False when some clones weren't moved this time; claim again shortly. */
+  complete?: boolean;
 }

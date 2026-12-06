@@ -324,6 +324,7 @@ export function creditStoreContract(makeStore: () => JobStore): void {
       outcome: 'claimed',
       jobs: 1,
       transferredSeconds: 50,
+      complete: true,
     });
     const owned = await store.get(job.id);
     expect(owned?.ownerSub).toBe('sub-h');
@@ -342,6 +343,7 @@ export function creditStoreContract(makeStore: () => JobStore): void {
       outcome: 'claimed',
       jobs: 0,
       transferredSeconds: 0,
+      complete: true,
     });
     expect(await used(store, 'user:sub-h:d')).toEqual([50]);
     await expect(
@@ -401,7 +403,12 @@ export function creditStoreContract(makeStore: () => JobStore): void {
         sessionExpiresAt: EXPIRES,
         ownerAccount: account('user:sub-j:d', 900),
       })
-    ).resolves.toEqual({ outcome: 'claimed', jobs: 0, transferredSeconds: 0 });
+    ).resolves.toEqual({
+      outcome: 'claimed',
+      jobs: 0,
+      transferredSeconds: 0,
+      complete: true,
+    });
     expect(await used(store, 'user:sub-j:d')).toEqual([0]);
   });
 

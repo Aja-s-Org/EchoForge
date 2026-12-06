@@ -111,7 +111,7 @@ Content-Type: application/json
 ```
 
 ```json
-{ "claimedJobs": 2, "transferredSeconds": 95 }
+{ "claimedJobs": 2, "transferredSeconds": 95, "complete": true }
 ```
 
 The web token proves the tab. It is accepted exactly when a [refresh](./web-sessions) would accept it: up to the refresh grace period after it expires, before the session's maximum age, and only while the session's record is still live (not revoked). A claim does three things:
@@ -123,6 +123,8 @@ The web token proves the tab. It is accepted exactly when a [refresh](./web-sess
 After a claim, the session's balance takes no new reservations. A clone from that tab that was already on its way as an anonymous request is charged to the claiming account's day instead, and belongs to that account.
 
 A session can be claimed by one account only. Claiming it again for the same account is harmless: `transferredSeconds` is then `0`, and any clones still without an owner are picked up.
+
+The minutes and reservations move first, in one transaction. The clones are then given the account one at a time. If one can't be moved right now (a running clone keeps writing its progress, or a write fails), the claim still succeeds with `"complete": false` instead of failing. The web app then claims again after 3, 10 and 30 seconds until it's complete. It also claims once more a few seconds after a login, because a clone submitted just before logging in may not be listed for the claim yet. Any clone still missed is picked up the next time the page loads.
 
 | Status | When                                                         |
 | ------ | ------------------------------------------------------------ |

@@ -120,6 +120,7 @@ describe('CreditsService (#115)', () => {
       await expect(credits.claim('sub-a', 'tab-token', NOW)).resolves.toEqual({
         claimedJobs: 1,
         transferredSeconds: 41,
+        complete: true,
       });
       expect((await store.get(jobId))?.ownerSub).toBe('sub-a');
       const [balance] = await store.getCreditBalances([

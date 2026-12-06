@@ -1542,14 +1542,34 @@ export class DynamoDBJobStore implements JobStore {
       );
     }
 
+    // Step two never undoes step one: a job that can't be given the owner now
+    // is reported as incomplete instead of failing the claim, and a repeat
+    // claim (the web app retries) picks it up.
     let moved = 0;
-    for (const job of this.liveJobs(
-      await this.queryWebSessionJobs(input.webSessionId)
-    )) {
-      if (job.ownerSub) continue;
-      if (await this.giveOwner(job.id, input.ownerSub)) moved += 1;
+    let complete = true;
+    let jobs: VoiceJob[] = [];
+    try {
+      jobs = this.liveJobs(await this.queryWebSessionJobs(input.webSessionId));
+    } catch (error) {
+      this.logger.warn(
+        `Listing web session ${input.webSessionId} jobs to claim failed: ${String(error)}`
+      );
+      complete = false;
     }
-    return { outcome: 'claimed', jobs: moved, transferredSeconds };
+    for (const job of jobs) {
+      if (job.ownerSub) continue;
+      try {
+        const result = await this.giveOwner(job.id, input.ownerSub);
+        if (result === 'moved') moved += 1;
+        if (result === 'contended') complete = false;
+      } catch (error) {
+        this.logger.warn(
+          `Giving job ${job.id} its owner failed: ${String(error)}`
+        );
+        complete = false;
+      }
+    }
+    return { outcome: 'claimed', jobs: moved, transferredSeconds, complete };
   }
 
   async settleTerminalCredits(): Promise<number> {
@@ -2021,11 +2041,18 @@ export class DynamoDBJobStore implements JobStore {
     return false;
   }
 
-  /** Give an unowned job an owner and the owned-job record TTL (#115). */
-  private async giveOwner(jobId: string, ownerSub: string): Promise<boolean> {
+  /**
+   * Give an unowned job an owner and the owned-job record TTL (#115).
+   * `skipped`: gone or already owned. `contended`: the job kept changing
+   * (a running clone writes progress), so try again on the next claim.
+   */
+  private async giveOwner(
+    jobId: string,
+    ownerSub: string
+  ): Promise<'moved' | 'skipped' | 'contended'> {
     for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
       const record = await this.getJobRecord(jobId);
-      if (!record || record.job.ownerSub) return false;
+      if (!record || record.job.ownerSub) return 'skipped';
       const update = this.jobUpdate(record, {
         ownerSub,
         expiresAt: new Date(
@@ -2050,12 +2077,13 @@ export class DynamoDBJobStore implements JobStore {
             ExpressionAttributeValues: update.values,
           })
         );
-        return true;
+        return 'moved';
       } catch (error) {
         if (!this.isConflict(error)) throw error;
+        await this.waitBeforeRetry(attempt);
       }
     }
-    return false;
+    return 'contended';
   }
 
   private slotId(jobId: string): string {
