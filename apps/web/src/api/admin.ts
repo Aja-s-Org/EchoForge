@@ -59,6 +59,11 @@ export interface AdminClone {
     /** Salted SHA-256 (HMAC) of the client IP; the IP itself is never stored. */
     ipHash?: string;
   };
+  /**
+   * Why the clone needed no consent. With neither this nor `voiceConsent`,
+   * the clone was made before consent was recorded.
+   */
+  voiceConsentExempt?: 'admin' | 'api-key';
 }
 
 export interface AdminUserDetail {

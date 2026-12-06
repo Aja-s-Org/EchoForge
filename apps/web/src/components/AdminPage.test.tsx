@@ -287,8 +287,26 @@ describe('admin page (#117)', () => {
     expect(await screen.findByText(`Signed-in user ${USER_SUB}`)).toBeTruthy();
     expect(screen.getByText('1,234 characters')).toBeTruthy();
     expect(screen.getByText('2 min reserved, 1.5 min charged')).toBeTruthy();
-    expect(screen.getByText(/Not recorded/)).toBeTruthy();
+    // A signed-in clone with no record and no exemption predates #119.
+    expect(screen.getByText('None recorded (before consent was required)')).toBeTruthy();
   });
+
+  it.each([
+    ['admin', 'account', 'Not required (admin clone)'],
+    ['api-key', 'service', 'Not required (API key client)'],
+  ] as const)(
+    'labels a clone exempt as %s from voice consent (#119)',
+    async (voiceConsentExempt, scope, label) => {
+      const exempt = { ...CLONE, scope, voiceConsentExempt };
+      setup(
+        (url) => (url === `/api/voice/admin/clones/${JOB_ID}` ? json(200, exempt) : undefined),
+        { hash: `#/admin/clones/${JOB_ID}` }
+      );
+
+      expect(await screen.findByText(label)).toBeTruthy();
+      expect(screen.queryByText(/before consent was required/)).toBeNull();
+    }
+  );
 
   it('shows the voice-consent record on a clone (#119)', async () => {
     const consented = {
