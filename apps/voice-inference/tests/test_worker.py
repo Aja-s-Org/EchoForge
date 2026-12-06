@@ -185,6 +185,9 @@ def test_success_emits_ordered_events_without_writing_stages_to_firestore(
         (3, 3),
     ]
     assert events[-1]["outputFile"].startswith("voice_results/" + "a" * 32 + "-")
+    # The API settles the clone's credits to the real duration (#115).
+    assert isinstance(events[-1]["durationMs"], int)
+    assert events[-1]["durationMs"] > 0
     for event in events:
         validate_event(event)
 
@@ -460,6 +463,8 @@ def test_terminal_publish_failure_still_writes_completed_status(
     assert document is not None
     assert document["status"] == "completed"
     assert document["outputFile"].startswith("voice_results/")
+    # The sweep settles credits from this when the event never arrives (#115).
+    assert document["audioDurationMs"] > 0
     validate_job(document)
     assert fake_store.updates[-1]["status"] == "completed"
 
@@ -894,6 +899,7 @@ def test_split_parts_run_per_task_and_the_last_one_joins(
     assert run(fake_store, second, samples, worker_settings, factory, task_index=1) == 0
     types = [event["type"] for event in second.events]
     assert types[-3:] == ["partCompleted", "uploading", "completed"]
+    assert second.events[-1]["durationMs"] > 0
     assert all(event["part"] == 1 for event in second.events)
     for event in first.events + second.events:
         validate_event(event)
