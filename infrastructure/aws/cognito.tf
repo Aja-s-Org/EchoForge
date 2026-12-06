@@ -50,7 +50,9 @@ resource "aws_cognito_user_pool" "accounts" {
   verification_message_template {
     default_email_option = "CONFIRM_WITH_CODE"
     email_subject        = "Your EchoForge code"
-    email_message        = "Your EchoForge code is {####}. It expires in 24 hours. If you didn't ask for it, you can ignore this email."
+    # The same template carries sign-up and password-reset codes, which expire
+    # at different times, so it states no expiry.
+    email_message = "Your EchoForge code is {####}. If you didn't ask for it, you can ignore this email."
   }
 
   # Changing the email keeps the old one until the new one is confirmed.
