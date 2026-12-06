@@ -69,6 +69,7 @@ export default defineConfig({
             { text: 'Clone a voice', link: '/api/clone-a-voice' },
             { text: 'Web sessions', link: '/api/web-sessions' },
             { text: 'Accounts', link: '/api/accounts' },
+            { text: 'Clone history', link: '/api/history' },
           ],
         },
         {

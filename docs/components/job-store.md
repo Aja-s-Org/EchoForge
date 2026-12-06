@@ -30,7 +30,11 @@ A browser tab can keep a bounded number of queued or active jobs, and an IP can 
 
 ## Expiry
 
-Every job has `expiresAt = createdAt + 24 hours`, matching the samples bucket lifecycle. Firestore deletes old documents with a TTL policy on `voice-jobs.expiresAt`; DynamoDB does the same with a TTL on the table's numeric `expiresAt` attribute. TTL deletion is asynchronous and can lag, so both stores also treat an item whose expiry has passed as gone when they read it.
+Every job has `expiresAt = createdAt + 24 hours`, matching the samples bucket lifecycle. The exception is a clone a logged-in user started from the web app: it carries `ownerSub` and keeps its record for 30 days so it can stay in the user's [clone history](/api/history), while its audio still expires with the bucket. Firestore deletes old documents with a TTL policy on `voice-jobs.expiresAt`; DynamoDB does the same with a TTL on the table's numeric `expiresAt` attribute. TTL deletion is asynchronous and can lag, so both stores also treat an item whose expiry has passed as gone when they read it.
+
+## Owner history
+
+`listOwnerJobs` pages one account's jobs, newest first, and `deleteOwnedJob` deletes a finished job only for its owner (leaving the per-tab limit counters alone). On DynamoDB the list is a `Query` on the sparse `ownerSub-createdAt-index`; only owned jobs have `ownerSub`, so nothing else enters the index. The in-memory store filters and sorts in memory. The Firestore store has no owner index and refuses both calls with `OwnerHistoryUnsupportedError`; history is AWS only.
 
 ## Tests
 
