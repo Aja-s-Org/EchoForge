@@ -93,7 +93,7 @@ describe('VoiceController', () => {
         '198.51.100.7',
         'a'.repeat(32),
         'sub-root',
-        { admin: true },
+        { admin: true, voiceConsentExempt: 'admin' },
       );
 
       // A fresh controller, so no cached marker read from above.
@@ -106,13 +106,29 @@ describe('VoiceController', () => {
         new AdminAccessService(database),
       );
       await fresh.getCredits(req);
-      await fresh.cloneVoice(body, req);
       expect(vi.mocked(credits.summary).mock.lastCall?.[0]).not.toHaveProperty('admin');
+      // A disabled admin is an ordinary user again, so voice consent (#119)
+      // is required: without it the clone is refused before the service.
+      vi.mocked(voiceService.cloneVoice).mockClear();
+      await expect(fresh.cloneVoice(body, req)).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'VoiceConsentRequired' }),
+      });
+      expect(voiceService.cloneVoice).not.toHaveBeenCalled();
+      await fresh.cloneVoice(
+        { ...body, voiceConsent: { accepted: true, version: VOICE_CONSENT_VERSION } },
+        req,
+      );
       expect(voiceService.cloneVoice).toHaveBeenLastCalledWith(
         expect.anything(),
         '198.51.100.7',
         'a'.repeat(32),
         'sub-root',
+        {
+          voiceConsent: expect.objectContaining({
+            version: VOICE_CONSENT_VERSION,
+            ownerSub: 'sub-root',
+          }),
+        },
       );
     });
 
