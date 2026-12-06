@@ -136,7 +136,13 @@ export default defineConfig({
       '/performance/': [
         {
           text: 'Performance',
-          items: [{ text: 'Measurements', link: '/performance/' }],
+          items: [
+            { text: 'Measurements', link: '/performance/' },
+            {
+              text: 'Chatterbox evaluation',
+              link: '/performance/chatterbox-evaluation',
+            },
+          ],
         },
       ],
       '/contributing/': [
