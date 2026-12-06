@@ -1,3 +1,13 @@
+## 0.1.0-alpha.20 (2026-12-06)
+
+### 🩹 Fixes
+
+- **aws:** turn off the API's in-process cleanup on Lambda ([a423380](https://github.com/Aja-s-Org/EchoForge/commit/a423380))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.19 (2026-12-06)
 
 ### 🩹 Fixes
