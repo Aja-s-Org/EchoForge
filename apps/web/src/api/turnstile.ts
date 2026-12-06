@@ -38,7 +38,18 @@ export interface TurnstileOptions {
   /** Where the widget appears if Cloudflare asks the visitor to interact. */
   container?: () => HTMLElement;
   timeoutMs?: number;
+  /**
+   * Widget action, checked by the API so a token minted for one form can't
+   * be spent on another. Defaults to the web-session widget's action.
+   */
+  action?: string;
 }
+
+/** Makes a token source for one account form (#114); see `createTurnstileTokenSource`. */
+export type TurnstileFactory = (
+  action: string,
+  container: () => HTMLElement
+) => (() => Promise<string>) | undefined;
 
 let scriptLoad: Promise<TurnstileApi> | undefined;
 
@@ -97,6 +108,7 @@ export function createTurnstileTokenSource(
   const loadApi = options.loadApi ?? loadTurnstileScript;
   const container = options.container ?? widgetContainer;
   const timeoutMs = options.timeoutMs ?? TOKEN_TIMEOUT_MS;
+  const action = options.action ?? 'web-session';
 
   let widgetId: string | undefined;
   let waiting:
@@ -137,7 +149,7 @@ export function createTurnstileTokenSource(
       if (widgetId === undefined) {
         widgetId = api.render(container(), {
           sitekey: siteKey,
-          action: 'web-session',
+          action,
           appearance: 'interaction-only',
           execution: 'execute',
           callback: (token: string) => settle({ token }),

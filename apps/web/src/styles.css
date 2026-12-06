@@ -760,7 +760,62 @@ button {
 }
 .turnstile:empty { display: none; }
 
+/* ---------- Accounts (#114) ---------- */
+
+.account-menu {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.account-name {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 14px;
+}
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto;
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.field label { font-weight: 500; font-size: 14px; }
+.field .field-note { max-width: none; }
+.text-input {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-sunk);
+  color: var(--text);
+  font: inherit;
+}
+.text-input:user-invalid { border-color: var(--red); }
+.auth-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  justify-content: space-between;
+  color: var(--muted);
+}
+.form-status.is-info { color: var(--teal-text); }
+.row-12.wrap { flex-wrap: wrap; }
+/* Empty unless Cloudflare asks the visitor to click. */
+.turnstile-slot:empty { display: none; }
+
 @media (max-width: 640px) {
+  .auth-card { padding: 20px; }
+  .account-name { max-width: 140px; }
   .site-header-inner { padding: 12px 16px; }
   .page { padding: 28px 16px 64px; gap: 36px; }
   .page-title { font-size: 30px; }
