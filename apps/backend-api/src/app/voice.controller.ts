@@ -17,6 +17,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { WebApiKeyGuard } from '../auth/web-api-key.guard';
 import { AccountTokenGuard } from '../auth/account-token.guard';
+import { AdminAccessService } from '../auth/admin-access.service';
 import { ErrorHandlerService } from '../services/error-handler.service';
 import { StorageService } from '../services/storage.service';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
@@ -64,6 +65,7 @@ export class VoiceController {
     private readonly errorHandler: ErrorHandlerService,
     private readonly storageService: StorageService,
     private readonly credits: CreditsService,
+    private readonly adminAccess: AdminAccessService,
   ) {}
 
   @Post('clone')
@@ -91,9 +93,16 @@ export class VoiceController {
       const sessionId = req.user?.webSessionId;
       const ownerSub = req.user?.account?.sub;
       if (!sessionId) return await this.voiceService.cloneVoice(request, clientIp);
-      return ownerSub
-        ? await this.voiceService.cloneVoice(request, clientIp, sessionId, ownerSub)
-        : await this.voiceService.cloneVoice(request, clientIp, sessionId);
+      if (!ownerSub) {
+        return await this.voiceService.cloneVoice(request, clientIp, sessionId);
+      }
+      // Admins (#117) clone without credit or per-tab limits, unless their
+      // account was disabled since the ID token was issued.
+      return (await this.adminAccess.isActiveAdmin(req.user?.account))
+        ? await this.voiceService.cloneVoice(request, clientIp, sessionId, ownerSub, {
+            admin: true,
+          })
+        : await this.voiceService.cloneVoice(request, clientIp, sessionId, ownerSub);
     } catch (error) {
       if (error instanceof HttpException) {
         throw error;
@@ -128,6 +137,9 @@ export class VoiceController {
       ...(webSessionId ? { webSessionId } : {}),
       ...(ownerSub ? { ownerSub } : {}),
       ...(clientIp ? { clientIp } : {}),
+      ...(ownerSub && (await this.adminAccess.isActiveAdmin(req.user?.account))
+        ? { admin: true }
+        : {}),
     });
   }
 

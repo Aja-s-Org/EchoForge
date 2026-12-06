@@ -234,9 +234,13 @@ export class ApiClient {
       }
     }
     const turnstileToken = await this.turnstileToken?.();
+    // An admin's ID token (#117) lifts the per-IP limit on new sessions; any
+    // other login changes nothing. A token that can't be read is left out.
+    const idToken = await this.accountToken?.().catch(() => undefined);
     return this.remember(
       await this.json<WebSession>('/web/session', {
         method: 'POST',
+        ...(idToken ? { headers: { [ACCOUNT_TOKEN_HEADER]: idToken } } : {}),
         body: JSON.stringify(turnstileToken ? { turnstileToken } : {}),
       }),
     );

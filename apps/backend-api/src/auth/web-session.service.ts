@@ -79,9 +79,15 @@ export class WebSessionService {
     return hasUsableSigningKey();
   }
 
+  /**
+   * `options.admin` (#117): the caller sent a verified admin ID token, so
+   * the per-IP creation limit does not apply. Turnstile still does, and the
+   * session is still recorded against the IP.
+   */
   async createSession(
     turnstileToken: string | undefined,
     clientIp?: string,
+    options: { admin?: boolean } = {},
   ): Promise<IssuedWebSession> {
     this.assertEnabled();
 
@@ -111,7 +117,9 @@ export class WebSessionService {
       createdAt: now,
       expiresAt: new Date(now.getTime() + ttlSeconds * 1000),
       rateLimitSince: new Date(now.getTime() - 60 * 60 * 1000),
-      maxPerIp: getWebSessionMaxCreatesPerIpPerHour(),
+      maxPerIp: options.admin
+        ? Number.MAX_SAFE_INTEGER
+        : getWebSessionMaxCreatesPerIpPerHour(),
     });
     if (!created) {
       throw new RateLimitException(

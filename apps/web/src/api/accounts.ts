@@ -16,6 +16,8 @@ export interface AccountUser {
   name?: string;
   /** Saved theme preference (#116): light, dark or system. */
   theme?: string;
+  /** In the `admin` Cognito group (#117). Shows the admin tools; the API checks it again. */
+  admin?: boolean;
 }
 
 /** What the browser keeps of a login. */

@@ -147,6 +147,61 @@ describe('credit policy (#115)', () => {
     });
   });
 
+  describe('admins and grants (#117)', () => {
+    it('gives an admin a balance with no allowance: recorded, never refused', () => {
+      const plan = creditPlanFor(
+        { webSessionId: SID, ownerSub: 'sub-root', admin: true },
+        NOW,
+        {}
+      );
+      expect(plan).toEqual({
+        scope: 'account',
+        accounts: [
+          {
+            id: 'user:sub-root:2026-12-06',
+            expiresAt: new Date('2026-12-10T00:00:00.000Z'),
+          },
+        ],
+      });
+      expect(
+        summarizeCredits(plan, [{ id: 'x', usedSeconds: 5000 }], NOW)
+      ).toMatchObject({ unlimited: true, usedSeconds: 5000 });
+    });
+
+    it('ignores the admin flag without a signed-in user', () => {
+      const plan = creditPlanFor(
+        { webSessionId: SID, clientIp: '1.2.3.4', admin: true },
+        NOW,
+        {}
+      );
+      expect(plan?.scope).toBe('anonymous');
+      expect(plan?.accounts.every((a) => a.allowanceSeconds === 300)).toBe(true);
+    });
+
+    it('adds granted minutes to the allowance and the remaining balance', () => {
+      const plan = creditPlanFor(
+        { webSessionId: SID, ownerSub: 'sub-a' },
+        NOW,
+        {}
+      )!;
+      expect(
+        summarizeCredits(
+          plan,
+          [{ id: 'x', usedSeconds: 1000, grantedSeconds: 600 }],
+          NOW
+        )
+      ).toEqual({
+        scope: 'account',
+        unlimited: false,
+        allowanceSeconds: 1500,
+        grantedSeconds: 600,
+        usedSeconds: 1000,
+        remainingSeconds: 500,
+        resetsAt: '2026-12-07T00:00:00.000Z',
+      });
+    });
+  });
+
   describe('insufficientCreditsException', () => {
     it('is a 402 that shows the balance and when it resets', () => {
       const plan = creditPlanFor(

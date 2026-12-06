@@ -6,6 +6,7 @@ import {
   TransactionConflictException,
 } from '@aws-sdk/client-dynamodb';
 import {
+  BatchGetCommand,
   DeleteCommand,
   DynamoDBDocumentClient,
   GetCommand,
@@ -60,6 +61,16 @@ import {
   AccountAllowanceInput,
   AccountAllowanceResult,
   accountAllowanceWindow,
+  CreditGrant,
+  DailyUsage,
+  DAILY_USAGE_BUCKETS,
+  DAILY_USAGE_TTL_DAYS,
+  GrantCreditsInput,
+  GrantLimitError,
+  MAX_GRANTS_PER_BALANCE,
+  creditUsageOf,
+  usageBucketOf,
+  usageDay,
 } from './job-store';
 
 /** Sparse GSI: hash `ownerSub`, range `createdAt` (ISO string) (#118). */
@@ -136,6 +147,20 @@ const HOLD_PREFIX = '__hold:';
 const HOLD_STATUS = '__credit-hold';
 /** Holds outlive any job that is still running; TTL is only a backstop. */
 const HOLD_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * Settled usage per UTC day (#117). `__usage:<day>` holds only the day's
+ * `accountSeconds` and `anonymousSeconds`. Per-user seconds live in
+ * DAILY_USAGE_BUCKETS bucket items, `__usage:<day>:b00` to `:b15`, each with
+ * one top-level `u:<sub>` number per user hashed into it (see
+ * DAILY_USAGE_BUCKETS for the capacity).
+ */
+const USAGE_PREFIX = '__usage:';
+const USAGE_USER_PREFIX = 'u:';
+/** Marker an admin's disable writes and enable deletes (#117). */
+const DISABLED_PREFIX = '__disabled:';
+/** BatchGetItem reads at most 100 keys a call. */
+const BATCH_GET_MAX_KEYS = 100;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const INTERNAL_ID_PREFIX = '__';
 const CPU_COUNTER_ID = `${COUNTER_PREFIX}cpu`;
 const GPU_COUNTER_ID = `${COUNTER_PREFIX}gpu`;
@@ -924,8 +949,9 @@ export class DynamoDBJobStore implements JobStore {
       // balance update conditional on still having room. A parallel submit
       // that wins first fails this transaction, and the retry re-reads.
       const reservation = input.creditReservation;
+      let balances: CreditBalance[] = [];
       if (reservation) {
-        const balances = await this.getCreditBalances(
+        balances = await this.getCreditBalances(
           reservation.accounts.map((account) => account.id)
         );
         // A claimed session balance is closed. Each reserve below is also
@@ -937,6 +963,11 @@ export class DynamoDBJobStore implements JobStore {
         if (creditShortfall(reservation, balances).length > 0) {
           return { outcome: 'insufficient-credits', balances };
         }
+      }
+      // A disabled account (#117) starts nothing. The ConditionCheck below
+      // covers a disable that lands after this read; the retry sees it here.
+      if (input.ownerSub && (await this.isOwnerDisabled(input.ownerSub))) {
+        return { outcome: 'owner-disabled' };
       }
 
       const job = makeVoiceJob(
@@ -970,11 +1001,27 @@ export class DynamoDBJobStore implements JobStore {
                 limit.active + 1,
                 recent
               ),
+              ...(input.ownerSub
+                ? [
+                    {
+                      ConditionCheck: {
+                        TableName: this.tableName,
+                        Key: { id: this.disabledId(input.ownerSub) },
+                        ConditionExpression: 'attribute_not_exists(id)',
+                      },
+                    },
+                  ]
+                : []),
               ...(reservation
                 ? [
                     this.holdPut(job.id, reservation.seconds, reservation.accounts),
-                    ...reservation.accounts.map((account) =>
-                      this.creditReserve(account, reservation.seconds, job.id)
+                    ...reservation.accounts.map((account, index) =>
+                      this.creditReserve(
+                        account,
+                        reservation.seconds,
+                        job.id,
+                        balances[index]?.grantedSeconds ?? 0
+                      )
                     ),
                   ]
                 : []),
@@ -1480,15 +1527,315 @@ export class DynamoDBJobStore implements JobStore {
             ConsistentRead: true,
           })
         );
-        const item = (res.Item ?? {}) as AttributeMap;
-        const claimedBy = this.stringValue(item['claimedBy']);
-        return {
-          id,
-          usedSeconds: this.numberValue(item['used']) ?? 0,
-          ...(claimedBy ? { claimedBy } : {}),
-        };
+        return this.deserializeBalance(id, (res.Item ?? {}) as AttributeMap);
       })
     );
+  }
+
+  private deserializeBalance(id: string, item: AttributeMap): CreditBalance {
+    const claimedBy = this.stringValue(item['claimedBy']);
+    const granted = this.numberValue(item['granted']);
+    const grants = Array.isArray(item['grants'])
+      ? (item['grants'] as unknown[]).flatMap((entry): CreditGrant[] => {
+          const grant = entry as Record<string, unknown> | null;
+          const seconds = this.numberValue(grant?.['seconds']);
+          const grantedBy = this.stringValue(grant?.['grantedBy']);
+          const at = this.stringValue(grant?.['at']);
+          const note = this.stringValue(grant?.['note']);
+          return seconds !== undefined && grantedBy && at
+            ? [{ seconds, grantedBy, at, ...(note ? { note } : {}) }]
+            : [];
+        })
+      : [];
+    return {
+      id,
+      usedSeconds: this.numberValue(item['used']) ?? 0,
+      ...(claimedBy ? { claimedBy } : {}),
+      ...(granted ? { grantedSeconds: granted } : {}),
+      ...(grants.length ? { grants } : {}),
+    };
+  }
+
+  /**
+   * One unconditional update on the balance item (#117): `granted` grows by
+   * the grant, and the grant joins the `grants` list with its note. The item
+   * keeps the TTL of its day, so the grant record lives as long as the
+   * balance it raised; the API also logs every grant.
+   */
+  async grantCredits(input: GrantCreditsInput): Promise<CreditBalance> {
+    const grant: CreditGrant = {
+      seconds: input.seconds,
+      ...(input.note ? { note: input.note } : {}),
+      grantedBy: input.grantedBy,
+      at: (input.now ?? new Date()).toISOString(),
+    };
+    let res;
+    try {
+      res = await this.client.send(
+        new UpdateCommand({
+          TableName: this.tableName,
+          Key: { id: this.creditId(input.account.id) },
+          UpdateExpression:
+            'SET #expiresAt = if_not_exists(#expiresAt, :expiresAt), ' +
+            '#grants = list_append(if_not_exists(#grants, :empty), :grant) ' +
+            'ADD #granted :seconds',
+          // The list stays small: at most MAX_GRANTS_PER_BALANCE a day.
+          ConditionExpression:
+            'attribute_not_exists(#grants) OR size(#grants) < :maxGrants',
+          ExpressionAttributeNames: {
+            '#expiresAt': 'expiresAt',
+            '#grants': 'grants',
+            '#granted': 'granted',
+          },
+          ExpressionAttributeValues: {
+            ':expiresAt': this.toEpochSeconds(input.account.expiresAt),
+            ':empty': [],
+            ':grant': [grant],
+            ':seconds': input.seconds,
+            ':maxGrants': MAX_GRANTS_PER_BALANCE,
+          },
+          ReturnValues: 'ALL_NEW',
+        })
+      );
+    } catch (error) {
+      if (error instanceof ConditionalCheckFailedException) {
+        throw new GrantLimitError();
+      }
+      throw error;
+    }
+    return this.deserializeBalance(
+      input.account.id,
+      (res.Attributes ?? {}) as AttributeMap
+    );
+  }
+
+  /**
+   * Each day's totals item and its DAILY_USAGE_BUCKETS per-user buckets, read
+   * with BatchGetItem (30 days = 510 keys = 6 calls), never a scan.
+   */
+  async getDailyUsage(days: string[]): Promise<DailyUsage[]> {
+    const ids = days.flatMap((day) => [
+      this.usageTotalsId(day),
+      ...Array.from({ length: DAILY_USAGE_BUCKETS }, (_, bucket) =>
+        this.usageBucketId(day, bucket)
+      ),
+    ]);
+    const items = new Map<string, AttributeMap>();
+    for (const item of await this.batchGet([...new Set(ids)])) {
+      const id = this.stringValue(item['id']);
+      if (id) items.set(id, item);
+    }
+    return days.map((day) => {
+      const totals = items.get(this.usageTotalsId(day)) ?? {};
+      const users: Record<string, number> = {};
+      for (let bucket = 0; bucket < DAILY_USAGE_BUCKETS; bucket += 1) {
+        const item = items.get(this.usageBucketId(day, bucket)) ?? {};
+        for (const [key, value] of Object.entries(item)) {
+          const seconds = this.numberValue(value);
+          if (key.startsWith(USAGE_USER_PREFIX) && seconds !== undefined) {
+            users[key.slice(USAGE_USER_PREFIX.length)] = seconds;
+          }
+        }
+      }
+      return {
+        day,
+        accountSeconds: this.numberValue(totals['accountSeconds']) ?? 0,
+        anonymousSeconds: this.numberValue(totals['anonymousSeconds']) ?? 0,
+        users,
+      };
+    });
+  }
+
+  /** BatchGetItem in chunks of 100, retrying unprocessed keys. */
+  private async batchGet(ids: string[]): Promise<AttributeMap[]> {
+    const found: AttributeMap[] = [];
+    for (let start = 0; start < ids.length; start += BATCH_GET_MAX_KEYS) {
+      let keys: AttributeMap[] = ids
+        .slice(start, start + BATCH_GET_MAX_KEYS)
+        .map((id) => ({ id }));
+      for (let attempt = 0; keys.length > 0; attempt += 1) {
+        if (attempt >= MAX_RETRIES) {
+          throw new Error('DynamoDB left usage keys unprocessed after retries');
+        }
+        if (attempt > 0) await this.waitBeforeRetry(attempt);
+        const res = await this.client.send(
+          new BatchGetCommand({
+            RequestItems: { [this.tableName]: { Keys: keys } },
+          })
+        );
+        found.push(...((res.Responses?.[this.tableName] ?? []) as AttributeMap[]));
+        keys = (res.UnprocessedKeys?.[this.tableName]?.Keys ?? []) as AttributeMap[];
+      }
+    }
+    return found;
+  }
+
+  /**
+   * Remove the user's `u:<sub>` entry from each listed day's bucket (#116).
+   * One conditional UpdateItem per day; a day with no bucket item is skipped
+   * rather than created.
+   */
+  async deleteUserUsage(ownerSub: string, days: string[]): Promise<void> {
+    const bucket = usageBucketOf(ownerSub);
+    await Promise.all(
+      days.map(async (day) => {
+        try {
+          await this.client.send(
+            new UpdateCommand({
+              TableName: this.tableName,
+              Key: { id: this.usageBucketId(day, bucket) },
+              UpdateExpression: 'REMOVE #user',
+              ConditionExpression: 'attribute_exists(id)',
+              ExpressionAttributeNames: {
+                '#user': `${USAGE_USER_PREFIX}${ownerSub}`,
+              },
+            })
+          );
+        } catch (error) {
+          if (error instanceof ConditionalCheckFailedException) return;
+          throw error;
+        }
+      })
+    );
+  }
+
+  async setOwnerDisabled(ownerSub: string, disabled: boolean): Promise<void> {
+    if (disabled) {
+      // No TTL: the marker lasts until an admin enables the account.
+      await this.client.send(
+        new PutCommand({
+          TableName: this.tableName,
+          Item: {
+            id: this.disabledId(ownerSub),
+            disabledAt: new Date().toISOString(),
+          },
+        })
+      );
+    } else {
+      await this.client.send(
+        new DeleteCommand({
+          TableName: this.tableName,
+          Key: { id: this.disabledId(ownerSub) },
+        })
+      );
+    }
+  }
+
+  async isOwnerDisabled(ownerSub: string): Promise<boolean> {
+    const res = await this.client.send(
+      new GetCommand({
+        TableName: this.tableName,
+        Key: { id: this.disabledId(ownerSub) },
+        ConsistentRead: true,
+        ProjectionExpression: 'id',
+      })
+    );
+    return Boolean(res.Item);
+  }
+
+  /**
+   * Fail a job only while it is still queued (#117). The write is guarded by
+   * `#status = :queued` and the record's version, and carries the credit
+   * refund and the per-tab limit release in the same transaction. A job
+   * the dispatcher reserved in the meantime fails the condition: the retry
+   * re-reads it, sees it is no longer queued, and leaves it alone.
+   */
+  async cancelQueuedJob(
+    jobId: string,
+    error: string,
+    now: Date = new Date()
+  ): Promise<VoiceJob | null> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const record = await this.getJobRecord(jobId);
+      if (!record || record.job.status !== 'queued') return null;
+      let patch: Partial<VoiceJob> = {
+        status: 'failed',
+        error,
+        completedAt: now,
+        updatedAt: now,
+      };
+      const releaseLimit = record.job.webSessionId
+        ? await this.releaseJobLimit(record.job.webSessionId, jobId)
+        : null;
+      const settlement = await this.creditSettlement(
+        jobId,
+        this.applyPatch(record.job, patch)
+      );
+      if (settlement) patch = { ...patch, ...settlement.patch };
+      const update = this.jobUpdate(record, patch);
+      try {
+        await this.client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Update: {
+                  TableName: this.tableName,
+                  Key: { id: jobId },
+                  UpdateExpression: update.expression,
+                  ConditionExpression: this.jobCondition(
+                    record,
+                    '#status = :queued'
+                  ),
+                  ExpressionAttributeNames: {
+                    ...update.names,
+                    '#status': 'status',
+                  } as Record<string, string>,
+                  ExpressionAttributeValues: {
+                    ...update.values,
+                    ':queued': 'queued',
+                  },
+                },
+              },
+              ...(releaseLimit ? [releaseLimit] : []),
+              ...(settlement?.items ?? []),
+            ],
+          })
+        );
+        return this.applyPatch(record.job, patch);
+      } catch (caught) {
+        if (this.isConflict(caught)) {
+          await this.waitBeforeRetry(attempt);
+          continue;
+        }
+        throw caught;
+      }
+    }
+    // Still contended after every retry: report it as not cancelled.
+    return null;
+  }
+
+  /**
+   * Newest jobs across every caller (#117), without a Scan: one Query per
+   * job status on `status-queued-index` (range `_queuedAtEpoch`, the
+   * creation or last publish time), newest first and limited to `limit`
+   * items each, then merged by creation time.
+   */
+  async listRecentJobs(limit: number): Promise<VoiceJob[]> {
+    if (limit <= 0) return [];
+    const perStatus = await Promise.all(
+      VOICE_JOB_STATUSES.map(async (status) => {
+        const res = await this.client.send(
+          new QueryCommand({
+            TableName: this.tableName,
+            IndexName: 'status-queued-index',
+            KeyConditionExpression: '#status = :status',
+            ExpressionAttributeNames: { '#status': 'status' },
+            ExpressionAttributeValues: { ':status': status },
+            ScanIndexForward: false,
+            Limit: limit,
+          })
+        );
+        return this.liveJobs((res.Items ?? []) as AttributeMap[]);
+      })
+    );
+    return perStatus
+      .flat()
+      .sort(
+        (a, b) =>
+          b.createdAt.getTime() - a.createdAt.getTime() ||
+          (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+      )
+      .slice(0, limit);
   }
 
   async deleteCreditBalances(ids: string[]): Promise<{ inUse: string[] }> {
@@ -1986,7 +2333,13 @@ export class DynamoDBJobStore implements JobStore {
   private creditReserve(
     account: CreditAccount,
     seconds: number,
-    jobId: string
+    jobId: string,
+    /**
+     * Seconds granted on the balance (#117) when it was read. Grants only
+     * ever grow, so a grant landing after the read can only make this
+     * condition stricter than it needs to be (and the caller retries).
+     */
+    grantedSeconds = 0
   ): TransactItem {
     const limited = account.allowanceSeconds !== undefined;
     return {
@@ -2009,7 +2362,10 @@ export class DynamoDBJobStore implements JobStore {
           ':hold': new Set([jobId]),
           ':expiresAt': this.toEpochSeconds(account.expiresAt),
           ...(limited
-            ? { ':max': (account.allowanceSeconds ?? 0) - seconds }
+            ? {
+                ':max':
+                  (account.allowanceSeconds ?? 0) + grantedSeconds - seconds,
+              }
             : {}),
         },
       },
@@ -2066,7 +2422,83 @@ export class DynamoDBJobStore implements JobStore {
       ...hold.accounts.map((account) =>
         this.creditAdd(account, delta, { remove: [hold.jobId] })
       ),
+      ...(charged > 0 ? this.usageAdd(hold, charged) : []),
     ];
+  }
+
+  /**
+   * Add a settled charge to today's usage (#117), in the same transaction as
+   * the settlement, so it counts exactly once: the day's totals item, and
+   * for a signed-in user also their hash bucket. Both items stay bounded
+   * (see DAILY_USAGE_BUCKETS), so a settlement never fails on item size.
+   * They are written once per finished clone, which the global concurrency
+   * caps keep to a handful a minute; a rare conflict just retries.
+   */
+  private usageAdd(hold: HoldRecord, charged: number): TransactItem[] {
+    const now = new Date();
+    const day = usageDay(now);
+    const { scope, ownerSub } = creditUsageOf(
+      hold.accounts.map((account) => account.id)
+    );
+    const dayStart = Date.parse(`${day}T00:00:00.000Z`);
+    const expiresAt = this.toEpochSeconds(
+      new Date(dayStart + (1 + DAILY_USAGE_TTL_DAYS) * DAY_MS)
+    );
+    const items: TransactItem[] = [
+      {
+        Update: {
+          TableName: this.tableName,
+          Key: { id: this.usageTotalsId(day) },
+          UpdateExpression:
+            'SET #day = :day, #expiresAt = if_not_exists(#expiresAt, :expiresAt) ' +
+            'ADD #scope :seconds',
+          ExpressionAttributeNames: {
+            '#day': 'day',
+            '#expiresAt': 'expiresAt',
+            '#scope': scope === 'account' ? 'accountSeconds' : 'anonymousSeconds',
+          },
+          ExpressionAttributeValues: {
+            ':day': day,
+            ':expiresAt': expiresAt,
+            ':seconds': charged,
+          },
+        },
+      },
+    ];
+    if (ownerSub) {
+      items.push({
+        Update: {
+          TableName: this.tableName,
+          Key: { id: this.usageBucketId(day, usageBucketOf(ownerSub)) },
+          UpdateExpression:
+            'SET #day = :day, #expiresAt = if_not_exists(#expiresAt, :expiresAt) ' +
+            'ADD #user :seconds',
+          ExpressionAttributeNames: {
+            '#day': 'day',
+            '#expiresAt': 'expiresAt',
+            '#user': `${USAGE_USER_PREFIX}${ownerSub}`,
+          },
+          ExpressionAttributeValues: {
+            ':day': day,
+            ':expiresAt': expiresAt,
+            ':seconds': charged,
+          },
+        },
+      });
+    }
+    return items;
+  }
+
+  private usageTotalsId(day: string): string {
+    return `${USAGE_PREFIX}${day}`;
+  }
+
+  private usageBucketId(day: string, bucket: number): string {
+    return `${USAGE_PREFIX}${day}:b${String(bucket).padStart(2, '0')}`;
+  }
+
+  private disabledId(ownerSub: string): string {
+    return `${DISABLED_PREFIX}${ownerSub}`;
   }
 
   /**

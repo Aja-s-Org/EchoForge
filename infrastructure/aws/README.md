@@ -41,6 +41,7 @@ The old starter configuration (default VPC, one always-on ECS service, port
 | `aws_iam_role.api_lambda`                                                  | API Lambda execution role with least-privilege storage/queue/DynamoDB/ECS/secrets access (#78)                             |
 | `aws_cognito_user_pool.accounts`                                           | Lite-tier user pool for email/password accounts, codes sent by Cognito's built-in email (#114)                             |
 | `aws_cognito_user_pool_client.web`                                         | App client with a secret only the API Lambda holds, so account calls go through the API (#114)                             |
+| `aws_cognito_user_group.admin`, `aws_lambda_function.admin_bootstrap`      | Admin group and the post-confirmation trigger that adds `admin_emails` to it ([First admin](#first-admin), #117)           |
 | `aws_s3_bucket.web`                                                        | Private bucket for `dist/apps/web`, readable only by CloudFront through OAC ([Web app](#web-app))                          |
 | `aws_cloudfront_distribution.web`                                          | Serves the site, forwards `/api/*` to the Function URL, SPA fallback and security headers (#79)                            |
 | `aws_cloudfront_function.web_spa`                                          | Rewrites client-side routes without a file extension to `index.html` (#79)                                                 |
@@ -103,6 +104,23 @@ Set `budget_alert_email` in `terraform.tfvars` before the first apply. AWS
 emails the address to confirm the subscription. The budget covers the whole
 account, so spend from other projects counts too; adjust
 `monthly_budget_usd` (default `50`) as needed.
+
+### First admin
+
+Set the `ADMIN_EMAILS` GitHub secret (or variable) to a comma-separated list of
+addresses, or `admin_emails` in `terraform.tfvars`. An account joins the
+`admin` Cognito group when it confirms one of them. For an account that already
+exists:
+
+```bash
+aws cognito-idp admin-add-user-to-group --region us-west-2 \
+  --user-pool-id "$(terraform output -raw cognito_user_pool_id)" \
+  --username <email-or-sub> --group-name admin
+```
+
+The user sees the change after logging in again. Adding the trigger updates the
+user pool in place; it is never replaced. Details:
+[AWS accounts › Admins](../../docs/deploy/aws/accounts.md#admins).
 
 ## Deploy identity
 

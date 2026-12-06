@@ -9,6 +9,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { AccountGuard } from '../auth/account.guard';
+import { isAdmin } from '../auth/admin-role';
 import { TurnstileService } from '../auth/turnstile.service';
 import {
   AccountSession,
@@ -161,6 +162,8 @@ export class AccountController {
       email: account?.email,
       name: account?.name,
       theme: account?.theme,
+      // Member of the Cognito `admin` group (#117).
+      admin: isAdmin(account),
     };
   }
 

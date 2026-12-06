@@ -12,6 +12,7 @@ import { StorageService } from '../services/storage.service';
 import { UploadAndCloneSchema } from './dto/voice-cloning.schemas';
 import { InMemoryJobStore } from '../jobs/in-memory-job-store';
 import { CreditsService } from '../credits/credits.service';
+import { AdminAccessService } from '../auth/admin-access.service';
 
 describe('VoiceController', () => {
   let voiceController: VoiceController;
@@ -19,6 +20,7 @@ describe('VoiceController', () => {
   let storageService: StorageService;
   let errorHandler: ErrorHandlerService;
   let credits: CreditsService;
+  let database: DatabaseService;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -33,12 +35,19 @@ describe('VoiceController', () => {
     // The real error handler maps errors to HTTP statuses; its database and
     // metrics services are in-memory.
     const databaseService = new DatabaseService(new InMemoryJobStore());
+    database = databaseService;
     errorHandler = new ErrorHandlerService(databaseService, new MetricsService(databaseService));
 
     credits = {
       summary: vi.fn().mockResolvedValue({ scope: 'service', unlimited: true }),
     } as unknown as CreditsService;
-    voiceController = new VoiceController(voiceService, errorHandler, storageService, credits);
+    voiceController = new VoiceController(
+      voiceService,
+      errorHandler,
+      storageService,
+      credits,
+      new AdminAccessService(databaseService),
+    );
   });
 
   describe('credits and listen-only results (#115)', () => {
@@ -57,6 +66,53 @@ describe('VoiceController', () => {
         ownerSub: 'sub-a',
         clientIp: '198.51.100.7',
       });
+    });
+
+    it('treats an admin as an admin only while the account is not disabled (#117)', async () => {
+      const admin = { sub: 'sub-root', username: 'sub-root', groups: ['admin'] };
+      const req = {
+        ip: '198.51.100.7',
+        socket: { remoteAddress: '198.51.100.7' },
+        headers: {},
+        user: { webSessionId: 'a'.repeat(32), account: admin },
+      } as any;
+      const body = {
+        voiceSampleFile: `uploads/${'a'.repeat(32)}/a.wav`,
+        transcription: 'Hello there.',
+      } as any;
+      vi.mocked(voiceService.cloneVoice).mockResolvedValue({} as any);
+
+      await voiceController.getCredits(req);
+      await voiceController.cloneVoice(body, req);
+      expect(credits.summary).toHaveBeenLastCalledWith(
+        expect.objectContaining({ ownerSub: 'sub-root', admin: true }),
+      );
+      expect(voiceService.cloneVoice).toHaveBeenLastCalledWith(
+        expect.anything(),
+        '198.51.100.7',
+        'a'.repeat(32),
+        'sub-root',
+        { admin: true },
+      );
+
+      // A fresh controller, so no cached marker read from above.
+      await database.setOwnerDisabled('sub-root', true);
+      const fresh = new VoiceController(
+        voiceService,
+        errorHandler,
+        storageService,
+        credits,
+        new AdminAccessService(database),
+      );
+      await fresh.getCredits(req);
+      await fresh.cloneVoice(body, req);
+      expect(vi.mocked(credits.summary).mock.lastCall?.[0]).not.toHaveProperty('admin');
+      expect(voiceService.cloneVoice).toHaveBeenLastCalledWith(
+        expect.anything(),
+        '198.51.100.7',
+        'a'.repeat(32),
+        'sub-root',
+      );
     });
 
     it('passes the signed-in account to status and download', async () => {
