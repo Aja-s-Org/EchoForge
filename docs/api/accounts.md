@@ -55,3 +55,7 @@ The pages are at `#/sign-up`, `#/confirm`, `#/log-in` and `#/forgot-password`; t
 The cloning form still runs on the tab's anonymous web session, with the same limits. When someone is logged in, `POST /api/voice/clone` also carries their ID token in an `X-Account-Token` header, and the API records the account as the job's owner. Owned clones appear in the [clone history](./history) and keep their record for 30 days instead of 24 hours; result audio still expires after 24 hours.
 
 The ID token gets its own header because `Authorization` already holds the web token on that route, and the web session is what the per-tab limits are counted against. A missing header means an anonymous clone; an invalid or expired token is refused with `401` (`code: "AccountTokenInvalid"`) so a logged-in user's clone never silently misses their history. API keys ignore the header.
+
+The same header goes on `GET /voice/jobs/:jobId`, `GET /voice/results/:jobId` and `GET /voice/credits`, so the account's own clones come back downloadable and the balance shown is the account's 15 minutes a day. See [Credits](./credits).
+
+Right after logging in, and on each load while logged in, the web app [claims](./credits#post-voice-history-claim) the tab's anonymous clones for the account. They join the history, their downloads unlock, and the minutes they used count towards today's allowance.

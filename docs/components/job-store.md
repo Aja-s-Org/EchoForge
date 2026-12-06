@@ -36,6 +36,10 @@ Every job has `expiresAt = createdAt + 24 hours`, matching the samples bucket li
 
 `listOwnerJobs` pages one account's jobs, newest first, and `deleteOwnedJob` deletes a finished job only for its owner (leaving the per-tab limit counters alone). On DynamoDB the list is a `Query` on the sparse `ownerSub-createdAt-index`; only owned jobs have `ownerSub`, so nothing else enters the index. The in-memory store filters and sorts in memory. The Firestore store has no owner index and refuses both calls with `OwnerHistoryUnsupportedError`; history is AWS only.
 
+## Credits
+
+`createWebSessionJob` takes an optional credit reservation: the estimated seconds and the balances to take them from. Each balance is checked and charged in the transaction that creates the job, so parallel clones can't overspend. A `__hold:<jobId>` item records the open reservation. Every write that ends a job (`update`, `applyEvent`, the stale-job sweep through `failStaleRunning`, `delete`, `deleteOwnedJob`) deletes the hold in the same transaction and settles the balances: the real audio length for a completed job, nothing for anything else. The hold's version condition makes that happen once. `settleTerminalCredits`, run by the sweep, settles holds whose job ended through the worker's direct fallback write or no longer exists. `claimWebSession` moves a session's used seconds and open holds to an account, then gives the session's jobs an owner. `getCreditBalances` reads balances. The Firestore store refuses the credit calls with `CreditsUnsupportedError`. See [Credits](/api/credits#how-it-is-stored) for the items.
+
 ## Tests
 
 The in-memory tests and schema checks run with the normal command:

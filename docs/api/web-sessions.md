@@ -50,12 +50,14 @@ Returns a new `{ "token", "expiresAt" }` with the **same `sid`**, so the tab kee
 
 ## 3. Use the token
 
-Send the token on exactly these four routes:
+Send the token on exactly these routes:
 
 - <span class="method post">POST</span> `/voice/request-upload`
 - <span class="method post">POST</span> `/voice/clone`
 - <span class="method get">GET</span> `/voice/jobs/{jobId}`
 - <span class="method get">GET</span> `/voice/results/{jobId}`
+- <span class="method get">GET</span> `/voice/results/{jobId}/playback`
+- <span class="method get">GET</span> `/voice/credits`
 
 ```http
 Authorization: Bearer <web token>
@@ -80,3 +82,5 @@ Going over a limit returns `429` with a `Retry-After` header.
 | `WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR` |      20 | Sessions created per client IP in one hour |
 
 Both per-session clone limits are checked in the same store transaction that creates the job, so parallel requests from one tab can't slip past them. `VOICE_JOB_MAX_CONCURRENT` still caps clone tasks across all sessions.
+
+On top of these limits, an anonymous session has [credits](./credits): 5 minutes of audio, shared with every other tab on the same IP that day. A clone that doesn't fit returns `402` (`code: "InsufficientCredits"`). An anonymous session's finished clones are listen-only: `GET /voice/results/{jobId}` returns `403` (`code: "SignUpToDownload"`) until the visitor signs up or logs in and the tab is [claimed](./credits#post-voice-history-claim).

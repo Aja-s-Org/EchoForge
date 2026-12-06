@@ -20,7 +20,8 @@ Port 4200 is the origin the samples bucket's CORS rule allows by default (`cors_
 - **A job list per tab.** Jobs this tab started are kept in sessionStorage under `echoforge.jobs`: ID, title, voice file name, script, language and estimate. A reload keeps them, closing the tab clears them, and a new tab starts empty.
 - **Upload.** `POST /voice/request-upload`, then a direct `PUT` (GCS) or multipart `POST` (S3) to storage with exactly the signed headers or fields, then `POST /voice/clone`. Files are checked first against the API's rules: WAV, MP3, FLAC or OGG, at most 50 MB.
 - **Polling.** `GET /voice/jobs/:id` every 5 seconds while the tab is visible and every 30 seconds while hidden, until a job completes or fails. Split clones show a bar per part.
-- **Play and download** each ask `GET /voice/results/:id` for a fresh signed link, since links expire after 15 minutes.
+- **Play and download** each ask for a fresh signed link, since links expire: play uses `GET /voice/results/:id/playback`, download `GET /voice/results/:id`. An anonymous visitor's clones are listen-only: a **Sign up to download** link replaces the WAV button.
+- **Credits.** Above the start button, the form shows the minutes of audio left (from `GET /voice/credits`, once the tab has a session), when they reset, and roughly how much the typed script will use. After logging in, the app claims the tab's clones for the account and re-reads statuses and the balance. See [Credits](/api/credits).
 - **Routing** is hash-based (`#/jobs/<id>`), so the host needs no rewrite rules for pages.
 
 ## Not done yet
