@@ -42,6 +42,7 @@ import {
   AccountAllowanceInput,
   AccountAllowanceResult,
   accountAllowanceWindow,
+  FailActiveJobInput,
 } from './job-store';
 
 interface MemoryBalance {
@@ -588,7 +589,30 @@ export class InMemoryJobStore implements JobStore {
           return lastPublish.getTime() <= cutoffs.queuedBefore.getTime();
         })
         .map(cloneJob),
+      active: jobs.filter((job) => isWorkerActiveStatus(job.status)).map(cloneJob),
     };
+  }
+
+  async failActiveJob(input: FailActiveJobInput): Promise<boolean> {
+    const job = this.jobs.get(input.jobId);
+    if (!job || !isWorkerActiveStatus(job.status)) return false;
+    if (!input.shouldFail(cloneJob(job))) return false;
+
+    const now = input.now ?? new Date();
+    this.slots.delete(input.jobId);
+    this.jobs.set(
+      input.jobId,
+      this.settleHold(
+        input.jobId,
+        applyPatch(job, {
+          status: 'failed',
+          error: input.error,
+          completedAt: now,
+          updatedAt: now,
+        })
+      )
+    );
+    return true;
   }
 
   async failStaleRunning(input: {

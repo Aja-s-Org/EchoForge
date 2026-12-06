@@ -267,6 +267,46 @@ export function creditStoreContract(makeStore: () => JobStore): void {
     expect(await used(store, 'user:e:d')).toEqual([0]);
   });
 
+  it('refunds a clone the sweep fails for a stale part or its hard limit (#132)', async () => {
+    const store = makeStore();
+    const sid = newSid();
+    const job = await created(
+      reserve(store, sid, 60, [account('user:p:d', 900)])
+    );
+    await running(store, job.id);
+
+    // `shouldFail` is checked against the record being written: a recovered
+    // job is left alone.
+    expect(
+      await store.failActiveJob!({
+        jobId: job.id,
+        error: 'Part 1 stopped sending heartbeats',
+        shouldFail: () => false,
+      })
+    ).toBe(false);
+    expect(await used(store, 'user:p:d')).toEqual([60]);
+
+    expect(
+      await store.failActiveJob!({
+        jobId: job.id,
+        error: 'Part 1 stopped sending heartbeats',
+        shouldFail: (current) => current.id === job.id,
+      })
+    ).toBe(true);
+    // Once failed it is no longer active, so a second sweep does nothing.
+    expect(
+      await store.failActiveJob!({ jobId: job.id, error: 'again', shouldFail: () => true })
+    ).toBe(false);
+
+    expect(await used(store, 'user:p:d')).toEqual([0]);
+    const failed = await store.get(job.id);
+    expect(failed).toMatchObject({
+      status: 'failed',
+      error: 'Part 1 stopped sending heartbeats',
+      credits: { reservedSeconds: 60, chargedSeconds: 0 },
+    });
+  });
+
   it('refunds a clone marked failed by a direct update (error handler)', async () => {
     const store = makeStore();
     const sid = newSid();

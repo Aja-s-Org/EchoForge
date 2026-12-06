@@ -60,6 +60,7 @@ import {
   AccountAllowanceInput,
   AccountAllowanceResult,
   accountAllowanceWindow,
+  FailActiveJobInput,
 } from './job-store';
 
 /** Sparse GSI: hash `ownerSub`, range `createdAt` (ISO string) (#118). */
@@ -1326,7 +1327,54 @@ export class DynamoDBJobStore implements JobStore {
       })
     );
 
-    return { staleRunning, expiredDispatched, staleQueued };
+    // Every running job, for the per-part and hard-limit checks (#132). A
+    // Query per status on the status index: only jobs inside the concurrency
+    // caps match, so this stays a handful of items a minute.
+    const active: VoiceJob[] = [];
+    for (const status of VOICE_JOB_STATUSES) {
+      if (!isWorkerActiveStatus(status)) continue;
+      active.push(
+        ...this.liveJobs(
+          await this.queryAll({
+            TableName: this.tableName,
+            IndexName: 'status-index',
+            KeyConditionExpression: '#status = :status',
+            ExpressionAttributeNames: { '#status': 'status' } as Record<string, string>,
+            ExpressionAttributeValues: { ':status': status },
+          })
+        )
+      );
+    }
+
+    return { staleRunning, expiredDispatched, staleQueued, active };
+  }
+
+  async failActiveJob(input: FailActiveJobInput): Promise<boolean> {
+    const now = input.now ?? new Date();
+    const patch: Partial<VoiceJob> = {
+      status: 'failed',
+      error: input.error,
+      completedAt: now,
+      updatedAt: now,
+    };
+    // The version guard in modifyWithSlot means `shouldFail` was true for
+    // exactly the record that gets written.
+    return this.modifyWithSlot(input.jobId, patch, (record) =>
+      isWorkerActiveStatus(record.status) && input.shouldFail(record)
+        ? {
+            condition:
+              '#status IN (:running, :provisioning, :transcribing, :generating, :uploading)',
+            names: { '#status': 'status' },
+            values: {
+              ':running': 'running',
+              ':provisioning': 'provisioning',
+              ':transcribing': 'transcribing',
+              ':generating': 'generating',
+              ':uploading': 'uploading',
+            },
+          }
+        : null
+    );
   }
 
   async failStaleRunning(input: {

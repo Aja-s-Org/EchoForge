@@ -124,6 +124,11 @@ export interface VoiceJob {
   parts?: Record<string, VoiceJobPart>;
   /** Written by the worker: when each task claimed its part. */
   partClaims?: Record<string, string>;
+  /**
+   * Written by the worker: each part's own heartbeat (#132), so the sweep can
+   * fail a split clone when one part goes quiet while the others still beat.
+   */
+  partHeartbeats?: Record<string, string>;
   /** Written by the worker: each finished part's WAV. */
   partOutputs?: Record<string, string>;
   /** Written by the worker: the part whose task joins the parts. */
@@ -360,6 +365,23 @@ export interface SweepCandidates {
   staleRunning: VoiceJob[];
   expiredDispatched: VoiceJob[];
   staleQueued: VoiceJob[];
+  /**
+   * Every job a worker is running, whatever its heartbeat (#132). The sweep
+   * checks each one for a stale or never-claimed part and for the hard upper
+   * limit. Optional: a store without it (Firestore) skips those checks.
+   */
+  active?: VoiceJob[];
+}
+
+export interface FailActiveJobInput {
+  jobId: string;
+  error: string;
+  now?: Date;
+  /**
+   * Checked again against the job as read for the atomic write, so a part
+   * that heartbeats or a job that finishes in the meantime is left alone.
+   */
+  shouldFail: (job: VoiceJob) => boolean;
 }
 
 export interface ListOwnerJobsOptions {
@@ -480,6 +502,13 @@ export interface JobStore {
     error: string;
     now?: Date;
   }): Promise<boolean>;
+  /**
+   * Fail a job a worker is running while `shouldFail` still holds (#132): a
+   * stale or never-claimed part, or the hard upper limit. Like
+   * `failStaleRunning` it frees the slot and refunds the credits in the same
+   * atomic write. Optional: the Firestore store does not implement it.
+   */
+  failActiveJob?(input: FailActiveJobInput): Promise<boolean>;
   requeueExpiredDispatch(input: {
     jobId: string;
     leaseBefore: Date;
@@ -771,6 +800,10 @@ function partEventTransition(
   if (event.seq <= (previous?.lastSeq ?? 0)) return null;
 
   const parts = cloneParts(job.parts) ?? {};
+  // Keep the part's chunk counts when a later event (uploading, partCompleted)
+  // has none: the combined progress needs every part's total (#132).
+  const current = event.current ?? previous?.current;
+  const total = event.total ?? previous?.total;
   // A finished part stays finished: the task that joins the parts sends its
   // `uploading` after its own `partCompleted`.
   parts[key] =
@@ -778,8 +811,8 @@ function partEventTransition(
       ? { ...previous, lastSeq: event.seq }
       : {
           stage: event.type,
-          ...(event.current !== undefined ? { current: event.current } : {}),
-          ...(event.total !== undefined ? { total: event.total } : {}),
+          ...(current !== undefined ? { current } : {}),
+          ...(total !== undefined ? { total } : {}),
           lastSeq: event.seq,
         };
   const count = job.partTexts?.length ?? Object.keys(parts).length;
@@ -879,6 +912,7 @@ export function cloneJob(job: VoiceJob): VoiceJob {
     partTexts: job.partTexts ? [...job.partTexts] : undefined,
     parts: cloneParts(job.parts),
     partClaims: job.partClaims ? { ...job.partClaims } : undefined,
+    ...(job.partHeartbeats ? { partHeartbeats: { ...job.partHeartbeats } } : {}),
     partOutputs: job.partOutputs ? { ...job.partOutputs } : undefined,
     metadata: job.metadata ? { ...job.metadata } : undefined,
     ...(job.credits ? { credits: { ...job.credits } } : {}),
