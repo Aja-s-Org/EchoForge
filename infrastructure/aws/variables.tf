@@ -64,8 +64,8 @@ variable "state_bucket_name" {
 
 variable "ecr_release_images_to_keep" {
   type        = number
-  default     = 10
-  description = "Release images (tags starting with v) kept per ECR repository"
+  default     = 3
+  description = "Release images (tags starting with v) kept per ECR repository. Each GPU image is several GB, so keep only enough to roll back a couple of releases"
 
   validation {
     condition     = var.ecr_release_images_to_keep > 0 && floor(var.ecr_release_images_to_keep) == var.ecr_release_images_to_keep
