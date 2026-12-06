@@ -57,6 +57,9 @@ import {
   OWNED_VOICE_JOB_TTL_MS,
   creditChargeFor,
   creditShortfall,
+  AccountAllowanceInput,
+  AccountAllowanceResult,
+  accountAllowanceWindow,
 } from './job-store';
 
 /** Sparse GSI: hash `ownerSub`, range `createdAt` (ISO string) (#118). */
@@ -837,6 +840,63 @@ export class DynamoDBJobStore implements JobStore {
       }
     }
     return false;
+  }
+
+  /**
+   * One numeric counter item per account, action and window in the
+   * web-sessions table, next to the per-IP limit items (#116). `ADD` with a
+   * condition makes it atomic in one write; TTL removes it an hour after its
+   * window ends.
+   */
+  async takeAccountAllowance(
+    input: AccountAllowanceInput
+  ): Promise<AccountAllowanceResult> {
+    const { bucket, endsAt, retryAfterSeconds } = accountAllowanceWindow(input);
+    const sessionId = `${LIMIT_PREFIX}${bucket}`;
+    try {
+      await this.client.send(
+        new UpdateCommand({
+          TableName: this.webSessionsTableName,
+          Key: { sessionId },
+          UpdateExpression: 'ADD #count :one SET #expiresAt = :expiresAt',
+          ConditionExpression: 'attribute_not_exists(#count) OR #count < :max',
+          ExpressionAttributeNames: {
+            '#count': 'count',
+            '#expiresAt': 'expiresAt',
+          },
+          ExpressionAttributeValues: {
+            ':one': 1,
+            ':max': input.max,
+            ':expiresAt': endsAt + 60 * 60,
+          },
+        })
+      );
+      return { allowed: true, bucket: sessionId };
+    } catch (error) {
+      if (error instanceof ConditionalCheckFailedException) {
+        return { allowed: false, retryAfterSeconds };
+      }
+      throw error;
+    }
+  }
+
+  async returnAccountAllowance(bucket: string): Promise<void> {
+    try {
+      await this.client.send(
+        new UpdateCommand({
+          TableName: this.webSessionsTableName,
+          Key: { sessionId: bucket },
+          UpdateExpression: 'ADD #count :minusOne',
+          ConditionExpression: '#count > :zero',
+          ExpressionAttributeNames: { '#count': 'count' },
+          ExpressionAttributeValues: { ':minusOne': -1, ':zero': 0 },
+        })
+      );
+    } catch (error) {
+      // Already zero or expired: nothing to give back.
+      if (error instanceof ConditionalCheckFailedException) return;
+      throw error;
+    }
   }
 
   async createWebSessionJob(

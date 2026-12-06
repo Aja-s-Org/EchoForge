@@ -39,6 +39,9 @@ import {
   OWNED_VOICE_JOB_TTL_MS,
   creditChargeFor,
   creditShortfall,
+  AccountAllowanceInput,
+  AccountAllowanceResult,
+  accountAllowanceWindow,
 } from './job-store';
 
 interface MemoryBalance {
@@ -92,6 +95,8 @@ export class InMemoryJobStore implements JobStore {
   private readonly balances = new Map<string, MemoryBalance>();
   /** Unsettled credit reservations by job ID (#115). */
   private readonly holds = new Map<string, MemoryHold>();
+  /** Account allowance counters (#116); never expire here. */
+  private readonly allowances = new Map<string, number>();
 
   constructor(
     private readonly options: {
@@ -277,6 +282,21 @@ export class InMemoryJobStore implements JobStore {
 
   async deleteWebSession(sessionId: string): Promise<boolean> {
     return this.webSessions.delete(sessionId);
+  }
+
+  async takeAccountAllowance(
+    input: AccountAllowanceInput
+  ): Promise<AccountAllowanceResult> {
+    const { bucket, retryAfterSeconds } = accountAllowanceWindow(input);
+    const used = this.allowances.get(bucket) ?? 0;
+    if (used >= input.max) return { allowed: false, retryAfterSeconds };
+    this.allowances.set(bucket, used + 1);
+    return { allowed: true, bucket };
+  }
+
+  async returnAccountAllowance(bucket: string): Promise<void> {
+    const used = this.allowances.get(bucket) ?? 0;
+    if (used > 0) this.allowances.set(bucket, used - 1);
   }
 
   async createWebSessionJob(
