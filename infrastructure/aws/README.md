@@ -13,7 +13,7 @@ The old starter configuration (default VPC, one always-on ECS service, port
 | `aws_vpc_endpoint.s3`, `aws_vpc_endpoint.dynamodb`                         | Free gateway endpoints so AWS traffic stays off the internet path                                                          |
 | `aws_security_group.worker`                                                | Clone workers: **no inbound rules**, egress for AWS APIs                                                                   |
 | `aws_ecr_repository.images`                                                | `backend-api`, `voice-inference` and `voice-inference-gpu` repositories                                                    |
-| `aws_ecr_lifecycle_policy.images`                                          | Keeps the last 10 `v*` release images, expires untagged layers                                                             |
+| `aws_ecr_lifecycle_policy.images`                                          | Keeps the last 3 `v*` release images, expires untagged layers                                                              |
 | `aws_iam_openid_connect_provider.github`                                   | GitHub Actions OIDC, no long-lived AWS keys                                                                                |
 | `aws_iam_role.deploy`                                                      | Deploy role limited to this repository's release tags (#80)                                                                |
 | `aws_budgets_budget.monthly`                                               | Account-wide budget with email alerts                                                                                      |
