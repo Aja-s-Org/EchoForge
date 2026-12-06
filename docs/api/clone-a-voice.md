@@ -131,7 +131,7 @@ Poll every few seconds. A finished job carries a signed download link:
   "jobId": "414620dcabed6c687c360e54940dd1f4",
   "status": "completed",
   "estimatedTime": 312,
-  "progress": { "stage": "completed" },
+  "progress": 100,
   "downloadUrl": "https://...",
   "expiresAt": "2026-11-29T12:20:00.000Z",
   "createdAt": "2026-11-29T12:15:00.000Z",
@@ -139,9 +139,10 @@ Poll every few seconds. A finished job carries a signed download link:
 }
 ```
 
-Status moves through `queued`, `dispatched`, `running`, `transcribing`, `generating` and `uploading`, and ends at `completed` or `failed`.
+Status moves through `queued`, `dispatched`, `running`, `transcribing`, `generating` and `uploading`, and ends at `completed` or `failed`. `progress` goes from 0 to 100 across the whole clone, split or not; with an API key, `parts` and `progressDetail` add each part's chunk counts.
 
-- A failed job has an `error`. One that ran out of time starts with `TimeoutError:`: the worker stops itself at `VOICE_JOB_DEADLINE_SECONDS`, a few minutes before the task timeout (Cloud Run, on the shelved Google Cloud deployment), instead of being killed.
+- A failed job has an `error`. One that ran out of time starts with `TimeoutError:`: the worker stops itself at `VOICE_JOB_DEADLINE_SECONDS`, a few minutes before the task timeout (Cloud Run, on the shelved Google Cloud deployment), instead of being killed. A web token gets a short friendly message instead of the worker's error.
+- A clone fails as soon as any part fails, a part stops heartbeating or never starts, or it runs well past its estimate; its other tasks are stopped, its files deleted and its credits refunded. See [When a part fails](/performance/#when-a-part-fails).
 - If signing is briefly unavailable, the response leaves out `downloadUrl` and `expiresAt`. Poll again or call the results route.
 - With a web token, another session's job returns `404`, the same as a missing one.
 

@@ -48,6 +48,6 @@ This site and its [diagrams](/contributing/docs-site#diagrams) use the same toke
 ## Behaviour the wireframes assume
 
 - **Each tab lists only its own jobs.** The tab keeps the job IDs it started in sessionStorage and only ever shows those. A reload keeps the list; closing the tab clears it, though the jobs still finish on the server; a new tab starts empty. The home screen says this under the list.
-- **Progress comes from `GET /voice/jobs/:id`**, polled every few seconds while a job runs. Split clones report each part's chunk count, which the per-part bars show.
+- **Progress comes from `GET /voice/jobs/:id`**, polled every few seconds while a job runs. Since #132 it is one value from 0 to 100 per clone, which one bar shows; the per-part bars and part cards in the wireframes are no longer built.
 - **Download links expire**, so the download button fetches a fresh one from `GET /voice/results/:id` on each click.
 - **The browser never holds the API key.** It gets a short-lived per-tab token from the API instead ([Web sessions](/api/web-sessions)).

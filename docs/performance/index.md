@@ -47,9 +47,45 @@ Since #52, a long text is split into parts that run in parallel, as tasks of one
 2. The dispatcher starts one execution with one task per part. A split clone holds one slot per task, so `voice_job_max_concurrent` (4) caps CPU tasks, not clones. A clone wider than the free slots waits, unless nothing else is running.
 3. Each task reads `CLOUD_RUN_TASK_INDEX`, claims its part in Firestore (`partClaims`), clones it, uploads `voice_results/<job>-part<i>.wav`, publishes `partCompleted`, and records the file in `partOutputs`.
 4. The task that records the last part is elected once (`assembledBy`). It joins the parts with the same 0.15-second crossfade F5-TTS uses between its own batches, uploads the result and publishes `completed`. The other tasks exit without a final event.
-5. A failed part fails the whole job. `max_retries` stays 0, and each part is claimed only once.
+5. A failed part fails the whole job at once (see [When a part fails](#when-a-part-fails)). `max_retries` stays 0, and each part is claimed only once.
 
-While it runs, every event carries `part` (and `seq` counts per part), the API keeps each part's progress in `parts.<i>`, and the job's `progress` is `{stage, current: finished parts, total: parts}`. `GET /voice/jobs/:id` returns `parts` with each part's stage and chunk counts. The status is `uploading` only once every part is done and the result is being joined.
+While it runs, every event carries `part` (and `seq` counts per part), and the API keeps each part's stage and chunk counts in `parts.<i>`. The status is `uploading` only once every part is done and the result is being joined.
+
+### What users see
+
+Since #132 the web app shows one bar per clone, whether it was split or not. `GET /voice/jobs/:id` returns `progress` from 0 to 100, which the API works out from every part:
+
+| Stage      | Status                                                  | `progress`                                            |
+| ---------- | ------------------------------------------------------- | ----------------------------------------------------- |
+| Queued     | `queued`                                                | 0                                                     |
+| Starting   | `dispatched`, `running`, `provisioning`, `transcribing` | 2 to 7                                                |
+| Generating | `generating`                                            | 10 + 80 × chunks done ÷ total chunks across all parts |
+| Saving     | `uploading`                                             | 90                                                    |
+| Ready      | `completed`                                             | 100                                                   |
+| Failed     | `failed`                                                | absent                                                |
+
+A part that hasn't reported its chunk count yet is counted from its text length and the chunks per character of the parts that have, so the bar doesn't jump when a slow part starts. The web app shows "about N min left": the countdown from the estimate while the clone keeps up, and the share of the estimate still to do once it runs late, so it never sits at zero. It never mentions parts, chunks or joining. A failed clone shows "Something went wrong generating your audio. Please try again." (or a shorter-script hint for a timeout), refunds its credits and offers no download.
+
+API-key (service and admin) callers also get `parts` with each part's stage and chunk counts, `progressDetail` with the job's raw stage progress, and the worker's raw `error`, for debugging.
+
+### When a part fails
+
+A clone never sits "in progress" after it broke (#132). Whatever fails it, the same write frees its concurrency slots and refunds its credits, and the API then stops every ECS task the job still has (`StopTask` on the task ARNs in `metadata.ecsLaunch`) and deletes its files: each `voice_results/<job>-part<i>.wav` and anything else under `voice_results/<job>-`, such as a partial joined result. The 1-day S3 lifecycle rule stays as the backstop.
+
+| What happens                                         | Who notices                                                     | Shows **Failed** within              |
+| ---------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------ |
+| A part raises an error                               | The part publishes `failed`; the event handler fails the job    | seconds; siblings stop within ~1 min |
+| A part's task dies silently (OOM, Spot or host loss) | The sweep: that part's `partHeartbeats.<i>` is over 75 s old    | about 2 min                          |
+| A part never claims its slot                         | The sweep: no `partClaims.<i>` when the dispatch lease runs out | the lease (10 min after dispatch)    |
+| Every task dies                                      | The sweep: the job's `heartbeatAt` is over 3 min old            | about 4 min                          |
+| The clone hangs                                      | The sweep: running past estimate × 2 + 10 min                   | that limit, at most 3 h              |
+
+- **Per-part heartbeats.** Each part's worker writes `partHeartbeats.<i>` (and the job's `heartbeatAt`) every 30 seconds. The every-minute sweep lists every running job from the DynamoDB `status-index` and fails it if any unfinished part (no `partOutputs.<i>` yet) is stale, measured from its claim if it never beat. Jobs from a worker that writes no part heartbeats fall back to the job heartbeat.
+- **Running parts stop themselves.** Each heartbeat returns the job, and between chunks the worker reads the job's status again (DynamoDB `GetItem`, at most every 10 seconds, `VOICE_JOB_STATUS_CHECK_SECONDS`). Once the job is `failed`, the part stops at the next chunk boundary, drops the chunks it hasn't started, uploads nothing and publishes nothing. So a missed `StopTask` still ends quickly, with no new permission.
+- **Hard upper limit.** Any running clone, split or not, CPU or GPU, still unfinished at `startedAt` + estimate × 2 + `VOICE_JOB_HARD_LIMIT_MARGIN_SECONDS` (600) fails. The limit is capped by `VOICE_JOB_MAX_RUNTIME_SECONDS`, else the worker deadline, else 3 hours, because ECS tasks have no timeout of their own.
+- **The GPU path** follows the same rules once a GPU task has claimed its job; before that, the [CPU fallback](/deploy/gpu) applies.
+
+The API's tuning variables are `VOICE_JOB_PART_HEARTBEAT_TIMEOUT_MS` (75000), `VOICE_JOB_HEARTBEAT_TIMEOUT_MS` (180000), `VOICE_JOB_HARD_LIMIT_MARGIN_SECONDS` and `VOICE_JOB_MAX_RUNTIME_SECONDS`. None of this adds an AWS service or permission: the worker already reads its job, and the API already has `ecs:StopTask`, `s3:ListBucket` and `s3:DeleteObject` on `voice_results/*`.
 
 **What it costs:** generation time is the same, but each extra part pays the start-up again (about 210 seconds). Each part's estimate allows for parts up to 15% longer than average, because parts end at sentence boundaries.
 

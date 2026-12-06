@@ -107,7 +107,7 @@ Reads a job's status. [Details](./clone-a-voice#_4-poll-the-job).
 | `401` | No valid credential, or an invalid `X-Account-Token` |
 | `404` | No such job, or (web token) another session's job |
 
-`progress` reports the current stage and, while generating, the chunks done. A split clone also reports each part. `credits` holds `reservedSeconds` and, once the clone has finished, `chargedSeconds`. Send `X-Account-Token` when logged in so the account's own clones come back downloadable.
+`progress` is how far along the clone is, from 0 to 100, worked out across every part of a split clone (start-up to 10, generation to 90, then saving); a failed job has none. With a web token, `error` is a short friendly message and nothing about parts is returned. With an API key, the response also has `parts` (each part's stage and chunk counts), `progressDetail` (the job's raw stage progress) and the worker's raw `error`, for debugging. See [What users see](/performance/#what-users-see). `credits` holds `reservedSeconds` and, once the clone has finished, `chargedSeconds`. Send `X-Account-Token` when logged in so the account's own clones come back downloadable.
 
 ### GET /voice/results/:jobId {#get-voice-results-jobid}
 

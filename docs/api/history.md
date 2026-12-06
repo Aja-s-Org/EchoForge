@@ -65,7 +65,7 @@ Authorization: Bearer <Cognito ID token>
 | Field | Notes |
 |---|---|
 | `status` | Any job status, including `failed` |
-| `error` | Why a failed clone failed |
+| `error` | For a failed clone, a short friendly message; the worker's raw error stays in logs and admin views (#132) |
 | `textLength`, `firstLine` | Characters in the text, and its first non-empty line (at most 120 characters) |
 | `backend` | `cpu` or `gpu`. Jobs that never recorded one ran on the CPU |
 | `downloadUrl`, `downloadExpiresAt` | Only while the audio exists; the link works for 15 minutes |
