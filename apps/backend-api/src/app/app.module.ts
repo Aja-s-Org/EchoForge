@@ -18,6 +18,14 @@ import { WebSessionService } from '../auth/web-session.service';
 import { WebApiKeyGuard } from '../auth/web-api-key.guard';
 import { RateLimitHeadersFilter } from '../auth/rate-limit.filter';
 import { WebSessionController } from './web-session.controller';
+import { AccountController } from './account.controller';
+import { AccountsService } from '../accounts/accounts.service';
+import { AccountGuard } from '../auth/account.guard';
+import {
+  ACCOUNT_TOKEN_VERIFIER,
+  CognitoIdTokenVerifier,
+} from '../auth/cognito-token-verifier';
+import { TurnstileService } from '../auth/turnstile.service';
 import {
   GoogleOidcTokenVerifier,
   OIDC_TOKEN_VERIFIER,
@@ -46,6 +54,7 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
     VoiceAdminController,
     InternalController,
     WebSessionController,
+    AccountController,
   ],
   providers: [
     {
@@ -99,8 +108,19 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
       useClass: GoogleOidcTokenVerifier,
     },
     InternalAuthGuard,
+    TurnstileService,
     WebSessionService,
     WebApiKeyGuard,
+    // Accounts (#114): both read the COGNITO_* environment at startup.
+    {
+      provide: AccountsService,
+      useFactory: () => new AccountsService(),
+    },
+    {
+      provide: ACCOUNT_TOKEN_VERIFIER,
+      useFactory: () => new CognitoIdTokenVerifier(),
+    },
+    AccountGuard,
     {
       provide: APP_FILTER,
       useClass: RateLimitHeadersFilter,

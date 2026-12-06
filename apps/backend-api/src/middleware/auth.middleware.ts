@@ -1,6 +1,7 @@
 import { ExecutionContext, Injectable, NestMiddleware, Logger } from '@nestjs/common';
 import { Request, Response, NextFunction } from 'express';
 import { validateApiKey } from '../config/api-key.config';
+import type { AccountClaims } from '../auth/cognito-token-verifier';
 
 export interface AuthenticatedRequest extends Request {
   user?: {
@@ -10,6 +11,8 @@ export interface AuthenticatedRequest extends Request {
     permissions?: string[];
     /** Browser tab identity when the caller used a web-session JWT (#58). */
     webSessionId?: string;
+    /** Logged-in user, when the caller sent a Cognito ID token (#114). */
+    account?: AccountClaims;
   };
 }
 
