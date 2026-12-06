@@ -4,22 +4,22 @@ AWS costs are dominated by clone compute when used, and by a small fixed baselin
 
 ## Fixed / baseline costs
 
-| Resource | Idle cost shape |
-| --- | --- |
-| Lambda API Function URL | No always-on compute; pay per request and GB-second. |
-| ECS Fargate CPU clone tasks | No idle task cost; pay only while tasks run. |
-| ECS EC2 GPU capacity | `voice_gpu_enabled=false` means no GPU ASG resources. When enabled, ASG desired/min is 0 but GPU instances can incur cost while running and during scale-in idle tail. |
-| S3 | Small storage cost for web/models/samples; samples/results expire after 1 day. |
-| DynamoDB | On-demand billing plus small storage; TTL cleanup is async. |
-| SQS | Very low request cost at normal volume. |
-| EventBridge Scheduler | 1-minute sweep invokes Lambda; low cost. |
-| Secrets Manager | Fixed monthly cost per secret. |
-| CloudWatch Logs | Ingestion/storage; retention is configured (14 days by default in Terraform). |
-| CloudFront | Pay per request and data transfer; invalidation `/*` once per release is within free tier for normal use. |
+| Resource                    | Idle cost shape                                                                                                                                                        |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Lambda API Function URL     | No always-on compute; pay per request and GB-second.                                                                                                                   |
+| ECS Fargate CPU clone tasks | No idle task cost; pay only while tasks run.                                                                                                                           |
+| ECS EC2 GPU capacity        | `voice_gpu_enabled=false` means no GPU ASG resources. When enabled, ASG desired/min is 0 but GPU instances can incur cost while running and during scale-in idle tail. |
+| S3                          | Small storage cost for web/models/samples; samples/results expire after 1 day.                                                                                         |
+| DynamoDB                    | On-demand billing plus small storage; TTL cleanup is async.                                                                                                            |
+| SQS                         | Very low request cost at normal volume.                                                                                                                                |
+| EventBridge Scheduler       | 1-minute sweep invokes Lambda; low cost.                                                                                                                               |
+| Secrets Manager             | Fixed monthly cost per secret.                                                                                                                                         |
+| CloudWatch Logs             | Ingestion/storage; retention is configured (14 days by default in Terraform).                                                                                          |
+| CloudFront                  | Pay per request and data transfer; invalidation `/*` once per release is within free tier for normal use.                                                              |
 
 ## CPU clones
 
-The Fargate CPU task is sized for the current worker path (4 vCPU / 16 GiB, 30 GiB ephemeral). CPU clone cost scales with task runtime. Use [Performance](/performance/) for measured timings; this page intentionally does not duplicate benchmark figures that are being updated by benchmark PRs.
+The Fargate CPU task is sized for the current worker path (4 vCPU / 16 GiB, 30 GiB ephemeral) and runs on Graviton (`voice_cpu_architecture = "ARM64"`), which costs about 6 to 15% less per clone than x86 (#112). CPU clone cost scales with task runtime. Use [Performance](/performance/) for measured timings; this page intentionally does not duplicate benchmark figures that are being updated by benchmark PRs.
 
 ## Optional GPU clones
 

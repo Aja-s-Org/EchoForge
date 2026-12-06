@@ -1,8 +1,8 @@
 # Performance
 
-Measurements from the Google Cloud deployment, and the limits and defaults derived from them. All runs used the clone job as configured on `main` at the time: 4 vCPU / 16 GiB, `TORCH_NUM_THREADS=4`, one F5-TTS chunk at a time.
+Measurements from the Google Cloud and AWS deployments, and the limits and defaults derived from them. All CPU runs used the clone task as configured on `main` at the time: 4 vCPU / 16 GiB, `TORCH_NUM_THREADS=4`, one F5-TTS chunk at a time.
 
-The Google Cloud deployment is now [shelved](/deploy/gcp), but its CPU numbers stay the baseline until the AWS CPU task is benchmarked.
+The Google Cloud deployment is now [shelved](/deploy/gcp). Its numbers below are kept as a record and are still the code defaults; AWS Terraform sets its own CPU time model from the [AWS Fargate benchmark](#aws-fargate-cpu-x86-or-graviton).
 
 ## Clone time by text length
 
@@ -61,6 +61,38 @@ While it runs, every event carries `part` (and `seq` counts per part), the API k
 
 Set `voice_split_max_parts = 1` to turn splitting off; the single-task limit then applies again.
 
+## AWS Fargate CPU: x86 or Graviton
+
+Measured on 2026-12-06 (#112) through the deployed AWS API in `us-west-2`, one clone at a time, on the 4 vCPU / 16 GiB Fargate task, first on x86 and then on Graviton (ARM64). The texts and reference clip are the same as in [Clone time by text length](#clone-time-by-text-length), with a `sampleTranscript`. The API used the Google Cloud time model, so 1013 characters ran as 2 parts and 1700 characters as 3.
+
+| Text | Parts | Arch     | Running | Generating |   Done | End to end |
+| ---: | ----: | -------- | ------: | ---------: | -----: | ---------: |
+|  202 |     1 | x86      |    75 s |       99 s |  576 s |      585 s |
+|  202 |     1 | Graviton |    68 s |       83 s |  613 s |      622 s |
+| 1013 |     2 | x86      |    72 s |      102 s | 1434 s |     1449 s |
+| 1013 |     2 | Graviton |    59 s |       74 s | 1635 s |     1646 s |
+| 1700 |     3 | x86      |    65 s |       84 s | 1418 s |     1430 s |
+| 1700 |     3 | Graviton |    59 s |       73 s | 1664 s |     1685 s |
+
+::: details How each column was measured
+
+- Each column is seconds from the job's dispatch to ECS: **Running** is the first task's claim, **Generating** its first chunk, **Done** the last part finishing generation, and **End to end** the `completed` event, after the parts are joined and uploaded.
+- For split clones the timings are the slowest part's.
+- Jobs: `caa80aab`, `5cd6c516`, `67adba84` (x86); `2682ae26`, `eba9d7c0`, `55311dcd` (Graviton).
+  :::
+
+**What the numbers say**
+
+- Graviton starts generating about 10 to 30 seconds sooner, but generates **11 to 19% slower**: 11% for 202 characters, 17 to 19% for the split clones.
+- Graviton costs 20% less per hour (`$0.186` against `$0.233` for 4 vCPU / 16 GiB in `us-west-2`), so a clone costs less overall: about **15% less** for 202 characters and **6% less** for the 3-part clone (about `$0.26` against `$0.28`).
+- Fitted to these runs, x86 needs about 160 seconds plus 2.1 seconds per character, and Graviton about **110 seconds plus 2.5 seconds per character**.
+
+**Settings derived from them**
+
+- The CPU task runs on Graviton: `voice_cpu_architecture = "ARM64"` (the default). `X86_64` generates 11 to 19% faster for about 6 to 15% more per clone. The release workflow builds the voice-inference image for both.
+- `voice_clone_startup_seconds = 110` and `voice_clone_seconds_per_char = 2.5` set `VOICE_CLONE_STARTUP_SECONDS` and `VOICE_CLONE_SECONDS_PER_CHAR` on AWS. For 202 characters the model gives 615 seconds against 613 measured; for the split runs, with the parts they ran as, it gives 1601 and 1777 seconds against 1635 and 1664 measured (the **Done** column).
+- The split settings stay at 1800, 1200 and 4 parts. With the Graviton model a clone is split from about 680 characters, and anything over 1440 characters uses 4 parts.
+
 ## AWS GPU estimates
 
 Measured on 2026-12-04 (#73) through the deployed AWS API (`request-upload` → `clone` → `jobs/:id`) in `us-west-2`, one clone at a time, on one `g4dn.xlarge` (T4, 16 GB). For the run, Terraform sent every clone to the GPU (`voice_gpu_threshold_seconds = 1`) and capped the group at one instance. The texts and reference clip are the same as in [Clone time by text length](#clone-time-by-text-length), with a `sampleTranscript`, so Whisper didn't run.
@@ -94,18 +126,18 @@ Measured on 2026-12-04 (#73) through the deployed AWS API (`request-upload` → 
 
 **Cost and break-even**
 
-A cold clone keeps the instance running for its boot (about 194 s), the clone, and the 24-minute tail, so it costs about **$0.25 at $0.526/hour** whatever its length. On Fargate (4 vCPU / 16 GiB, about `$0.233/hour`) a clone costs its CPU time, including the start-up of every part of a split clone. The CPU times below come from the Google Cloud measurements above; the AWS CPU task hasn't been benchmarked.
+A cold clone keeps the instance running for its boot (about 194 s), the clone, and the 24-minute tail, so it costs about **$0.25 at $0.526/hour** whatever its length. On Graviton Fargate (4 vCPU / 16 GiB, about `$0.186/hour`) a clone costs its CPU time, including the start-up of every part of a split clone. The CPU columns use the [Graviton time model](#aws-fargate-cpu-x86-or-graviton) and the split settings.
 
-|       Text | Fargate CPU | Wait on CPU | GPU, cold instance | Wait on cold GPU |
-| ---------: | ----------: | ----------: | -----------------: | ---------------: |
-| 1000 chars |       $0.15 |     ~22 min |              $0.25 |           ~7 min |
-| 1750 chars |       $0.26 |     ~25 min |              $0.26 |           ~7 min |
-| 2500 chars |       $0.36 |     ~27 min |              $0.26 |           ~7 min |
-| 5000 chars |       $0.67 |     ~50 min |              $0.27 |           ~9 min |
+|       Text | Parts | Fargate CPU | Wait on CPU | GPU, cold instance | Wait on cold GPU |
+| ---------: | ----: | ----------: | ----------: | -----------------: | ---------------: |
+| 1000 chars |     3 |       $0.15 |     ~18 min |              $0.25 |           ~7 min |
+| 1750 chars |     4 |       $0.25 |     ~23 min |              $0.26 |           ~7 min |
+| 2500 chars |     4 |       $0.35 |     ~32 min |              $0.26 |           ~7 min |
+| 5000 chars |     4 |       $0.72 |     ~62 min |              $0.27 |           ~9 min |
 
-The two cost the same at about 1750 characters, a single-task CPU estimate of about 3,500 seconds, so `voice_gpu_threshold_seconds` defaults to **3500**. Below it, CPU is cheaper but much slower; lower the threshold to trade money for wait time. A clone sent to an instance that is already warm only pays for its own run, a few cents, which is why a warm instance with a free GPU is used whatever the length.
+The two cost the same at about 1750 characters, a single-task CPU estimate of about 4,500 seconds (110 + 2.5 × 1750), so `voice_gpu_threshold_seconds` defaults to **4500**. The measured 3-part Graviton clone of 1700 characters cost about `$0.26`, a little more than the model gives, so the real break-even may be slightly lower. Below it, CPU is cheaper but much slower; lower the threshold to trade money for wait time. A clone sent to an instance that is already warm only pays for its own run, a few cents, which is why a warm instance with a free GPU is used whatever the length.
 
-Not measured yet: `g6.xlarge` and `g5.xlarge`, which are only used if `g4dn.xlarge` can't be launched; peak GPU memory; Whisper transcription on the GPU; and CPU clones on AWS Fargate.
+Not measured yet: `g6.xlarge` and `g5.xlarge`, which are only used if `g4dn.xlarge` can't be launched; peak GPU memory; Whisper transcription on the GPU; and peak memory of the Fargate CPU task.
 
 ## Model access: copy or mount
 
@@ -131,3 +163,9 @@ Stage and load come from worker logs; transcribe and generate from the API's sta
 :::
 
 Copying costs about 25 seconds once and then loads in seconds, whereas FUSE makes every read a Cloud Storage request. So the job keeps `MODEL_BUCKET`, and keeps 16 GiB: the copied files count against the container's in-memory filesystem, the copy run peaked at 8.03 GiB, and in #36 the job was killed at 8 GiB as soon as Whisper loaded.
+
+### AWS Fargate (#104)
+
+The Fargate task copies the models from S3 to its 30 GiB ephemeral disk at startup. In the [Fargate runs](#aws-fargate-cpu-x86-or-graviton) the copy took about **10 seconds** and loading the model about 11 more; dispatch to model loaded was about 90 to 100 seconds, most of it Fargate starting the task and pulling the image.
+
+Mounting the bucket with Mountpoint for S3 isn't an option on Fargate: Mountpoint is a FUSE file system, which needs `/dev/fuse` and the `SYS_ADMIN` capability, and Fargate supports neither. The copy costs about 10 seconds per task, and the disk space is in the task price up to 20 GiB (the task pays for 10 GiB more), so the task keeps copying. This wasn't tested on Fargate; it follows from the Fargate task definition limits.

@@ -25,6 +25,8 @@ locals {
     WEB_SESSION_MAX_CLONES_PER_HOUR         = tostring(var.web_session_max_clones_per_hour)
     WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR = tostring(var.web_session_max_creates_per_ip_per_hour)
     WEB_SESSION_REQUIRE_TURNSTILE           = tostring(var.web_session_require_turnstile)
+    VOICE_CLONE_STARTUP_SECONDS             = tostring(var.voice_clone_startup_seconds)
+    VOICE_CLONE_SECONDS_PER_CHAR            = tostring(var.voice_clone_seconds_per_char)
     # Accounts (#114).
     COGNITO_USER_POOL_ID = aws_cognito_user_pool.accounts.id
     COGNITO_CLIENT_ID    = aws_cognito_user_pool_client.web.id

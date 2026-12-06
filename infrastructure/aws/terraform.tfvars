@@ -18,6 +18,3 @@ api_trust_proxy_hops = 2
 # defaults in variables.tf.
 voice_gpu_enabled                 = true
 voice_gpu_scaleup_timeout_seconds = 600
-
-# Fargate CPU clones on Graviton, to benchmark against x86 (#112).
-voice_cpu_architecture = "ARM64"
