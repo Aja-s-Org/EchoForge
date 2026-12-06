@@ -1,3 +1,13 @@
+## 0.1.0-alpha.26 (2026-12-06)
+
+### 🚀 Features
+
+- credits, 15 free minutes a day and listen-only anonymous clones ([#115](https://github.com/Aja-s-Org/EchoForge/pull/115), [#136](https://github.com/Aja-s-Org/EchoForge/pull/136))
+
+### ❤️ Thank You
+
+- Aja Sharma
+
 ## 0.1.0-alpha.25 (2026-12-06)
 
 ### 🚀 Features
