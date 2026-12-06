@@ -374,7 +374,48 @@ describe('VoiceService', () => {
     const status = await voiceService.getJobStatus(job.id);
 
     expect(status.status).toBe('generating');
-    expect(status.progress).toEqual({ stage: 'generating', current: 2, total: 5 });
+    // 10 for start-up, then 80 x 2/5 chunks (#132).
+    expect(status.progress).toBe(42);
+    // API-key callers also get the raw stage progress for debugging.
+    expect(status.progressDetail).toEqual({ stage: 'generating', current: 2, total: 5 });
+  });
+
+  it('gives the web app one progress value and a friendly error, never parts (#132)', async () => {
+    const sid = 'b'.repeat(32);
+    const job = await store.create({
+      ...request,
+      webSessionId: sid,
+      partTexts: ['One part.', 'Two part.'],
+    });
+    await store.update(job.id, {
+      status: 'generating',
+      parts: {
+        '0': { stage: 'partCompleted', current: 4, total: 4, lastSeq: 6 },
+        '1': { stage: 'generating', current: 2, total: 4, lastSeq: 4 },
+      },
+      progress: { stage: 'generating', current: 1, total: 2 },
+    });
+
+    const web = await voiceService.getJobStatus(job.id, sid);
+    expect(web.progress).toBe(Math.floor(10 + 80 * (6 / 8)));
+    expect(web).not.toHaveProperty('parts');
+    expect(web).not.toHaveProperty('progressDetail');
+
+    const admin = await voiceService.getJobStatus(job.id);
+    expect(admin.progress).toBe(web.progress);
+    expect(admin.parts).toEqual([
+      { part: 0, stage: 'partCompleted', current: 4, total: 4 },
+      { part: 1, stage: 'generating', current: 2, total: 4 },
+    ]);
+
+    await store.update(job.id, { status: 'failed', error: 'RuntimeError: worker crashed at /app/x.py' });
+    const failed = await voiceService.getJobStatus(job.id, sid);
+    expect(failed.error).toBe('Something went wrong generating your audio. Please try again.');
+    expect(failed).not.toHaveProperty('progress');
+    expect(failed).not.toHaveProperty('downloadUrl');
+    expect((await voiceService.getJobStatus(job.id)).error).toBe(
+      'RuntimeError: worker crashed at /app/x.py',
+    );
   });
 
   it('returns a signed download URL for completed jobs and no outputFile', async () => {

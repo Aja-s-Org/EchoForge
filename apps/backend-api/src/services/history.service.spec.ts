@@ -84,7 +84,8 @@ describe('HistoryService (#118)', () => {
       const failedEntry = page.entries.find((entry) => entry.jobId === failed.id)!;
       expect(failedEntry).toMatchObject({
         status: 'failed',
-        error: 'The sample was silent',
+        // The raw worker error stays in logs and admin views (#132).
+        error: 'Something went wrong generating your audio. Please try again.',
         backend: 'cpu',
         audioExpired: false,
       });
