@@ -15,6 +15,7 @@ import {
   AccountsService,
   CodeDelivery,
 } from '../accounts/accounts.service';
+import { isAccountsTurnstileRequired } from '../config/accounts.config';
 import {
   clientIpFromRequest,
   ClientRequestLike,
@@ -173,6 +174,11 @@ export class AccountController {
         'Accounts are not configured on this deployment'
       );
     }
-    await this.turnstile.assertHuman(token, clientIpFromRequest(req), action);
+    // Fail closed: not WEB_SESSION_REQUIRE_TURNSTILE, see the config helper.
+    await this.turnstile.assertHuman(token, {
+      clientIp: clientIpFromRequest(req),
+      expectedAction: action,
+      required: isAccountsTurnstileRequired(),
+    });
   }
 }

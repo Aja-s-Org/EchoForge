@@ -4,10 +4,7 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import {
-  getTurnstileSecretKey,
-  isTurnstileRequired,
-} from '../config/web-session.config';
+import { getTurnstileSecretKey } from '../config/web-session.config';
 
 const TURNSTILE_SITEVERIFY_URL =
   'https://challenges.cloudflare.com/turnstile/v0/siteverify';
@@ -28,20 +25,21 @@ export class TurnstileService {
 
   /**
    * Throws unless the token passes siteverify. With no secret configured the
-   * check is skipped (local development), unless WEB_SESSION_REQUIRE_TURNSTILE
-   * is on, in which case the route answers 503 rather than skipping it.
+   * route answers 503 when `required` is true, and skips the check otherwise
+   * (local development only). Callers pass their own rule for `required`:
+   * the account routes use ACCOUNTS_REQUIRE_TURNSTILE, which defaults to on.
    *
    * When `expectedAction` is given, a token minted for another widget action
    * (for example the web-session widget) is refused.
    */
   async assertHuman(
     token: string | undefined,
-    clientIp?: string,
-    expectedAction?: string
+    options: { clientIp?: string; expectedAction?: string; required: boolean }
   ): Promise<void> {
+    const { clientIp, expectedAction, required } = options;
     const secret = getTurnstileSecretKey();
     if (!secret) {
-      if (isTurnstileRequired()) {
+      if (required) {
         throw new ServiceUnavailableException(
           'The bot check is not configured on this deployment'
         );

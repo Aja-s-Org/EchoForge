@@ -39,7 +39,10 @@ describe('AccountController', () => {
 
   beforeEach(() => {
     vi.stubEnv('TURNSTILE_SECRET_KEY', 'turnstile-secret');
-    vi.stubEnv('WEB_SESSION_REQUIRE_TURNSTILE', 'true');
+    // Account routes must ignore the web-session flag; keep it off here to
+    // prove they still fail closed.
+    vi.stubEnv('WEB_SESSION_REQUIRE_TURNSTILE', 'false');
+    vi.stubEnv('ACCOUNTS_REQUIRE_TURNSTILE', '');
     vi.stubEnv('TRUST_PROXY_HOPS', '0');
     accounts = accountsStub();
     controller = new AccountController(
@@ -141,8 +144,24 @@ describe('AccountController', () => {
       expect(accounts[service]).not.toHaveBeenCalled();
     });
 
-    it('answers 503 instead of skipping the check when the secret is missing', async () => {
+    it('answers 503 by default when the secret is missing, whatever the web-session flag says', async () => {
       vi.stubEnv('TURNSTILE_SECRET_KEY', '');
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+      await expect(call(controller, 'token')).rejects.toBeInstanceOf(
+        ServiceUnavailableException
+      );
+      vi.stubEnv('WEB_SESSION_REQUIRE_TURNSTILE', 'true');
+      await expect(call(controller, 'token')).rejects.toBeInstanceOf(
+        ServiceUnavailableException
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(accounts[service]).not.toHaveBeenCalled();
+    });
+
+    it('still answers 503 for an unrecognised ACCOUNTS_REQUIRE_TURNSTILE value', async () => {
+      vi.stubEnv('TURNSTILE_SECRET_KEY', '');
+      vi.stubEnv('ACCOUNTS_REQUIRE_TURNSTILE', 'maybe');
       await expect(call(controller, 'token')).rejects.toBeInstanceOf(
         ServiceUnavailableException
       );
@@ -163,11 +182,23 @@ describe('AccountController', () => {
     });
   });
 
-  it('skips Turnstile in local development when no secret is set and none is required', async () => {
+  it('skips Turnstile only with the explicit local-development override', async () => {
     vi.stubEnv('TURNSTILE_SECRET_KEY', '');
-    vi.stubEnv('WEB_SESSION_REQUIRE_TURNSTILE', '');
+    vi.stubEnv('ACCOUNTS_REQUIRE_TURNSTILE', 'false');
     await controller.logIn({ email: 'ada@example.com', password: 'x' }, req);
     expect(accounts.logIn).toHaveBeenCalledWith('ada@example.com', 'x');
+  });
+
+  it('still verifies a token when a secret is set, even with the override off', async () => {
+    vi.stubEnv('ACCOUNTS_REQUIRE_TURNSTILE', 'false');
+    vi.stubGlobal('fetch', siteverify({ success: false }));
+    await expect(
+      controller.logIn(
+        { email: 'ada@example.com', password: 'x', turnstileToken: 'bad' },
+        req
+      )
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(accounts.logIn).not.toHaveBeenCalled();
   });
 
   it('passes confirm, refresh, reset and log-out straight to Cognito', async () => {
