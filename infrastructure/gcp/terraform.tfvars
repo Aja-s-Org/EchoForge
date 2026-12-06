@@ -2,11 +2,9 @@ gcp_project_id = "echoforge-494507"
 gcp_region     = "us-central1"
 app_name       = "echoforge"
 
-# Web sessions during the alpha: no bot check yet, so the limits are tighter
-# than the defaults. voice_job_max_concurrent still caps total spend.
-web_session_require_turnstile           = false
-web_session_max_active_jobs             = 1
-web_session_max_creates_per_ip_per_hour = 5
+# Web sessions require Turnstile (#62), with the default limits. Until a version
+# of the <app>-turnstile-secret-key secret is added and turnstile_enabled = true
+# is set here, POST /api/web/session returns 503 instead of skipping the check.
 
 # Web app on Firebase Hosting (#59). Its /api rewrite puts one more proxy in
 # front of the API, and the browser uploads samples straight to the bucket
