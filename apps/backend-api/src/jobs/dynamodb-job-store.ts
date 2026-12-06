@@ -17,6 +17,7 @@ import {
   UpdateCommand,
 } from '@aws-sdk/lib-dynamodb';
 import { JobEvent } from './job-event';
+import { activeSweepLimit, activeSweepLimitWarning } from './job-health';
 import {
   CreateWebSessionInput,
   CreateWebSessionJobInput,
@@ -1329,22 +1330,32 @@ export class DynamoDBJobStore implements JobStore {
 
     // Every running job, for the per-part and hard-limit checks (#132). A
     // Query per status on the status index: only jobs inside the concurrency
-    // caps match, so this stays a handful of items a minute.
+    // caps match, so this stays a handful of items a minute. Capped all the
+    // same (the index has no sort key, so in no particular order).
+    const limit = activeSweepLimit();
     const active: VoiceJob[] = [];
+    let read = 0;
+    let truncated = false;
     for (const status of VOICE_JOB_STATUSES) {
       if (!isWorkerActiveStatus(status)) continue;
-      active.push(
-        ...this.liveJobs(
-          await this.queryAll({
-            TableName: this.tableName,
-            IndexName: 'status-index',
-            KeyConditionExpression: '#status = :status',
-            ExpressionAttributeNames: { '#status': 'status' } as Record<string, string>,
-            ExpressionAttributeValues: { ':status': status },
-          })
-        )
+      const page = await this.queryUpTo(
+        {
+          TableName: this.tableName,
+          IndexName: 'status-index',
+          KeyConditionExpression: '#status = :status',
+          ExpressionAttributeNames: { '#status': 'status' } as Record<string, string>,
+          ExpressionAttributeValues: { ':status': status },
+        },
+        limit - read
       );
+      read += page.items.length;
+      active.push(...this.liveJobs(page.items));
+      if (page.truncated) {
+        truncated = true;
+        break;
+      }
     }
+    if (truncated) this.logger.warn(activeSweepLimitWarning(limit));
 
     return { staleRunning, expiredDispatched, staleQueued, active };
   }
@@ -2630,6 +2641,28 @@ export class DynamoDBJobStore implements JobStore {
       key = (res.LastEvaluatedKey ?? undefined) as AttributeMap | undefined;
     } while (key);
     return items;
+  }
+
+  /** Up to `max` items in pages of at most 100; `truncated` if more remain. */
+  private async queryUpTo(
+    params: AttributeMap,
+    max: number
+  ): Promise<{ items: AttributeMap[]; truncated: boolean }> {
+    const items: AttributeMap[] = [];
+    let key: AttributeMap | undefined;
+    do {
+      if (items.length >= max) return { items, truncated: true };
+      const res = await this.client.send(
+        new QueryCommand({
+          ...params,
+          Limit: Math.min(100, max - items.length),
+          ExclusiveStartKey: key,
+        } as never)
+      );
+      items.push(...((res.Items ?? []) as AttributeMap[]));
+      key = (res.LastEvaluatedKey ?? undefined) as AttributeMap | undefined;
+    } while (key);
+    return { items, truncated: false };
   }
 
   private async scanAll(params: AttributeMap): Promise<AttributeMap[]> {

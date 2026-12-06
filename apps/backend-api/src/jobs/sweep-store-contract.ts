@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { JobStore } from './job-store';
 import { stuckJob } from './job-health';
 
@@ -58,6 +58,37 @@ export function sweepStoreContract(makeStore: () => JobStore): void {
       kind: 'stale-part',
       part: 1,
     });
+  });
+
+  it('caps the running jobs one sweep reads', async () => {
+    vi.stubEnv('VOICE_JOB_SWEEP_ACTIVE_LIMIT', '2');
+    try {
+      const store = makeStore();
+      const now = Date.now();
+      const ids: string[] = [];
+      for (let index = 0; index < 3; index += 1) {
+        const job = await store.create({ ...newJob, status: 'queued' });
+        await store.reserveDispatch({
+          jobId: job.id,
+          maxConcurrent: 10,
+          leaseUntil: new Date(now + 600_000),
+        });
+        expect(await store.claim(job.id, `exec-${index}`)).toBe(true);
+        ids.push(job.id);
+      }
+
+      const candidates = await store.findSweepCandidates({
+        heartbeatBefore: new Date(now - 180_000),
+        leaseBefore: new Date(now),
+        queuedBefore: new Date(now - 1_800_000),
+      });
+
+      const active = candidates.active ?? [];
+      expect(active).toHaveLength(2);
+      for (const item of active) expect(ids).toContain(item.id);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('fails a running job atomically and frees its slot at once', async () => {

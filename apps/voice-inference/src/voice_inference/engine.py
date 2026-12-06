@@ -97,15 +97,24 @@ class ProgressHook:
         self._callback = callback
 
     def tqdm(self, iterable: Iterable[Any]) -> Iterable[Any]:
+        """Report finished chunks only.
+
+        F5-TTS iterates the chunk futures and calls ``future.result()`` after
+        each yield, so chunk k is done only once the consumer asks for the
+        next item. The callback runs before every yield with the chunks done
+        so far (0 before the first), which is also where the worker checks
+        whether the job failed elsewhere, and once more after the last chunk.
+        """
         try:
             total = len(iterable)  # type: ignore[arg-type]
         except TypeError:
             total = 0
-        delivered = 0
+        done = 0
         for item in iterable:
-            delivered += 1
-            self._callback(delivered, total)
+            self._callback(done, total)
             yield item
+            done += 1
+        self._callback(done, total)
 
 
 class SerialChunkPool(ThreadPoolExecutor):

@@ -210,6 +210,14 @@ data "aws_iam_policy_document" "storage_worker" {
     resources = ["${aws_s3_bucket.samples.arn}/voice_results/*"]
   }
 
+  # #132: a worker that finds its job failed right after an upload deletes the
+  # object it just wrote, so a late upload can't outlive the API's cleanup.
+  statement {
+    sid       = "DeleteOwnLateResults"
+    actions   = ["s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.samples.arn}/voice_results/*"]
+  }
+
   statement {
     sid       = "ReadModels"
     actions   = ["s3:GetObject"]

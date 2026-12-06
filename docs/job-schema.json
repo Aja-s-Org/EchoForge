@@ -136,7 +136,7 @@
       }
     },
     "partHeartbeats": {
-      "description": "Each claimed part's own heartbeat, written by that part's worker every 30 seconds (#132). Keys are part indexes. The sweep fails the job when an unfinished part's heartbeat is stale while others still beat.",
+      "description": "Each claimed part's own heartbeat, written by that part's worker when it claims the part and then every VOICE_JOB_HEARTBEAT_SECONDS (30 seconds by default) (#132). Keys are part indexes. The sweep fails the job when an unfinished part's heartbeat is stale while others still beat.",
       "type": "object",
       "propertyNames": {
         "pattern": "^[0-9]+$"

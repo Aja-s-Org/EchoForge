@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_PART_HEARTBEAT_TIMEOUT_MS,
   FRIENDLY_FAILURE_MESSAGE,
   FRIENDLY_TIMEOUT_MESSAGE,
   StuckJobLimits,
+  activeSweepLimit,
+  claimDeadline,
   generatedFraction,
   hardLimitAt,
   jobProgressPercent,
+  partHeartbeatTimeout,
   stuckJob,
   userFacingJobError,
 } from './job-health';
@@ -192,6 +196,27 @@ describe('stuckJob (#132)', () => {
     ).toMatchObject({ kind: 'unclaimed-part', part: 1 });
   });
 
+  it('gives parts that claim after the lease a grace period from the first claim', () => {
+    // The lease ran out 40 s ago; part 0 claimed 20 s after that, and part 1
+    // claims 20 s later still (now). Part 2 has not claimed yet.
+    const late = split({
+      status: 'running',
+      startedAt: ago(20),
+      leaseUntil: ago(40),
+      partClaims: { '0': iso(20), '1': iso(0) },
+      partHeartbeats: { '0': iso(20), '1': iso(0) },
+    });
+    expect(stuckJob(late, NOW, limits)).toBeUndefined();
+    expect(claimDeadline(late, limits)).toEqual(new Date(ago(20).getTime() + 90_000));
+    // One part heartbeat timeout after the first claim, a missing part fails it.
+    const later = new Date(NOW.getTime() + 71_000);
+    const beating = { '0': later.toISOString(), '1': later.toISOString() };
+    expect(stuckJob({ ...late, partHeartbeats: beating }, later, limits)).toMatchObject({
+      kind: 'unclaimed-part',
+      part: 2,
+    });
+  });
+
   it('fails any running clone past estimate x 2 + margin, capped', () => {
     const single = job({ status: 'generating', startedAt: ago(3000), estimatedTime: 1200 });
     // 1200 x 2 + 600 = 3000 s
@@ -214,6 +239,36 @@ describe('stuckJob (#132)', () => {
     for (const status of ['queued', 'dispatched', 'completed', 'failed'] as const) {
       expect(stuckJob(job({ status, startedAt: ago(100_000) }), NOW, limits)).toBeUndefined();
     }
+  });
+});
+
+describe('partHeartbeatTimeout (#132)', () => {
+  it('defaults to 2.5 worker beats', () => {
+    expect(partHeartbeatTimeout({})).toEqual({ timeoutMs: DEFAULT_PART_HEARTBEAT_TIMEOUT_MS });
+    expect(DEFAULT_PART_HEARTBEAT_TIMEOUT_MS).toBe(75_000);
+    expect(partHeartbeatTimeout({ VOICE_JOB_HEARTBEAT_SECONDS: '60' })).toEqual({
+      timeoutMs: 150_000,
+    });
+  });
+
+  it('keeps a longer explicit timeout and raises a shorter one with a warning', () => {
+    expect(
+      partHeartbeatTimeout({ VOICE_JOB_PART_HEARTBEAT_TIMEOUT_MS: '120000' }),
+    ).toEqual({ timeoutMs: 120_000 });
+    const short = partHeartbeatTimeout({
+      VOICE_JOB_HEARTBEAT_SECONDS: '30',
+      VOICE_JOB_PART_HEARTBEAT_TIMEOUT_MS: '40000',
+    });
+    expect(short.timeoutMs).toBe(75_000);
+    expect(short.warning).toContain('VOICE_JOB_PART_HEARTBEAT_TIMEOUT_MS=40000');
+  });
+});
+
+describe('activeSweepLimit (#132)', () => {
+  it('defaults to 500 and reads VOICE_JOB_SWEEP_ACTIVE_LIMIT', () => {
+    expect(activeSweepLimit({})).toBe(500);
+    expect(activeSweepLimit({ VOICE_JOB_SWEEP_ACTIVE_LIMIT: '20' })).toBe(20);
+    expect(activeSweepLimit({ VOICE_JOB_SWEEP_ACTIVE_LIMIT: 'x' })).toBe(500);
   });
 });
 

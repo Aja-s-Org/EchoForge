@@ -1,4 +1,6 @@
+import { Logger } from '@nestjs/common';
 import { JobEvent } from './job-event';
+import { activeSweepLimit, activeSweepLimitWarning } from './job-health';
 import {
   VoiceJob,
   JobSlot,
@@ -589,7 +591,7 @@ export class InMemoryJobStore implements JobStore {
           return lastPublish.getTime() <= cutoffs.queuedBefore.getTime();
         })
         .map(cloneJob),
-      active: jobs.filter((job) => isWorkerActiveStatus(job.status)).map(cloneJob),
+      active: activeCandidates(jobs),
     };
   }
 
@@ -702,6 +704,18 @@ export class InMemoryJobStore implements JobStore {
     }
     return freed;
   }
+}
+
+const sweepLogger = new Logger('InMemoryJobStore');
+
+/** Running jobs for the #132 sweep checks, oldest first and capped. */
+function activeCandidates(jobs: VoiceJob[]): VoiceJob[] {
+  const limit = activeSweepLimit();
+  const active = jobs
+    .filter((job) => isWorkerActiveStatus(job.status))
+    .sort((a, b) => (a.startedAt ?? a.createdAt).getTime() - (b.startedAt ?? b.createdAt).getTime());
+  if (active.length > limit) sweepLogger.warn(activeSweepLimitWarning(limit));
+  return active.slice(0, limit).map(cloneJob);
 }
 
 /** Merge a patch, deleting fields explicitly set to `undefined`. */

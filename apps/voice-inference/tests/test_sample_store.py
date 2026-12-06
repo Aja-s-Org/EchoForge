@@ -20,6 +20,19 @@ class FakeS3:
     def put_object(self, Bucket: str, Key: str, Body: bytes, ContentType: str) -> None:  # noqa: N803
         self.objects[(Bucket, Key)] = (Body, ContentType)
 
+    def delete_object(self, Bucket: str, Key: str) -> None:  # noqa: N803
+        self.objects.pop((Bucket, Key), None)
+
+
+def test_s3_deletes_an_object_the_worker_wrote():
+    client = FakeS3()
+    storage = S3SampleStorage("samples", client=client)
+    storage.upload("voice_results/job-part0.wav", b"RIFF", "audio/wav")
+
+    storage.delete("voice_results/job-part0.wav")
+
+    assert client.objects == {}
+
 
 def test_s3_round_trips_relative_keys_in_the_samples_bucket():
     client = FakeS3()

@@ -114,3 +114,16 @@ def test_part_heartbeat_reports_the_job_status_to_the_watch() -> None:
     store.update(JOB_ID, {"status": "failed", "error": "part 0 failed"})
     heartbeat.beat()
     assert watch.cancelled
+
+
+def test_a_lost_part_heartbeat_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    """#132: a beat that lost every write race (or a missing job) is not silent."""
+
+    class LosingStore:
+        def record_part_heartbeat(self, job_id: str, part: int) -> None:
+            return None
+
+    with caplog.at_level("WARNING", logger="voice_inference.heartbeat"):
+        Heartbeat(LosingStore(), JOB_ID, 30.0, part=1).beat()  # type: ignore[arg-type]
+
+    assert f"Heartbeat for job {JOB_ID} part 1 was not recorded" in caplog.text

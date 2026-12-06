@@ -171,3 +171,25 @@ def test_each_part_heartbeats_under_its_own_key_until_the_job_fails() -> None:
     assert store.record_part_heartbeat(job_id, 0)["status"] == "failed"
     assert store.get(job_id)["partHeartbeats"] == before
     assert store.record_part_heartbeat("c" * 32, 0) is None
+
+
+def test_a_part_claim_is_its_first_heartbeat() -> None:
+    """#132: the API judges parts by their own heartbeat from the first claim."""
+    store = InMemoryJobStore()
+    store.create(job(partTexts=["one.", "two."]))
+    job_id = "b" * 32
+    assert store.claim_part(job_id, "exec-1", 1) is True
+    document = store.get(job_id)
+    validate_job(document)
+    assert document["partHeartbeats"] == {"1": document["partClaims"]["1"]}
+
+
+def test_a_fallback_terminal_write_never_overwrites_a_terminal_job() -> None:
+    store = InMemoryJobStore()
+    store.create(job())
+    job_id = "b" * 32
+    assert store.update(job_id, {"status": "failed", "error": "boom"}, unless_terminal=True)
+    assert store.update(job_id, {"status": "completed"}, unless_terminal=True) is None
+    assert store.get(job_id)["status"] == "failed"
+    # Without the flag the write still goes through, as before.
+    assert store.update(job_id, {"status": "completed"})["status"] == "completed"

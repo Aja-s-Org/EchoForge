@@ -8,8 +8,8 @@ The wireframes are static HTML pages; each opens in a new tab. The editable orig
 
 | Screen | What it shows |
 |---|---|
-| <a href="/EchoForge/design/wireframes/home.html" target="_blank">Home</a> | Upload panel (reference voice and script) and "Your files in this tab", one row per job state: generating with per-part bars, starting a worker, ready (player and WAV download), failed (reason and Try again) |
-| <a href="/EchoForge/design/wireframes/job-detail.html" target="_blank">Job detail</a> | One split clone: stage stepper, a card per part with its chunk progress, the reference voice, and the script marked where each part begins |
+| <a href="/EchoForge/design/wireframes/home.html" target="_blank">Home</a> | Upload panel (reference voice and script) and "Your files in this tab", one row per job state: generating with a single progress bar and time left, starting, ready (player and WAV download), failed (reason and Try again) |
+| <a href="/EchoForge/design/wireframes/job-detail.html" target="_blank">Job detail</a> | One clone: stage stepper, the reference voice and the script. This wireframe predates #132 and still shows a card per part; the app shows one progress bar instead |
 | <a href="/EchoForge/design/wireframes/first-visit.html" target="_blank">First visit</a> | Drop zone while a file is dragged over it, the time estimate once both steps are filled, and the empty list |
 | <a href="/EchoForge/design/wireframes/phone.html" target="_blank">Phone</a> | The home screen at 390 px wide |
 | <a href="/EchoForge/design/wireframes/logo.html" target="_blank">Logo sheet</a> | Mark, dark and light lockups, small sizes, colours |

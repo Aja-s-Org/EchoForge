@@ -250,6 +250,48 @@ def test_parallel_part_heartbeats_keep_every_key_and_stop_once_failed(store):
     assert store.get(jid)['partHeartbeats'] == doc['partHeartbeats']
 
 
+def test_fallback_terminal_write_never_flips_a_terminal_job(store):
+    """#132: a worker's fallback `completed` must not overwrite `failed`."""
+    created = store.create(job())
+    jid = created['id']
+    assert store.update(jid, {'status': 'failed', 'error': 'boom'}, unless_terminal=True)
+    assert store.update(
+        jid, {'status': 'completed', 'outputFile': 'voice_results/x.wav'}, unless_terminal=True
+    ) is None
+    doc = store.get(jid)
+    assert doc['status'] == 'failed'
+    assert 'outputFile' not in doc
+
+
+def test_fallback_terminal_condition_treats_a_racing_failure_as_terminal(store, monkeypatch):
+    """The job fails between the read and the write: the condition refuses it."""
+    created = store.create(job())
+    jid = created['id']
+    store.update(jid, {'status': 'running'})
+    original = store._read_item
+    raced = []
+
+    def read_then_race(job_id):
+        result = original(job_id)
+        if not raced:
+            raced.append(True)
+            # Another writer fails the job right after this read.
+            store.update(jid, {'status': 'failed', 'error': 'part 1 failed'})
+        return result
+
+    monkeypatch.setattr(store, '_read_item', read_then_race)
+    assert store.update(jid, {'status': 'completed'}, unless_terminal=True) is None
+    assert store.get(jid)['status'] == 'failed'
+
+
+def test_a_part_claim_writes_its_first_heartbeat(store):
+    created = store.create(job(partTexts=['one', 'two']))
+    jid = created['id']
+    assert store.claim_part(jid, 'exec-1', 0) is True
+    doc = store.get(jid)
+    assert doc['partHeartbeats'] == {'0': doc['partClaims']['0']}
+
+
 def test_concurrent_split_tasks_keep_every_part(store):
     created = store.create(job(partTexts=['one', 'two', 'three']))
     jid = created['id']

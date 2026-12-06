@@ -113,8 +113,65 @@ export interface StuckJobLimits {
   maxRuntimeMs: number;
 }
 
-/** Two and a half worker beats (30 s): one missed write is tolerated. */
-export const DEFAULT_PART_HEARTBEAT_TIMEOUT_MS = 75 * 1000;
+/** The worker's default beat, VOICE_JOB_HEARTBEAT_SECONDS. */
+export const DEFAULT_WORKER_HEARTBEAT_SECONDS = 30;
+/** A part is stale after this many beats: one missed or late write is tolerated. */
+export const PART_HEARTBEAT_TIMEOUT_BEATS = 2.5;
+/** Two and a half worker beats (30 s). */
+export const DEFAULT_PART_HEARTBEAT_TIMEOUT_MS =
+  DEFAULT_WORKER_HEARTBEAT_SECONDS * PART_HEARTBEAT_TIMEOUT_BEATS * 1000;
+
+/**
+ * At most this many running jobs are read per sweep for the #132 checks.
+ * Only jobs inside the concurrency caps are running, so a healthy table has a
+ * handful; the cap keeps stranded rows from making the sweep scale with bad
+ * data. VOICE_JOB_SWEEP_ACTIVE_LIMIT overrides it.
+ */
+export const DEFAULT_ACTIVE_SWEEP_LIMIT = 500;
+
+export function activeSweepLimit(env: NodeJS.ProcessEnv = process.env): number {
+  const value = positiveNumber(env['VOICE_JOB_SWEEP_ACTIVE_LIMIT']);
+  return value === undefined ? DEFAULT_ACTIVE_SWEEP_LIMIT : Math.floor(value);
+}
+
+export function activeSweepLimitWarning(limit: number): string {
+  return (
+    `More than ${limit} running jobs; the sweep checked only ${limit} for stale parts ` +
+    'and the hard limit. Look for jobs stuck in a running status.'
+  );
+}
+
+export interface PartHeartbeatTimeout {
+  timeoutMs: number;
+  /** Set when VOICE_JOB_PART_HEARTBEAT_TIMEOUT_MS was too short and was raised. */
+  warning?: string;
+}
+
+/**
+ * The per-part heartbeat timeout, from the worker's beat interval (#132).
+ * `VOICE_JOB_HEARTBEAT_SECONDS` is the same variable the worker reads (both
+ * are set from one Terraform local), and the timeout defaults to 2.5 beats.
+ * An explicit `VOICE_JOB_PART_HEARTBEAT_TIMEOUT_MS` below that would fail
+ * healthy parts, so it is raised to 2.5 beats with a warning.
+ */
+export function partHeartbeatTimeout(env: NodeJS.ProcessEnv = process.env): PartHeartbeatTimeout {
+  const beatSeconds = positiveNumber(env['VOICE_JOB_HEARTBEAT_SECONDS']) ?? DEFAULT_WORKER_HEARTBEAT_SECONDS;
+  const floorMs = beatSeconds * PART_HEARTBEAT_TIMEOUT_BEATS * 1000;
+  const configured = positiveNumber(env['VOICE_JOB_PART_HEARTBEAT_TIMEOUT_MS']);
+  if (configured === undefined) return { timeoutMs: floorMs };
+  if (configured >= floorMs) return { timeoutMs: configured };
+  return {
+    timeoutMs: floorMs,
+    warning:
+      `VOICE_JOB_PART_HEARTBEAT_TIMEOUT_MS=${configured} is under ${PART_HEARTBEAT_TIMEOUT_BEATS} ` +
+      `worker beats (VOICE_JOB_HEARTBEAT_SECONDS=${beatSeconds}); using ${floorMs} ms`,
+  };
+}
+
+function positiveNumber(raw: string | undefined): number | undefined {
+  const value = Number(raw);
+  return raw !== undefined && raw !== '' && Number.isFinite(value) && value > 0 ? value : undefined;
+}
 export const DEFAULT_HARD_LIMIT_FACTOR = 2;
 export const DEFAULT_HARD_LIMIT_MARGIN_MS = 10 * 60 * 1000;
 export const DEFAULT_MAX_RUNTIME_MS = 3 * 60 * 60 * 1000;
@@ -149,9 +206,12 @@ export function hardLimitAt(job: VoiceJob, limits: StuckJobLimits): Date | undef
  * - a claimed part of a split clone stopped heartbeating while others go on;
  * - a part was never claimed by the time the dispatch lease ran out.
  *
- * Parts that already recorded their WAV are done and skipped. Part
- * heartbeats are only judged once some part has written one, so a worker
- * from before #132 (no `partHeartbeats`) falls back to the job heartbeat.
+ * Parts that already recorded their WAV are done and skipped. A #132 worker
+ * writes its part's first heartbeat in the claim itself, so from the first
+ * claim on every claimed part is judged by its own heartbeat (or its claim
+ * time, for a part claimed by an older worker alongside newer ones). Only a
+ * job no #132 worker ever claimed (no `partHeartbeats` at all, e.g. one in
+ * flight during the deploy) falls back to the whole-job heartbeat.
  */
 export function stuckJob(
   job: VoiceJob,
@@ -181,7 +241,7 @@ export function stuckJob(
     if (job.partOutputs?.[key] !== undefined) continue;
     const claimedAt = job.partClaims?.[key];
     if (claimedAt === undefined) {
-      const deadline = claimDeadline(job);
+      const deadline = claimDeadline(job, limits);
       if (deadline && now.getTime() > deadline.getTime()) {
         return {
           kind: 'unclaimed-part',
@@ -204,11 +264,24 @@ export function stuckJob(
   return undefined;
 }
 
-/** A part must claim by the end of the dispatch lease. */
-function claimDeadline(job: VoiceJob): Date | undefined {
-  if (job.leaseUntil) return job.leaseUntil;
+/**
+ * A part must claim by the end of the dispatch lease, or within one part
+ * heartbeat timeout of the job's first claim, whichever is later. ECS starts
+ * a split clone's tasks together but not at the same moment, so a part that
+ * claims seconds after a sibling that itself claimed late, after the lease,
+ * still counts as started instead of failing the job.
+ */
+export function claimDeadline(job: VoiceJob, limits: Pick<StuckJobLimits, 'partHeartbeatTimeoutMs'>): Date | undefined {
   const from = job.dispatchedAt ?? job.startedAt;
-  return from ? new Date(from.getTime() + DEFAULT_JOB_LEASE_MS) : undefined;
+  const lease =
+    job.leaseUntil ?? (from ? new Date(from.getTime() + DEFAULT_JOB_LEASE_MS) : undefined);
+  const claims = Object.values(job.partClaims ?? {})
+    .map((value) => Date.parse(value))
+    .filter((value) => Number.isFinite(value));
+  const grace =
+    claims.length > 0 ? Math.min(...claims) + limits.partHeartbeatTimeoutMs : undefined;
+  if (lease === undefined) return grace === undefined ? undefined : new Date(grace);
+  return new Date(grace === undefined ? lease.getTime() : Math.max(lease.getTime(), grace));
 }
 
 /** The message a failed clone shows in the web app; raw errors stay in logs. */

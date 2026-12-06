@@ -21,7 +21,7 @@ hero:
 
 features:
   - title: Background jobs
-    details: The API queues each clone and returns at once. Poll for progress, including per-part progress for long scripts.
+    details: The API queues each clone and returns at once. Poll for one progress value from 0 to 100, even for long scripts that run in parts.
     link: /api/clone-a-voice
     linkText: Clone a voice
   - title: Direct uploads

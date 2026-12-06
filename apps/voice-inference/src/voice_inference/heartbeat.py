@@ -77,6 +77,13 @@ class Heartbeat:
             # No exception details: they could echo the job document.
             logger.error("Heartbeat failed for job %s", self._job_id)
             return
+        if document is None and self._part is not None:
+            # The job is gone, or every retry lost a write race with the other
+            # parts. Either way this beat was not recorded; enough lost beats in
+            # a row and the sweep fails the job for a stale part.
+            logger.warning(
+                "Heartbeat for job %s part %d was not recorded", self._job_id, self._part
+            )
         if self._on_status is not None and isinstance(document, dict):
             self._on_status(document.get("status"))
 

@@ -123,7 +123,17 @@ def claim_part_transition(
 
     moment = iso_timestamp(now)
     claims[str(part)] = moment
-    patch: JobDocument = {"partClaims": claims, "heartbeatAt": moment, "updatedAt": moment}
+    # The claim is the part's first heartbeat (#132). It also marks the job as
+    # claimed by a worker that beats per part, so the API judges every part by
+    # its own heartbeat from the first claim on.
+    beats = dict(job.get("partHeartbeats") or {})
+    beats[str(part)] = moment
+    patch: JobDocument = {
+        "partClaims": claims,
+        "partHeartbeats": beats,
+        "heartbeatAt": moment,
+        "updatedAt": moment,
+    }
     if status in ("queued", "dispatched"):
         patch.update(
             {
@@ -181,7 +191,16 @@ class JobStore(Protocol):
 
     def claim(self, job_id: str, owner_id: str) -> bool: ...
 
-    def update(self, job_id: str, patch: Mapping[str, Any]) -> JobDocument | None: ...
+    def update(
+        self, job_id: str, patch: Mapping[str, Any], *, unless_terminal: bool = False
+    ) -> JobDocument | None:
+        """Patch the job; return it, or None if it is missing.
+
+        With ``unless_terminal`` (the worker's fallback terminal write, #132),
+        nothing is written to a job that is already completed or failed, and
+        None is returned, so a fallback can never flip one into the other.
+        """
+        ...
 
     def claim_part(self, job_id: str, owner_id: str, part: int) -> bool: ...
 
@@ -229,10 +248,14 @@ class InMemoryJobStore:
             self._jobs[job_id] = updated
             return True
 
-    def update(self, job_id: str, patch: Mapping[str, Any]) -> JobDocument | None:
+    def update(
+        self, job_id: str, patch: Mapping[str, Any], *, unless_terminal: bool = False
+    ) -> JobDocument | None:
         with self._lock:
             current = self._jobs.get(job_id)
             if current is None:
+                return None
+            if unless_terminal and current.get("status") in TERMINAL_STATUSES:
                 return None
             immutable = {"id", "createdAt"}
             changes = {
@@ -332,7 +355,9 @@ class FirestoreJobStore:
 
         return claim_in_transaction(self._db.transaction())
 
-    def update(self, job_id: str, patch: Mapping[str, Any]) -> JobDocument | None:
+    def update(
+        self, job_id: str, patch: Mapping[str, Any], *, unless_terminal: bool = False
+    ) -> JobDocument | None:
         ref = self._collection.document(job_id)
 
         @self._firestore.transactional
@@ -341,6 +366,8 @@ class FirestoreJobStore:
             if snapshot is None or not snapshot.exists:
                 return None
             current = self._deserialize(snapshot.to_dict() or {}, job_id)
+            if unless_terminal and current.get("status") in TERMINAL_STATUSES:
+                return None
             changes = dict(patch)
             updated = {**current, **changes}
             for key, value in changes.items():
@@ -885,22 +912,31 @@ class DynamoDBJobStore:
         return False
 
     def update(
-        self, job_id: str, patch: Mapping[str, Any]
+        self, job_id: str, patch: Mapping[str, Any], *, unless_terminal: bool = False
     ) -> JobDocument | None:
         for attempt in range(self._MAX_RETRIES):
-            updated, retry = self._update_once(job_id, patch)
+            updated, retry = self._update_once(
+                job_id, patch, unless_terminal=unless_terminal
+            )
             if not retry:
                 return updated
             self._wait_before_retry(attempt)
         return None
 
     def _update_once(
-        self, job_id: str, patch: Mapping[str, Any]
+        self,
+        job_id: str,
+        patch: Mapping[str, Any],
+        *,
+        unless_terminal: bool = False,
     ) -> tuple[JobDocument | None, bool]:
         read = self._read_item(job_id)
         if read is None:
             return None, False
         current, version = read
+        if unless_terminal and current.get("status") in TERMINAL_STATUSES:
+            # Already completed or failed: the fallback has nothing to do.
+            return None, False
         immutable = {"id", "createdAt"}
         changes = {k: v for k, v in patch.items() if k not in immutable}
         updated = {**current, **changes}
@@ -956,13 +992,21 @@ class DynamoDBJobStore:
             and isinstance(web_session_id, str)
             else None
         )
+        condition = "attribute_exists(id) AND #version = :expectedVersion"
+        if unless_terminal:
+            # The version check already rules out a concurrent write; this
+            # states the rule in the write itself. A failed condition is a
+            # conflict: the retry re-reads the item and, finding it terminal,
+            # returns None ("already terminal") instead of writing.
+            condition += " AND NOT #status IN (:completed, :failed)"
+            names["#status"] = "status"
+            values[":completed"] = {"S": "completed"}
+            values[":failed"] = {"S": "failed"}
         job_update = {
             "TableName": self._table_name,
             "Key": {"id": {"S": job_id}},
             "UpdateExpression": expression,
-            "ConditionExpression": (
-                "attribute_exists(id) AND #version = :expectedVersion"
-            ),
+            "ConditionExpression": condition,
             "ExpressionAttributeNames": names,
             "ExpressionAttributeValues": values,
         }

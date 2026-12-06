@@ -191,10 +191,12 @@ class FakeStore(InMemoryJobStore):
         self.claims.append((job_id, owner_id, claimed))
         return claimed
 
-    def update(self, job_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+    def update(
+        self, job_id: str, patch: dict[str, Any], *, unless_terminal: bool = False
+    ) -> dict[str, Any] | None:
         if any(key != "heartbeatAt" for key in patch):
             self.updates.append(dict(patch))
-        updated = super().update(job_id, patch)
+        updated = super().update(job_id, patch, unless_terminal=unless_terminal)
         if "heartbeatAt" in patch:
             with self._heartbeat_lock:
                 self.heartbeats.append(str(patch["heartbeatAt"]))
@@ -227,12 +229,19 @@ class FakeSampleStorage:
     def __init__(self, sample: bytes) -> None:
         self.sample = sample
         self.uploads: list[tuple[str, bytes, str]] = []
+        self.deleted: list[str] = []
+        self.on_upload: Any = None
 
     def download(self, key: str) -> bytes:
         return self.sample
 
     def upload(self, key: str, data: bytes, content_type: str) -> None:
         self.uploads.append((key, data, content_type))
+        if self.on_upload is not None:
+            self.on_upload(key)
+
+    def delete(self, key: str) -> None:
+        self.deleted.append(key)
 
 
 @pytest.fixture

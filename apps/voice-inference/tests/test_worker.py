@@ -175,11 +175,14 @@ def test_success_emits_ordered_events_without_writing_stages_to_firestore(
         "generating",
         "generating",
         "generating",
+        "generating",
         "uploading",
         "completed",
     ]
+    # Finished chunks only (#132): 0 before the first chunk is done.
     progress = [event for event in events if event["type"] == "generating"]
     assert [(event["current"], event["total"]) for event in progress] == [
+        (0, 3),
         (1, 3),
         (2, 3),
         (3, 3),
@@ -521,7 +524,7 @@ def test_progress_events_are_throttled_but_always_end_at_n_over_n(
         for event in fake_publisher.events
         if event["type"] == "generating"
     ]
-    assert progress == [(1, 3), (3, 3)]
+    assert progress == [(0, 3), (3, 3)]
 
 
 def test_main_uses_the_same_claim_and_execution_path(
@@ -1070,3 +1073,169 @@ def test_split_parts_write_their_own_heartbeat(
     ) == 0
     assert beats and set(beats) == {1}
     assert set(fake_store.get(job["id"])["partHeartbeats"]) == {"1"}
+
+
+def _fail_job(store: FakeStore, job_id: str, error: str = "part 1 failed") -> None:
+    store.update(job_id, {"status": "failed", "error": error})
+
+
+def test_a_job_that_fails_during_the_result_upload_deletes_the_result(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+) -> None:
+    """#132: the API's cleanup may have listed the files before this upload."""
+    fake_samples.on_upload = lambda key: _fail_job(fake_store, worker_job["id"])
+
+    assert run(
+        fake_store, fake_publisher, fake_samples, worker_settings, engine_factory(worker_settings)
+    ) == 0
+
+    [(key, _, _)] = fake_samples.uploads
+    assert fake_samples.deleted == [key]
+    assert "completed" not in [event["type"] for event in fake_publisher.events]
+    assert fake_store.get(worker_job["id"])["status"] == "failed"
+
+
+def test_a_part_skips_its_upload_for_a_job_that_failed_after_generation(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = split_job(fake_store, worker_job)
+    samples = PartStorage(wav_bytes())
+    original_finish = worker._finish_part
+
+    def fail_then_finish(*args: Any, **kwargs: Any):
+        # The job fails between the last chunk and the part upload.
+        _fail_job(fake_store, job["id"])
+        return original_finish(*args, **kwargs)
+
+    monkeypatch.setattr(worker, "_finish_part", fail_then_finish)
+
+    assert run(
+        fake_store, fake_publisher, samples, worker_settings, engine_factory(worker_settings),
+        task_index=0,
+    ) == 0
+    assert samples.uploads == []
+    assert "partCompleted" not in [event["type"] for event in fake_publisher.events]
+
+
+def test_a_part_deletes_its_part_file_when_the_job_fails_during_the_upload(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+) -> None:
+    job = split_job(fake_store, worker_job)
+    samples = PartStorage(wav_bytes())
+    samples.on_upload = lambda key: _fail_job(fake_store, job["id"])
+
+    assert run(
+        fake_store, fake_publisher, samples, worker_settings, engine_factory(worker_settings),
+        task_index=0,
+    ) == 0
+    part_file = f"voice_results/{job['id']}-part0.wav"
+    assert [key for key, _, _ in samples.uploads] == [part_file]
+    assert samples.deleted == [part_file]
+    assert "partOutputs" not in fake_store.get(job["id"])
+
+
+def test_the_joining_part_deletes_the_joined_result_of_a_job_that_failed_meanwhile(
+    fake_store: FakeStore,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+) -> None:
+    job = split_job(fake_store, worker_job)
+    samples = PartStorage(wav_bytes())
+    factory = engine_factory(worker_settings)
+    assert run(fake_store, FakePublisher(), samples, worker_settings, factory, task_index=0) == 0
+
+    def fail_on_the_joined_upload(key: str) -> None:
+        if "-part" not in key:
+            _fail_job(fake_store, job["id"])
+
+    samples.on_upload = fail_on_the_joined_upload
+    second = FakePublisher()
+    assert run(fake_store, second, samples, worker_settings, factory, task_index=1) == 0
+
+    joined = [key for key, _, _ in samples.uploads if "-part" not in key]
+    assert len(joined) == 1
+    assert samples.deleted == joined
+    assert "completed" not in [event["type"] for event in second.events]
+    assert fake_store.get(job["id"])["status"] == "failed"
+
+
+class _FailsWhilePublishing(FakePublisher):
+    """The terminal event can't be published, and the job fails meanwhile."""
+
+    def __init__(self, store: FakeStore, job_id: str) -> None:
+        super().__init__(fail_on={"completed"})
+        self._store = store
+        self._job_id = job_id
+
+    def publish(self, event: Any) -> None:
+        if event["type"] == "completed":
+            _fail_job(self._store, self._job_id, "the sweep failed it")
+        super().publish(event)
+
+
+def test_the_completed_fallback_never_overwrites_a_failed_job(
+    fake_store: FakeStore,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+) -> None:
+    publisher = _FailsWhilePublishing(fake_store, worker_job["id"])
+
+    assert run(
+        fake_store, publisher, fake_samples, worker_settings, engine_factory(worker_settings)
+    ) == 0
+
+    document = fake_store.get(worker_job["id"])
+    assert document["status"] == "failed"
+    assert document["error"] == "the sweep failed it"
+    assert "outputFile" not in document
+    [(key, _, _)] = fake_samples.uploads
+    assert fake_samples.deleted == [key]
+
+
+class _NotPublished:
+    def emit(self, *_args: Any, **_kwargs: Any) -> bool:
+        return False
+
+
+def test_the_failed_fallback_never_overwrites_a_completed_job(fake_store: FakeStore) -> None:
+    job = fake_store.create({"voiceSampleFile": "uploads/a.wav", "transcription": "Hi."})
+    fake_store.update(job["id"], {"status": "completed", "outputFile": "voice_results/x.wav"})
+
+    worker._report_failure(_NotPublished(), fake_store, job["id"], "late error")  # type: ignore[arg-type]
+
+    document = fake_store.get(job["id"])
+    assert document["status"] == "completed"
+    assert "error" not in document
+
+
+def test_the_completed_fallback_still_completes_a_running_job(
+    fake_store: FakeStore, fake_samples: FakeSampleStorage
+) -> None:
+    job = fake_store.create({"voiceSampleFile": "uploads/a.wav", "transcription": "Hi."})
+    fake_store.update(job["id"], {"status": "running"})
+
+    worker._report_completed(
+        _NotPublished(), fake_store, job["id"], "voice_results/x.wav", 1200, fake_samples  # type: ignore[arg-type]
+    )
+
+    document = fake_store.get(job["id"])
+    assert document["status"] == "completed"
+    assert document["audioDurationMs"] == 1200
+    assert fake_samples.deleted == []
