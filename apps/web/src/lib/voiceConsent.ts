@@ -18,3 +18,10 @@ export const VOICE_CONSENT_OUTDATED = 'VoiceConsentOutdated';
 /** Shown when the API has a newer wording than this page. */
 export const VOICE_CONSENT_OUTDATED_MESSAGE =
   'The consent wording has been updated. Reload the page, read it and tick the box again.';
+
+/**
+ * Shown when the API wanted consent the form didn't send, e.g. the login lost
+ * admin mid-session: the refreshed token drops the group, but the request was
+ * built without consent.
+ */
+export const VOICE_CONSENT_REQUIRED_MESSAGE = 'Tick the consent box and try again.';

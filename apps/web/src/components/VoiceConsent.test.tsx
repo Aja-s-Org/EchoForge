@@ -10,6 +10,8 @@ import { JobStore } from '../state/jobStore';
 import {
   VOICE_CONSENT_OUTDATED,
   VOICE_CONSENT_OUTDATED_MESSAGE,
+  VOICE_CONSENT_REQUIRED,
+  VOICE_CONSENT_REQUIRED_MESSAGE,
   VOICE_CONSENT_TEXT,
   VOICE_CONSENT_VERSION,
 } from '../lib/voiceConsent';
@@ -131,6 +133,47 @@ describe('voice consent on the clone form (#119)', () => {
 
     expect(await screen.findByText(VOICE_CONSENT_OUTDATED_MESSAGE)).toBeTruthy();
     expect(VOICE_CONSENT_OUTDATED_MESSAGE).toMatch(/Reload the page/);
+  });
+
+  it('asks for the box when the API says consent is required', async () => {
+    // A login that lost admin mid-session built the clone without consent.
+    const { user } = setup({
+      admin: true,
+      clone: () =>
+        json(400, {
+          statusCode: 400,
+          code: VOICE_CONSENT_REQUIRED,
+          message: 'Confirm that you are the person in the recording.',
+          currentVersion: VOICE_CONSENT_VERSION,
+        }),
+    });
+    await fillForm(user);
+    await user.click(screen.getByRole('button', { name: 'Start cloning' }));
+
+    expect(await screen.findByText(VOICE_CONSENT_REQUIRED_MESSAGE)).toBeTruthy();
+    expect(VOICE_CONSENT_REQUIRED_MESSAGE).toBe('Tick the consent box and try again.');
+  });
+
+  it('unticks the box when the recording changes or is removed', async () => {
+    const { user } = setup();
+    await fillForm(user);
+    const box = screen.getByRole('checkbox', { name: VOICE_CONSENT_TEXT });
+    await user.click(box);
+    expect(box).toHaveProperty('checked', true);
+
+    await user.upload(
+      screen.getByLabelText('Reference recording'),
+      new File(['RIFF....WAVE'], 'other.wav', { type: 'audio/wav' }),
+    );
+    expect(box).toHaveProperty('checked', false);
+    expect(screen.getByRole('button', { name: 'Start cloning' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+
+    await user.click(box);
+    await user.click(screen.getByRole('button', { name: 'Remove recording' }));
+    expect(box).toHaveProperty('checked', false);
   });
 
   it('hides the box from admins and clones without voiceConsent', async () => {
