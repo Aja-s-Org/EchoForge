@@ -7,14 +7,14 @@
 - Lite and Essentials are free up to 10,000 monthly active users; Lite costs less per user after that. Nothing runs when nobody signs in.
 - Emails use Cognito's built-in sender (`COGNITO_DEFAULT`): free, about 50 emails a day for the pool. When that becomes too few, switch to SES, which needs production access from AWS.
 - The client secret is a Lambda environment variable (encrypted at rest), like `CLOUDFRONT_ORIGIN_VERIFY`, rather than a Secrets Manager secret with a monthly fee.
-- No WAF: Turnstile is the bot check, and it needs the same Turnstile secret as web sessions (see [AWS web sessions](/deploy/aws/web-sessions#turnstile)). With `web_session_require_turnstile = true` and no secret, the account routes return `503`.
+- No WAF: Turnstile is the bot check, and it needs the same Turnstile secret as web sessions (see [AWS web sessions](/deploy/aws/web-sessions#turnstile)). Until that secret is stored, the account routes return `503`, independently of `web_session_require_turnstile`.
 
 ## Settings
 
 | Variable                              | Default | Notes                                                                                                    |
 | ------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------- |
-| `cognito_id_token_validity_minutes`   | `60`    | How long an ID token works, including after logout (the API keeps no session store)                      |
-| `cognito_refresh_token_validity_days` | `30`    | How long a login lasts                                                                                   |
+| `cognito_id_token_validity_minutes`   | `15`    | How long an ID token works, including after logout (the API keeps no session store)                      |
+| `cognito_refresh_token_validity_days` | `3`     | How long a login lasts                                                                                   |
 | `cognito_deletion_protection`         | `true`  | Deleting the pool deletes every account. Set `false` and apply before a [teardown](/deploy/aws/teardown) |
 
 Outputs: `cognito_user_pool_id` and `cognito_web_client_id`. The client secret is not an output.

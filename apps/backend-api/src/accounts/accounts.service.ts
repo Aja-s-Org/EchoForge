@@ -273,9 +273,8 @@ export class AccountsService {
     const expiresAt =
       typeof claims['exp'] === 'number'
         ? new Date(claims['exp'] * 1000).toISOString()
-        : new Date(
-            Date.now() + (result.ExpiresIn ?? 3600) * 1000
-          ).toISOString();
+        : // The default cognito_id_token_validity_minutes (15).
+          new Date(Date.now() + (result.ExpiresIn ?? 900) * 1000).toISOString();
     return {
       idToken,
       ...(includeRefreshToken && result.RefreshToken

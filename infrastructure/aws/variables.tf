@@ -417,8 +417,8 @@ variable "cognito_deletion_protection" {
 
 variable "cognito_id_token_validity_minutes" {
   type        = number
-  default     = 60
-  description = "Lifetime of Cognito ID and access tokens. The API checks tokens statelessly, so this is how long a token keeps working after logout"
+  default     = 15
+  description = "Lifetime of Cognito ID and access tokens. The API checks tokens statelessly, so this is how long a token keeps working after logout. The browser refreshes 60 s before expiry"
 
   validation {
     condition     = var.cognito_id_token_validity_minutes >= 5 && var.cognito_id_token_validity_minutes <= 1440
@@ -428,7 +428,7 @@ variable "cognito_id_token_validity_minutes" {
 
 variable "cognito_refresh_token_validity_days" {
   type        = number
-  default     = 30
+  default     = 3
   description = "How long a login lasts before the user must enter their password again"
 
   validation {

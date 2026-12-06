@@ -119,7 +119,8 @@ describe('AccountsService', () => {
   });
 
   it('logs in with USER_PASSWORD_AUTH and returns the tokens and user', async () => {
-    const exp = Math.floor(Date.now() / 1000) + 3600;
+    // Default token lifetime: 15 minutes.
+    const exp = Math.floor(Date.now() / 1000) + 900;
     const idToken = fakeIdToken({
       sub: 'sub-1',
       'cognito:username': 'sub-1',
@@ -132,7 +133,7 @@ describe('AccountsService', () => {
         IdToken: idToken,
         AccessToken: 'access',
         RefreshToken: 'refresh',
-        ExpiresIn: 3600,
+        ExpiresIn: 900,
       },
     }));
 
@@ -168,7 +169,7 @@ describe('AccountsService', () => {
       exp: 2_000_000_000,
     });
     const { service, send } = setup(() => ({
-      AuthenticationResult: { IdToken: idToken, ExpiresIn: 3600 },
+      AuthenticationResult: { IdToken: idToken, ExpiresIn: 900 },
     }));
 
     const session = await service.refresh('refresh', 'sub-1');
@@ -182,6 +183,28 @@ describe('AccountsService', () => {
         SECRET_HASH: secretHash(CONFIG, 'sub-1'),
       },
     });
+  });
+
+  it('falls back to ExpiresIn when the ID token has no exp claim', async () => {
+    const now = Date.parse('2026-12-06T12:00:00.000Z');
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      const idToken = fakeIdToken({
+        sub: 'sub-1',
+        'cognito:username': 'sub-1',
+      });
+      const { service } = setup(() => ({
+        AuthenticationResult: {
+          IdToken: idToken,
+          RefreshToken: 'r',
+          ExpiresIn: 900,
+        },
+      }));
+      const session = await service.logIn('ada@example.com', 'x');
+      expect(session.expiresAt).toBe(new Date(now + 15 * 60_000).toISOString());
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('refuses a login that ends in a challenge', async () => {
