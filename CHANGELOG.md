@@ -1,3 +1,13 @@
+## 0.1.0-alpha.25 (2026-12-06)
+
+### 🚀 Features
+
+- clone history for signed-in users ([#118](https://github.com/Aja-s-Org/EchoForge/pull/118), [#130](https://github.com/Aja-s-Org/EchoForge/pull/130))
+
+### ❤️ Thank You
+
+- Aja Sharma
+
 ## 0.1.0-alpha.24 (2026-12-06)
 
 ### 🔥 Performance
