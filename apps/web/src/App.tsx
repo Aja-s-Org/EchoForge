@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ApiError } from './api/errors';
 import { AccountPages } from './components/AccountPages';
+import { AdminPage } from './components/AdminPage';
 import { Header } from './components/Header';
 import { HistoryPage } from './components/HistoryPage';
 import { JobDetail } from './components/JobDetail';
@@ -126,6 +127,8 @@ export function App() {
           <AccountPages page={route.page} />
         ) : route.name === 'history' ? (
           <HistoryPage />
+        ) : route.name === 'admin' ? (
+          <AdminPage jobId={route.jobId} />
         ) : route.name === 'settings' ? (
           <SettingsPage />
         ) : route.name === 'job' ? (

@@ -2,6 +2,7 @@ import { useState, useSyncExternalStore } from 'react';
 import { useServices } from '../state/AppContext';
 import {
   accountHref,
+  ADMIN_HREF,
   HISTORY_HREF,
   navigate,
   SETTINGS_HREF,
@@ -37,6 +38,11 @@ function AccountMenu() {
   const who = session.user.name || session.user.email || 'your account';
   return (
     <nav className="account-menu" aria-label="Account">
+      {session.user.admin && (
+        <a href={ADMIN_HREF} className="btn btn-ghost">
+          Admin
+        </a>
+      )}
       <a href={HISTORY_HREF} className="btn btn-ghost">
         History
       </a>

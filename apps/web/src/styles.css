@@ -41,6 +41,9 @@
   --primary-fill: #2bd4b4;
   --primary-fill-hover: #4fe0c4;
   --waveform: #2bd4b4;
+  /* Admin usage chart (#117), checked for colour-blind separation per theme. */
+  --chart-account: #20b598;
+  --chart-anonymous: #4a86d8;
   --radius-lg: 20px;
   --radius-md: 16px;
   --radius-sm: 12px;
@@ -72,6 +75,8 @@
   --teal-badge: #ccefe7;
   --teal-line: #9bd5c9;
   --blue: #1f6fb2;
+  --chart-account: #0f9e85;
+  --chart-anonymous: #1f6fb2;
   --text: #0f1b20;
   --muted: #4c6169;
   --subtle: #5f737b;
@@ -937,6 +942,69 @@ a.account-name:hover { color: var(--text); }
 .row-12.wrap { flex-wrap: wrap; }
 /* Empty unless Cloudflare asks the visitor to click. */
 .turnstile-slot:empty { display: none; }
+
+/* Admin tools (#117). */
+.admin-grow { flex: 1 1 240px; }
+.admin-search { align-items: flex-end; }
+.admin-badge {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--teal-badge);
+  color: var(--teal-text);
+  font-size: 12px;
+  font-weight: 500;
+  vertical-align: middle;
+}
+.admin-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+  font-size: 14px;
+}
+.admin-facts dt { color: var(--muted); }
+.admin-facts dd { margin: 0; overflow-wrap: anywhere; }
+.admin-grants { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.admin-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px;
+}
+.admin-stat { padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+.admin-stat strong { font-family: var(--font-head); font-size: 22px; font-weight: 600; }
+.admin-chart { margin: 0; display: flex; flex-direction: column; gap: 12px; }
+.admin-legend { display: flex; gap: 16px; color: var(--muted); }
+.admin-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.admin-swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.admin-swatch.is-account,
+.admin-bar-stack .is-account { background: var(--chart-account); }
+.admin-swatch.is-anonymous,
+.admin-bar-stack .is-anonymous { background: var(--chart-anonymous); }
+.admin-bars {
+  height: 160px;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  padding-bottom: 1px;
+  border-bottom: 1px solid var(--border-strong);
+}
+.admin-bar { flex: 1 1 0; height: 100%; display: flex; align-items: flex-end; }
+.admin-bar:hover .admin-bar-stack { opacity: 0.8; }
+.admin-bar-stack {
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 4px 4px 0 0;
+  overflow: hidden;
+}
+.admin-bar-stack span { display: block; flex-basis: 0; min-height: 2px; }
+.admin-table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.admin-table th,
+.admin-table td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--divider); }
+.admin-table th { color: var(--muted); font-weight: 500; }
 
 @media (max-width: 640px) {
   .auth-card { padding: 20px; }

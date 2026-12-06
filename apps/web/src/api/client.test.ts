@@ -38,6 +38,29 @@ describe('ApiClient', () => {
     expect(JSON.parse(window.sessionStorage.getItem(SESSION_KEY) ?? '{}')).toMatchObject({ token: TOKEN_A });
   });
 
+  it('sends the account token when creating a tab session, so admins skip the per-IP limit (#117)', async () => {
+    const tokenOf = (init: RequestInit) => new Headers(init.headers).get('X-Account-Token');
+    const sent: Array<string | null> = [];
+    const fetch = stubFetch((url, init) => {
+      if (url === '/api/web/session') {
+        sent.push(tokenOf(init));
+        return reply(200, { token: TOKEN_A, expiresAt: later(3_600_000) });
+      }
+      return reply(200, {});
+    });
+
+    await new ApiClient({ fetch, accountToken: async () => 'h.p.s' }).token();
+    window.sessionStorage.clear();
+    await new ApiClient({
+      fetch,
+      accountToken: () => Promise.reject(new Error('no login')),
+    }).token();
+    window.sessionStorage.clear();
+    await new ApiClient({ fetch }).token();
+
+    expect(sent).toEqual(['h.p.s', null, null]);
+  });
+
   it('reuses a stored session after a reload', async () => {
     window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
     const fetch = stubFetch(() => reply(200, { downloadUrl: 'https://x', expiresAt: later(0) }));
