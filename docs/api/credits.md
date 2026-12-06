@@ -13,13 +13,25 @@ An anonymous visitor can listen to their clones in the page but can't download t
 
 ## How a clone is charged
 
-1. **Reserve.** `POST /voice/clone` estimates the length of the audio as `ceil(characters × 0.094 / speed)` seconds, at least 1 second. If that estimate is more than the balance left, the clone is refused with `402`. Otherwise the estimate is reserved in the same store transaction that creates the job.
+1. **Reserve.** `POST /voice/clone` estimates the length of the audio (see [the estimate](#estimate)). If that estimate is more than the balance left, the clone is refused with `402`. Otherwise the estimate is reserved in the same store transaction that creates the job.
 2. **Settle.** When the clone completes, the charge becomes the real length of the audio in whole seconds, rounded up. The worker reports it as `durationMs` on the `completed` event. A completed clone with no reported length keeps the reservation as its charge.
 3. **Refund.** A clone that fails or times out, or that is deleted before it finishes, gives back its whole reservation.
 
 Settling and refunding happen exactly once per clone, in the same transaction as the write that ends the job. If the worker had to write its result straight to the store, the every-minute sweep settles that clone.
 
-The balance can go slightly over the allowance when a clone runs longer than estimated. The next clone is then refused until the reset.
+The balance can go slightly over the allowance when a clone runs longer than estimated. The overrun is charged to the balances the reservation was taken from: for a logged-in user, the day the clone was started, even if it finishes after midnight. The next clone is then refused until the reset.
+
+### The estimate {#estimate}
+
+The estimate is taken from the exact `transcription` sent, untrimmed, at least 1 second:
+
+`ceil(units × 0.094 / speed)` seconds
+
+- **Units.** Each character is 1 unit: Latin, Cyrillic, Greek, Arabic and other alphabets. CJK ideographs, kana, hangul and other syllabic scripts (Yi, Ethiopic, Cherokee, Canadian syllabics, and fullwidth forms) are 3 units each, so about 0.282 s per character. F5-TTS sizes its output by UTF-8 bytes, `reference audio length × text bytes ÷ reference text bytes ÷ speed`, and these characters are 3 bytes each. Against a reference read at the measured 0.094 s per Latin character, that's 0.282 s, which is more than natural Chinese, Japanese or Korean speech (about 0.15–0.25 s per character). A reference in the same language makes less audio.
+- **Speed.** The worker passes `speed` to F5-TTS, which divides the length by it, so the estimate does too. Speed is clamped to the accepted 0.5–2.0, so it can never shrink the estimate further than F5-TTS shrinks the audio.
+- **Very short scripts.** F5-TTS reads a text under 10 UTF-8 bytes at 0.3 × speed, so the estimate does too.
+
+The web app uses a copy of the same function to show the cost of a script before it's sent, and a test keeps the two identical. The real length can still come out a little longer (a slow speaker in the sample, long pauses). That overrun is charged as described above.
 
 ### Refused clones {#insufficient-credits}
 
@@ -42,7 +54,7 @@ A shorter script may still fit.
 
 ## GET /voice/credits {#get-voice-credits}
 
-The caller's balance. Send the web token, and the ID token in `X-Account-Token` when logged in. An API key gets `{ "scope": "service", "unlimited": true }`. The web app only asks once the tab has a web session, so a page view doesn't open one.
+The caller's balance. Send the web token, and the ID token in `X-Account-Token` when logged in. An API key gets `{ "scope": "service", "unlimited": true }`, and so does every caller when credits are off (`VOICE_CREDITS_ENABLED=false`): the web app then shows no balance and refuses nothing. The web app only asks once the tab has a web session, so a page view doesn't open one.
 
 ```http
 GET /api/voice/credits
@@ -70,9 +82,9 @@ X-Account-Token: <Cognito ID token>
 
 | Status | When                                                                                 |
 | ------ | ------------------------------------------------------------------------------------ |
-| `200`  | The balance                                                                          |
+| `200`  | The balance, or `{ "scope": "service", "unlimited": true }` when credits are off     |
 | `401`  | No valid credential, or an invalid `X-Account-Token` (`code: "AccountTokenInvalid"`) |
-| `501`  | Credits are off, or this deployment can't keep them (GCP)                            |
+| `501`  | Credits are on, but this deployment can't keep them (GCP)                            |
 
 ## Listen-only results {#listen-only}
 
@@ -102,11 +114,13 @@ Content-Type: application/json
 { "claimedJobs": 2, "transferredSeconds": 95 }
 ```
 
-The web token proves the tab. It is accepted up to the refresh grace period after it expires. A claim does three things:
+The web token proves the tab. It is accepted exactly when a [refresh](./web-sessions) would accept it: up to the refresh grace period after it expires, before the session's maximum age, and only while the session's record is still live (not revoked). A claim does three things:
 
 - It gives each of the session's clones to the account. The clone becomes downloadable, shows up in history and keeps its record for 30 days from when it was started.
 - It adds the minutes the session used to the account's balance for today. Signing up doesn't give a visitor another 5 minutes on top of 15.
-- It moves a reservation that is still open to the account, so a clone that's still running settles against the account.
+- It moves every reservation still open on the session to the account, in the same transaction, so a clone that's still running settles against the account. The open reservations are listed on the session's balance item and read with a strongly consistent read, so a clone submitted a moment before the login is not missed.
+
+After a claim, the session's balance takes no new reservations. A clone from that tab that was already on its way as an anonymous request is charged to the claiming account's day instead, and belongs to that account.
 
 A session can be claimed by one account only. Claiming it again for the same account is harmless: `transferredSeconds` is then `0`, and any clones still without an owner are picked up.
 
@@ -114,7 +128,7 @@ A session can be claimed by one account only. Claiming it again for the same acc
 | ------ | ------------------------------------------------------------ |
 | `200`  | Claimed, or nothing to claim                                 |
 | `400`  | Missing `webSessionToken`                                    |
-| `401`  | No valid ID token, or a web token that is invalid or too old |
+| `401`  | No valid ID token, or a web token that is invalid, too old, or from a revoked session |
 | `409`  | Another account already claimed this session                 |
 | `501`  | Credits are off, or this deployment can't keep them (GCP)    |
 
@@ -126,9 +140,11 @@ Balances live in the DynamoDB jobs table as internal items, which never appear i
 | ----------------------------------- | ---------------------------------------------------------------------- |
 | `__credits:user:<sub>:<YYYY-MM-DD>` | An account's seconds used that UTC day                                 |
 | `__credits:session:<sid>`           | A tab's seconds used, plus `claimedBy` once claimed                    |
-| `__credits:ip:<ip>:<YYYY-MM-DD>`    | Seconds used that day by every anonymous tab on the IP                 |
+| `__credits:ip:<ip>:<YYYY-MM-DD>`    | Seconds used that day by every anonymous tab on the IP (IPv6: per /64) |
 | `__hold:<jobId>`                    | An open reservation: the seconds and the balances they were taken from |
 
-A clone's reservation is checked with a condition on each balance (`used <= allowance - estimate`) in the job's create transaction, so parallel clones from many tabs can't spend more than the allowance. Settling deletes the hold, conditioned on its version, in the same transaction that ends the job. The holds carry a status that the existing status index covers, so the sweep finds unsettled holds with a `Query` instead of a scan. Balances expire through the table's TTL a few days after their day ends. No new table, index or scheduled job is needed.
+A clone's reservation is checked with a condition on each balance (`used <= allowance - estimate`) in the job's create transaction, so parallel clones from many tabs can't spend more than the allowance. Settling deletes the hold, conditioned on its version, in the same transaction that ends the job. The holds carry a status that the existing status index covers, so the sweep finds unsettled holds with a `Query` instead of a scan. Each balance also keeps a `holds` string set of the jobs with open reservations on it, written in the same update as the seconds, so a claim finds them without the eventually consistent job index. Day balances expire through the table's TTL a few days after their day ends. A session's balance expires a day after the longest the session could live (`WEB_SESSION_MAX_AGE_SECONDS`), so a tab's 5 minutes never reset and `claimedBy` is kept while the tab can still use the session.
+
+IP balances are keyed by the IPv4 address, or by the /64 prefix of an IPv6 address (one subscriber usually holds a whole /64). An IPv4-mapped IPv6 address counts as its IPv4 address. The per-IP limit on creating web sessions uses the same key. No new table, index or scheduled job is needed.
 
 The job records `credits.reservedSeconds`, `credits.chargedSeconds` once settled, and `audioDurationMs`. History shows the charge as `minutesCharged`.

@@ -34,6 +34,8 @@ Response:
 
 Per-IP limits read the client address from `X-Forwarded-For`, skipping the `TRUST_PROXY_HOPS` proxies nearest the API: 2 behind CloudFront -> Function URL on AWS (on the shelved Google Cloud deployment, 2 behind a Firebase Hosting rewrite and 1 for Cloud Run alone). On AWS, CloudFront also injects a secret origin header and the API rejects HTTP requests without it, so direct Function URL calls cannot spoof `X-Forwarded-For`. Use the CloudFront/web URL for API-key clients.
 
+Per-IP limits count an IPv4 address by itself and an IPv6 address by its /64 prefix, since one subscriber usually holds a whole /64. An IPv4-mapped IPv6 address (`::ffff:203.0.113.7`) counts as its IPv4 address.
+
 ## 2. Refresh the token
 
 <span class="method post">POST</span> `/web/session/refresh`
