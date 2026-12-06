@@ -11,6 +11,8 @@ A clone joins the history when a logged-in user starts it from the web app. The 
 
 If the header is missing, the clone is anonymous, exactly as before. If the header is present but the token is invalid or expired, the clone is refused with `401` and `code: "AccountTokenInvalid"` rather than quietly started without an owner. API-key requests ignore the header: clones started with an API key never have an owner.
 
+The web app never falls back to an anonymous clone while the user is logged in. On `AccountTokenInvalid`, or a `401` from the history routes, it refreshes the login once and retries once. If the refresh token is refused, it logs out locally and stops with "Your login has ended, please log in again." (the user can then clone anonymously, knowingly). If the refresh fails for network or server reasons, the user stays logged in and the clone fails with "Couldn't reach the server, try again."
+
 Not in the history yet:
 
 - Clones from an anonymous session before signing up. Claiming them at sign-up comes with credits ([#115](https://github.com/Aja-s-Org/EchoForge/issues/115)).
@@ -95,7 +97,7 @@ Deleting an entry does not give back any of the tab's hourly clone allowance.
 
 ## How it is stored
 
-Owned jobs carry an `ownerSub` attribute, and the DynamoDB jobs table has a global secondary index on `ownerSub` (partition key) and `createdAt` (sort key). Anonymous jobs don't have `ownerSub`, so they never enter the index. The list is a single `Query` on that index, newest first (`ScanIndexForward = false`); the table is never scanned. The cursor is the index's `LastEvaluatedKey`, encoded; the API checks it belongs to the caller before using it.
+Owned jobs carry an `ownerSub` attribute, and the DynamoDB jobs table has a global secondary index on `ownerSub` (partition key) and `createdAt` (sort key). Anonymous jobs don't have `ownerSub`, so they never enter the index. Each page comes from `Query` calls on that index, newest first (`ScanIndexForward = false`); the table is never scanned. Expired records that DynamoDB's TTL hasn't removed yet are dropped and the API keeps querying to fill the page, up to 5 `Query` rounds per request, so a short page can still carry a `nextCursor`. The cursor is the index's `LastEvaluatedKey`, encoded; the API checks it belongs to the caller before using it.
 
 ## In the web app
 
