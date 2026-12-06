@@ -113,7 +113,8 @@ export interface StuckJobLimits {
   maxRuntimeMs: number;
 }
 
-export const DEFAULT_PART_HEARTBEAT_TIMEOUT_MS = 90 * 1000;
+/** Two and a half worker beats (30 s): one missed write is tolerated. */
+export const DEFAULT_PART_HEARTBEAT_TIMEOUT_MS = 75 * 1000;
 export const DEFAULT_HARD_LIMIT_FACTOR = 2;
 export const DEFAULT_HARD_LIMIT_MARGIN_MS = 10 * 60 * 1000;
 export const DEFAULT_MAX_RUNTIME_MS = 3 * 60 * 60 * 1000;
