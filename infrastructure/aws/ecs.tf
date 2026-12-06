@@ -159,7 +159,8 @@ resource "aws_ecs_task_definition" "voice_inference_cpu" {
   }
 
   # ~3 GB of models plus working room; Fargate charges above 20 GiB.
-  # Copy-vs-mount tradeoff (Mountpoint for S3) is tracked in #81.
+  # Models are copied from S3 at startup (about 10 s); Mountpoint for S3 needs
+  # FUSE, which Fargate doesn't support (#104).
   ephemeral_storage {
     size_in_gib = 30
   }

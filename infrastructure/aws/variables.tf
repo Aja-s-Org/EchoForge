@@ -182,12 +182,34 @@ variable "voice_inference_image_tag" {
 
 variable "voice_cpu_architecture" {
   type        = string
-  default     = "X86_64"
-  description = "CPU architecture of the Fargate clone task: X86_64 or ARM64 (Graviton). The release workflow builds the voice-inference image for both (#112)."
+  default     = "ARM64"
+  description = "CPU architecture of the Fargate clone task: ARM64 (Graviton) or X86_64. Graviton generates 11-19% slower but costs 20% less per hour, so clones cost 6-15% less (#112). The release workflow builds the voice-inference image for both."
 
   validation {
     condition     = contains(["X86_64", "ARM64"], var.voice_cpu_architecture)
     error_message = "voice_cpu_architecture must be X86_64 or ARM64"
+  }
+}
+
+variable "voice_clone_startup_seconds" {
+  type        = number
+  default     = 110
+  description = "Routing estimate: seconds from dispatch until a Fargate CPU clone starts generating, measured on Graviton (#112)."
+
+  validation {
+    condition     = var.voice_clone_startup_seconds > 0
+    error_message = "voice_clone_startup_seconds must be positive"
+  }
+}
+
+variable "voice_clone_seconds_per_char" {
+  type        = number
+  default     = 2.5
+  description = "Routing estimate: Fargate CPU generation seconds per character, measured on Graviton (#112)."
+
+  validation {
+    condition     = var.voice_clone_seconds_per_char > 0
+    error_message = "voice_clone_seconds_per_char must be positive"
   }
 }
 
@@ -242,8 +264,8 @@ variable "voice_gpu_enabled" {
 
 variable "voice_gpu_threshold_seconds" {
   type        = number
-  default     = 3500
-  description = "Route clones whose single-task CPU estimate exceeds this to the GPU. The measured cost break-even of one cold g4dn.xlarge clone against Fargate, about 1,750 characters (#73)."
+  default     = 4500
+  description = "Route clones whose single-task CPU estimate exceeds this to the GPU. The measured cost break-even of one cold g4dn.xlarge clone against Graviton Fargate, about 1,750 characters (#73, #112)."
 
   validation {
     condition     = var.voice_gpu_threshold_seconds > 0
