@@ -199,6 +199,26 @@ describe('WebSessionService', () => {
     );
   });
 
+  it('is not affected by the account routes\' ACCOUNTS_REQUIRE_TURNSTILE setting', async () => {
+    // No secret, web-session flag off: sessions are still issued as before,
+    // whether the account setting is at its default (on) or explicitly on.
+    vi.stubEnv('ACCOUNTS_REQUIRE_TURNSTILE', '');
+    await expect(service.createSession(undefined, '10.0.0.1')).resolves.toMatchObject({
+      token: expect.any(String),
+    });
+    vi.stubEnv('ACCOUNTS_REQUIRE_TURNSTILE', 'true');
+    await expect(service.createSession(undefined, '10.0.0.1')).resolves.toMatchObject({
+      token: expect.any(String),
+    });
+
+    // And turning the account check off doesn't relax a required web check.
+    vi.stubEnv('ACCOUNTS_REQUIRE_TURNSTILE', 'false');
+    vi.stubEnv('WEB_SESSION_REQUIRE_TURNSTILE', 'true');
+    await expect(service.createSession('token', '10.0.0.1')).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+  });
+
   it('rejects a signed token that has no maximum age claim', () => {
     const encode = (value: unknown) =>
       Buffer.from(JSON.stringify(value)).toString('base64url');

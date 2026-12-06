@@ -14,6 +14,18 @@ export interface CognitoConfig {
 /** Cognito user pool IDs look like `us-west-2_AbC123xyZ`. */
 const USER_POOL_ID_PATTERN = /^([a-z]{2}(?:-[a-z]+)+-\d)_[0-9A-Za-z]+$/;
 
+/**
+ * The account routes fail closed: with no Turnstile secret they answer 503.
+ * Only `ACCOUNTS_REQUIRE_TURNSTILE=false` (local development and tests)
+ * skips the check. This is deliberately separate from
+ * WEB_SESSION_REQUIRE_TURNSTILE, so relaxing web sessions never opens
+ * sign-up, log-in or password resets to bots.
+ */
+export function isAccountsTurnstileRequired(): boolean {
+  const raw = (process.env['ACCOUNTS_REQUIRE_TURNSTILE'] ?? '').trim();
+  return !/^(0|false|no|off)$/i.test(raw);
+}
+
 export function getCognitoConfig(): CognitoConfig | undefined {
   const userPoolId = (process.env['COGNITO_USER_POOL_ID'] ?? '').trim();
   const clientId = (process.env['COGNITO_CLIENT_ID'] ?? '').trim();

@@ -39,13 +39,14 @@ The API reads plain environment variables. It uses no cloud-specific secret SDK:
 
 ## Accounts
 
-See [Accounts](/api/accounts). Without all three variables, `/api/auth/*` returns `503` and account tokens are refused; web sessions and API keys are unaffected. `TURNSTILE_SECRET_KEY` and `WEB_SESSION_REQUIRE_TURNSTILE` apply to the account routes too.
+See [Accounts](/api/accounts). Without all three `COGNITO_*` variables, `/api/auth/*` returns `503` and account tokens are refused; web sessions and API keys are unaffected. The account routes use the same `TURNSTILE_SECRET_KEY` as web sessions, but not `WEB_SESSION_REQUIRE_TURNSTILE`: they have their own `ACCOUNTS_REQUIRE_TURNSTILE`.
 
-| Variable                | Default | Notes                                                                              |
-| ----------------------- | ------- | ---------------------------------------------------------------------------------- |
-| `COGNITO_USER_POOL_ID`  | none    | e.g. `us-west-2_AbC123`. The region is read from it. Terraform: `cognito.tf`       |
-| `COGNITO_CLIENT_ID`     | none    | The pool's confidential app client                                                 |
-| `COGNITO_CLIENT_SECRET` | none    | That client's secret. Only the API holds it, so Cognito refuses calls that skip it |
+| Variable                     | Default | Notes                                                                                                                                                                                  |
+| ---------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `COGNITO_USER_POOL_ID`       | none    | e.g. `us-west-2_AbC123`. The region is read from it. Terraform: `cognito.tf`                                                                                                           |
+| `COGNITO_CLIENT_ID`          | none    | The pool's confidential app client                                                                                                                                                     |
+| `COGNITO_CLIENT_SECRET`      | none    | That client's secret. Only the API holds it, so Cognito refuses calls that skip it                                                                                                     |
+| `ACCOUNTS_REQUIRE_TURNSTILE` | `true`  | With no Turnstile secret, sign up, log in, forgot password and resend code return `503`. Set `false` only for local development and tests to skip the check. Not set by Terraform      |
 
 ## Jobs
 
