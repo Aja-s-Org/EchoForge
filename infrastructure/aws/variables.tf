@@ -469,3 +469,15 @@ variable "cognito_refresh_token_validity_days" {
     error_message = "cognito_refresh_token_validity_days must be between 1 and 3650."
   }
 }
+
+variable "admin_emails" {
+  type        = list(string)
+  default     = []
+  sensitive   = true
+  description = "Emails that join the Cognito admin group when their account confirms (#117). Keep them out of the repository: set TF_VAR_admin_emails, a gitignored secrets.auto.tfvars, or the ADMIN_EMAILS GitHub secret the deploy workflow reads. Already-confirmed accounts are added by hand (README.md)"
+
+  validation {
+    condition     = alltrue([for email in var.admin_emails : can(regex("^[^@,\\s]+@[^@,\\s]+$", email))])
+    error_message = "admin_emails must be plain email addresses, without commas or spaces."
+  }
+}
