@@ -60,6 +60,8 @@ function isSession(value: unknown): value is AccountSession {
  *
  * Unlike the per-tab web session, a login is kept in localStorage so it lasts
  * across tabs and reloads until the user logs out or the refresh token
+ * expires (3 days by default, `cognito_refresh_token_validity_days`). The
+ * ID token lasts 15 minutes by default and is refreshed a minute before it
  * expires. Anonymous web sessions are unaffected by logging in or out.
  */
 export class AccountService {
@@ -75,7 +77,32 @@ export class AccountService {
     this.basePath = options.basePath ?? '/api';
     this.fetchImpl = options.fetch ?? ((...args) => window.fetch(...args));
     this.session = readStored();
+    window.addEventListener('storage', this.onStorage);
   }
+
+  /** Stops following other tabs (tests; the app keeps one service for its life). */
+  dispose(): void {
+    window.removeEventListener('storage', this.onStorage);
+  }
+
+  /**
+   * Another tab logged in, refreshed or logged out: adopt its state, so this
+   * tab never keeps using a refresh token that was revoked elsewhere.
+   * `key === null` means that tab cleared all of localStorage.
+   */
+  private readonly onStorage = (event: StorageEvent): void => {
+    if (event.key !== null && event.key !== ACCOUNT_KEY) return;
+    if (event.storageArea && event.storageArea !== window.localStorage) return;
+    const next = readStored();
+    if (
+      next?.idToken === this.session?.idToken &&
+      next?.refreshToken === this.session?.refreshToken
+    ) {
+      return;
+    }
+    this.session = next;
+    this.emit();
+  };
 
   // ----- store -----
 
