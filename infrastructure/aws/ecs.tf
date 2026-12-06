@@ -153,6 +153,11 @@ resource "aws_ecs_task_definition" "voice_inference_cpu" {
   execution_role_arn       = aws_iam_role.ecs_task_execution.arn
   task_role_arn            = aws_iam_role.ecs_task.arn
 
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = var.voice_cpu_architecture
+  }
+
   # ~3 GB of models plus working room; Fargate charges above 20 GiB.
   # Copy-vs-mount tradeoff (Mountpoint for S3) is tracked in #81.
   ephemeral_storage {
