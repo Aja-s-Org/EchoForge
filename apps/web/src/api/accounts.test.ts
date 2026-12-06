@@ -25,7 +25,8 @@ function stored(expiresAt: number) {
 
 describe('AccountService', () => {
   it('returns the stored ID token while it is fresh', async () => {
-    stored(NOW + 30 * 60_000);
+    // A 15-minute token (the default) one minute after login.
+    stored(NOW + 14 * 60_000);
     const fetch = vi.fn();
     const accounts = new AccountService({ fetch });
     await expect(accounts.idToken(NOW)).resolves.toBe('old.id.token');
@@ -96,6 +97,54 @@ describe('AccountService', () => {
     await accounts.logOut();
     expect(accounts.getSnapshot()).toBeUndefined();
     expect(window.localStorage.getItem(ACCOUNT_KEY)).toBeNull();
+  });
+
+  it('follows logins and logouts made in other tabs', () => {
+    const accounts = new AccountService({ fetch: vi.fn() });
+    const listener = vi.fn();
+    accounts.subscribe(listener);
+    try {
+      // Another tab logs in: it writes localStorage, and this tab gets a
+      // storage event (browsers don't fire it in the tab that wrote).
+      const session = stored(NOW + 3_600_000);
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: ACCOUNT_KEY,
+          newValue: JSON.stringify(session),
+          storageArea: window.localStorage,
+        })
+      );
+      expect(accounts.getSnapshot()?.refreshToken).toBe('refresh-1');
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      // Unrelated keys are ignored.
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: 'something-else', newValue: 'x' })
+      );
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      // Another tab logs out.
+      window.localStorage.removeItem(ACCOUNT_KEY);
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: ACCOUNT_KEY,
+          newValue: null,
+          storageArea: window.localStorage,
+        })
+      );
+      expect(accounts.getSnapshot()).toBeUndefined();
+      expect(listener).toHaveBeenCalledTimes(2);
+    } finally {
+      accounts.dispose();
+    }
+  });
+
+  it('stops following other tabs once disposed', () => {
+    const accounts = new AccountService({ fetch: vi.fn() });
+    accounts.dispose();
+    stored(NOW + 3_600_000);
+    window.dispatchEvent(new StorageEvent('storage', { key: ACCOUNT_KEY }));
+    expect(accounts.getSnapshot()).toBeUndefined();
   });
 
   it('ignores a corrupt stored login', () => {
