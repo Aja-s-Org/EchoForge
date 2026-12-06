@@ -18,6 +18,7 @@ import {
 } from '../jobs/job-store';
 import { DatabaseService } from './database.service';
 import { StorageService } from './storage.service';
+import { userFacingJobError } from '../jobs/job-health';
 
 /** One clone in a signed-in user's history (#118). */
 export interface HistoryEntry {
@@ -27,7 +28,7 @@ export interface HistoryEntry {
   /** ISO time it completed or failed. */
   completedAt?: string;
   status: VoiceJobStatus;
-  /** Why a failed clone failed. */
+  /** For a failed clone, a short friendly message (#132); never the raw worker error. */
   error?: string;
   /** Characters in the text that was cloned. */
   textLength: number;
@@ -167,7 +168,8 @@ export class HistoryService {
       createdAt: job.createdAt.toISOString(),
       ...(job.completedAt ? { completedAt: job.completedAt.toISOString() } : {}),
       status: job.status,
-      ...(job.status === 'failed' && job.error ? { error: job.error } : {}),
+      // A short friendly message; the raw worker error stays in logs and admin views (#132).
+      ...(job.status === 'failed' ? { error: userFacingJobError(job.error) } : {}),
       textLength: job.transcription.length,
       firstLine: firstLine(job.transcription),
       backend: job.backend ?? 'cpu',

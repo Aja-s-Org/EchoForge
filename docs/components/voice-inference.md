@@ -40,6 +40,8 @@ One instance runs one clone at a time, because CPU inference already uses every 
 
 While it runs, the worker writes a heartbeat straight to the job store every 30 seconds and publishes ordered events: on AWS to the `JOB_EVENTS_QUEUE_URL` FIFO queue with `jobId` as the message group, and on the shelved Google Cloud deployment to `JOB_EVENTS_TOPIC` with `jobId` as the ordering key. Events are the source of truth for job state: the API's event handler applies stages and progress. The worker writes only its claim, the heartbeat, and a fallback result when a final event still can't be published after retries.
 
+A part of a split clone writes its own heartbeat too, `partHeartbeats.<i>` (#132). Each heartbeat returns the job, and between chunks the worker reads the job's status again, at most every `VOICE_JOB_STATUS_CHECK_SECONDS` (10). Once another part or the sweep has failed the job, the worker stops at the next chunk boundary, drops the chunks it hasn't started, and exits without uploading or publishing anything. It does the same before generating if the job failed while the model loaded. See [When a part fails](/performance/#when-a-part-fails).
+
 Events follow [`docs/job-event-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-event-schema.json); the job document follows [`docs/job-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-schema.json). Request text is never logged or written into event errors.
 
 ## Model files

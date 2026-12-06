@@ -41,23 +41,16 @@ export interface CloneAccepted {
   estimatedTime?: number;
 }
 
-export interface JobProgress {
-  stage: string;
-  current?: number;
-  total?: number;
-}
-
-export interface JobPart extends JobProgress {
-  part: number;
-}
-
 export interface JobStatusResponse {
   jobId: string;
   status: JobStatus;
   /** Current estimate may increase when a GPU task falls back to CPU (#73). */
   estimatedTime?: number;
-  progress?: JobProgress;
-  parts?: JobPart[];
+  /**
+   * How far along the clone is, 0 to 100, worked out by the API across every
+   * part (#132). Absent for a failed clone.
+   */
+  progress?: number;
   downloadUrl?: string;
   expiresAt?: string;
   /** Listen-only link for an anonymous visitor's finished clone (#115). */
@@ -68,6 +61,7 @@ export interface JobStatusResponse {
    * up unlocks the download (#115). Older APIs leave it out (downloadable).
    */
   downloadable?: boolean;
+  /** A short message for a failed clone; the raw worker error stays server side. */
   error?: string;
   createdAt: string;
   startedAt?: string;

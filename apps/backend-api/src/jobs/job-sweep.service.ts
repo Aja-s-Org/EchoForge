@@ -3,9 +3,25 @@ import { JobQueueService } from './job-queue.service';
 import { JOB_STORE } from './job-store.factory';
 import { JobStore, VoiceJob } from './job-store';
 import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from './job-launcher';
+import { JobFailureCleanup, JobFailureHook } from './job-failure-cleanup';
+import {
+  DEFAULT_HARD_LIMIT_FACTOR,
+  DEFAULT_HARD_LIMIT_MARGIN_MS,
+  DEFAULT_MAX_RUNTIME_MS,
+  StuckJobLimits,
+  partHeartbeatTimeout,
+  stuckJob,
+} from './job-health';
 
 export interface SweepSummary {
   failedStaleRunning: number;
+  /**
+   * Running jobs failed by the #132 checks: a part that stopped heartbeating
+   * or never claimed, or a job past its hard upper limit.
+   */
+  failedStaleParts: number;
+  failedUnclaimedParts: number;
+  failedOverLimit: number;
   requeuedExpired: number;
   republishedQueued: number;
   freedTerminalSlots: number;
@@ -22,14 +38,25 @@ const DEFAULT_REPUBLISH_AFTER_MS = 30 * 60 * 1000;
 @Injectable()
 export class JobSweepService {
   private readonly logger = new Logger(JobSweepService.name);
+  /**
+   * After the sweep fails a job (#132): cleans up at once where there is no
+   * jobs table stream, and does nothing on AWS, where the stream does it.
+   */
+  private readonly failureHook: JobFailureHook;
+  private partTimeoutWarning: string | undefined;
 
   constructor(
     @Inject(JOB_STORE) private readonly store: JobStore,
     private readonly queue: JobQueueService,
     @Optional()
     @Inject(VOICE_JOB_LAUNCHER)
-    private readonly launcher?: VoiceJobLauncher
-  ) {}
+    private readonly launcher?: VoiceJobLauncher,
+    @Optional() cleanup?: JobFailureCleanup
+  ) {
+    this.failureHook = (cleanup ?? new JobFailureCleanup(launcher)).hook;
+    // Warn at start-up about a part heartbeat timeout under 2.5 worker beats.
+    this.warnAboutPartTimeout();
+  }
 
   async run(): Promise<SweepSummary> {
     const now = new Date();
@@ -39,6 +66,7 @@ export class JobSweepService {
       queuedBefore: new Date(now.getTime() - this.republishAfterMs),
     });
 
+    const failed = new Set<string>();
     let failedStaleRunning = 0;
     for (const job of candidates.staleRunning) {
       if (
@@ -50,7 +78,31 @@ export class JobSweepService {
         })
       ) {
         failedStaleRunning += 1;
-        await this.stopTasks(job);
+        failed.add(job.id);
+        await this.failureHook.jobFailed(job);
+      }
+    }
+
+    // #132: one stale or never-claimed part, or the hard upper limit, fails
+    // the whole job at once instead of waiting for the slowest part.
+    const stuckCounts = { 'stale-part': 0, 'unclaimed-part': 0, 'over-limit': 0 };
+    const limits = this.stuckJobLimits;
+    for (const job of candidates.active ?? []) {
+      if (failed.has(job.id) || !this.store.failActiveJob) continue;
+      const stuck = stuckJob(job, now, limits);
+      if (!stuck) continue;
+      if (
+        await this.store.failActiveJob({
+          jobId: job.id,
+          error: stuck.error,
+          now,
+          shouldFail: (current) => stuckJob(current, now, limits) !== undefined,
+        })
+      ) {
+        stuckCounts[stuck.kind] += 1;
+        failed.add(job.id);
+        this.logger.warn(`Failed job ${job.id}: ${stuck.error}`);
+        await this.failureHook.jobFailed(job);
       }
     }
 
@@ -109,13 +161,18 @@ export class JobSweepService {
     // directly (its publish failed), or of jobs that no longer exist.
     const settledCredits = await this.store.settleTerminalCredits();
     this.logger.log(
-      `Sweep: failed=${failedStaleRunning}, requeued=${requeuedExpired}, ` +
+      `Sweep: failed=${failedStaleRunning}, staleParts=${stuckCounts['stale-part']}, ` +
+        `unclaimedParts=${stuckCounts['unclaimed-part']}, overLimit=${stuckCounts['over-limit']}, ` +
+        `requeued=${requeuedExpired}, ` +
         `republished=${republishedQueued}, gpuFallbacks=${gpuFallbacks}, ` +
         `freedSlots=${freedTerminalSlots}, settledCredits=${settledCredits}`
     );
 
     return {
       failedStaleRunning,
+      failedStaleParts: stuckCounts['stale-part'],
+      failedUnclaimedParts: stuckCounts['unclaimed-part'],
+      failedOverLimit: stuckCounts['over-limit'],
       requeuedExpired,
       republishedQueued,
       freedTerminalSlots,
@@ -160,6 +217,37 @@ export class JobSweepService {
       'VOICE_JOB_HEARTBEAT_TIMEOUT_MS',
       DEFAULT_HEARTBEAT_TIMEOUT_MS
     );
+  }
+
+  /**
+   * #132 limits. The hard limit's cap is VOICE_JOB_MAX_RUNTIME_SECONDS, else
+   * the worker deadline (the task timeout, where there is one), else 3 hours:
+   * ECS tasks on AWS have no timeout of their own.
+   */
+  private get stuckJobLimits(): StuckJobLimits {
+    const deadlineSeconds = positiveEnv('VOICE_JOB_DEADLINE_SECONDS', 0);
+    return {
+      partHeartbeatTimeoutMs: this.warnAboutPartTimeout(),
+      hardLimitFactor: DEFAULT_HARD_LIMIT_FACTOR,
+      hardLimitMarginMs:
+        positiveEnv('VOICE_JOB_HARD_LIMIT_MARGIN_SECONDS', DEFAULT_HARD_LIMIT_MARGIN_MS / 1000) *
+        1000,
+      maxRuntimeMs:
+        positiveEnv(
+          'VOICE_JOB_MAX_RUNTIME_SECONDS',
+          deadlineSeconds > 0 ? deadlineSeconds : DEFAULT_MAX_RUNTIME_MS / 1000
+        ) * 1000,
+    };
+  }
+
+  /** The part heartbeat timeout; logs a too-short setting once per value. */
+  private warnAboutPartTimeout(): number {
+    const { timeoutMs, warning } = partHeartbeatTimeout();
+    if (warning && warning !== this.partTimeoutWarning) {
+      this.partTimeoutWarning = warning;
+      this.logger.warn(warning);
+    }
+    return timeoutMs;
   }
 
   private get republishAfterMs(): number {

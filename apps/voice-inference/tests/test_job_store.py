@@ -147,3 +147,49 @@ def test_nothing_is_recorded_for_a_finished_job() -> None:
     assert store.record_part_output(job_id, 0, "voice_results/x-part0.wav") is False
     assert store.claim_part(job_id, "exec-1", 1) is False
     assert "partOutputs" not in store.get(job_id)
+
+
+def test_each_part_heartbeats_under_its_own_key_until_the_job_fails() -> None:
+    store = InMemoryJobStore()
+    store.create(job(partTexts=["one.", "two."]))
+    job_id = "b" * 32
+    assert store.claim_part(job_id, "exec-1", 0) is True
+    assert store.claim_part(job_id, "exec-1", 1) is True
+
+    first = store.record_part_heartbeat(job_id, 0)
+    second = store.record_part_heartbeat(job_id, 1)
+    assert first is not None and second is not None
+    assert first["status"] == "running"
+    document = store.get(job_id)
+    validate_job(document)
+    assert set(document["partHeartbeats"]) == {"0", "1"}
+    assert document["heartbeatAt"] == document["partHeartbeats"]["1"]
+
+    # A failed job is not written to, but the caller learns it failed.
+    store.update(job_id, {"status": "failed", "error": "part 1 failed"})
+    before = store.get(job_id)["partHeartbeats"]
+    assert store.record_part_heartbeat(job_id, 0)["status"] == "failed"
+    assert store.get(job_id)["partHeartbeats"] == before
+    assert store.record_part_heartbeat("c" * 32, 0) is None
+
+
+def test_a_part_claim_is_its_first_heartbeat() -> None:
+    """#132: the API judges parts by their own heartbeat from the first claim."""
+    store = InMemoryJobStore()
+    store.create(job(partTexts=["one.", "two."]))
+    job_id = "b" * 32
+    assert store.claim_part(job_id, "exec-1", 1) is True
+    document = store.get(job_id)
+    validate_job(document)
+    assert document["partHeartbeats"] == {"1": document["partClaims"]["1"]}
+
+
+def test_a_fallback_terminal_write_never_overwrites_a_terminal_job() -> None:
+    store = InMemoryJobStore()
+    store.create(job())
+    job_id = "b" * 32
+    assert store.update(job_id, {"status": "failed", "error": "boom"}, unless_terminal=True)
+    assert store.update(job_id, {"status": "completed"}, unless_terminal=True) is None
+    assert store.get(job_id)["status"] == "failed"
+    # Without the flag the write still goes through, as before.
+    assert store.update(job_id, {"status": "completed"})["status"] == "completed"

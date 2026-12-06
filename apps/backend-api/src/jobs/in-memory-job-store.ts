@@ -1,4 +1,6 @@
+import { Logger } from '@nestjs/common';
 import { JobEvent } from './job-event';
+import { activeSweepLimit, activeSweepLimitWarning } from './job-health';
 import {
   VoiceJob,
   JobSlot,
@@ -42,6 +44,7 @@ import {
   AccountAllowanceInput,
   AccountAllowanceResult,
   accountAllowanceWindow,
+  FailActiveJobInput,
   CreditGrant,
   DailyUsage,
   GrantCreditsInput,
@@ -699,7 +702,30 @@ export class InMemoryJobStore implements JobStore {
           return lastPublish.getTime() <= cutoffs.queuedBefore.getTime();
         })
         .map(cloneJob),
+      active: activeCandidates(jobs),
     };
+  }
+
+  async failActiveJob(input: FailActiveJobInput): Promise<boolean> {
+    const job = this.jobs.get(input.jobId);
+    if (!job || !isWorkerActiveStatus(job.status)) return false;
+    if (!input.shouldFail(cloneJob(job))) return false;
+
+    const now = input.now ?? new Date();
+    this.slots.delete(input.jobId);
+    this.jobs.set(
+      input.jobId,
+      this.settleHold(
+        input.jobId,
+        applyPatch(job, {
+          status: 'failed',
+          error: input.error,
+          completedAt: now,
+          updatedAt: now,
+        })
+      )
+    );
+    return true;
   }
 
   async failStaleRunning(input: {
@@ -789,6 +815,18 @@ export class InMemoryJobStore implements JobStore {
     }
     return freed;
   }
+}
+
+const sweepLogger = new Logger('InMemoryJobStore');
+
+/** Running jobs for the #132 sweep checks, oldest first and capped. */
+function activeCandidates(jobs: VoiceJob[]): VoiceJob[] {
+  const limit = activeSweepLimit();
+  const active = jobs
+    .filter((job) => isWorkerActiveStatus(job.status))
+    .sort((a, b) => (a.startedAt ?? a.createdAt).getTime() - (b.startedAt ?? b.createdAt).getTime());
+  if (active.length > limit) sweepLogger.warn(activeSweepLimitWarning(limit));
+  return active.slice(0, limit).map(cloneJob);
 }
 
 /** Merge a patch, deleting fields explicitly set to `undefined`. */

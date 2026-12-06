@@ -14,6 +14,7 @@ import {
 } from '@aws-sdk/client-dynamodb';
 import { DynamoDBJobStore, OWNER_INDEX } from './dynamodb-job-store';
 import { creditStoreContract } from './credit-store-contract';
+import { sweepStoreContract } from './sweep-store-contract';
 import {
   InvalidCursorError,
   OWNED_VOICE_JOB_TTL_MS,
@@ -759,6 +760,12 @@ describe.skipIf(!endpoint)('DynamoDBJobStore (DynamoDB Local)', () => {
         })
       ).outcome
     ).toBe('reserved');
+  });
+
+  // Running-job listing and the atomic fail behind the #132 sweep checks.
+  // Shared with the in-memory suite.
+  describe('sweep checks (#132)', () => {
+    sweepStoreContract(makeStore);
   });
 
   // Reserve, settle, refund, claim and the parallel overspend race (#115),

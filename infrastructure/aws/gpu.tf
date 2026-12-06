@@ -237,7 +237,7 @@ resource "aws_ecs_task_definition" "voice_inference_gpu" {
         { name = "MODEL_DIR", value = "/models" },
         { name = "HF_HUB_OFFLINE", value = "1" },
         { name = "TRANSFORMERS_OFFLINE", value = "1" },
-        { name = "VOICE_JOB_HEARTBEAT_SECONDS", value = "30" },
+        { name = "VOICE_JOB_HEARTBEAT_SECONDS", value = tostring(local.voice_job_heartbeat_seconds) },
         { name = "JOB_EVENT_MIN_INTERVAL_SECONDS", value = "3" },
       ]
 

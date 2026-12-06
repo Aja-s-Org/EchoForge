@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { InMemoryJobStore } from './in-memory-job-store';
+import { sweepStoreContract } from './sweep-store-contract';
 import {
   InvalidCursorError,
   OWNED_VOICE_JOB_TTL_MS,
@@ -471,4 +472,8 @@ describe('InMemoryJobStore clone history (#118)', () => {
     expect(await store.deleteOwnedJob(job.id, 'sub-a')).toBe('deleted');
     expect(await store.get(job.id)).toBeNull();
   });
+});
+
+describe('InMemoryJobStore sweep checks (#132)', () => {
+  sweepStoreContract(() => new InMemoryJobStore());
 });

@@ -182,6 +182,37 @@ def test_load_bounds_torch_and_f5_tts_chunk_threads(model_settings, fake_f5_tts,
     pool.shutdown()
 
 
+def test_chunk_pool_drops_unstarted_chunks_when_the_job_is_cancelled():
+    """#132: stopping between chunks must not run the queued chunks anyway."""
+    import threading
+
+    from voice_inference.engine import SerialChunkPool
+
+    started: list[int] = []
+    gate = threading.Event()
+
+    def chunk(index: int) -> int:
+        started.append(index)
+        if index > 0:
+            # Later chunks are slow, so they are still queued at the cancel.
+            gate.wait(timeout=5)
+        return index
+
+    timer = threading.Timer(0.2, gate.set)
+    with pytest.raises(RuntimeError, match="cancelled"):
+        with SerialChunkPool() as pool:
+            futures = [pool.submit(chunk, index) for index in range(4)]
+            futures[0].result()
+            timer.start()
+            raise RuntimeError("cancelled between chunks")
+    timer.join()
+
+    # The chunk that was running finishes; the queued ones never start.
+    assert started[0] == 0
+    assert len(started) <= 2
+    assert all(future.done() for future in futures)
+
+
 class TestCpuLimit:
     @pytest.fixture(autouse=True)
     def many_cores(self, monkeypatch):
@@ -254,3 +285,50 @@ def test_cuda_without_a_gpu_fails_instead_of_running_on_cpu(model_settings, fake
         engine.load()
     assert not engine.ready
     assert FakeF5TTS.instances == []
+
+
+class TestProgressHook:
+    """#132: progress counts finished chunks, so a 1-chunk clone isn't at 90%."""
+
+    @staticmethod
+    def run(chunks: int) -> list[tuple[str, int, int]]:
+        """Iterate like F5-TTS: take a chunk's future, then wait for its result."""
+        from voice_inference.engine import ProgressHook
+
+        log: list[tuple[str, int, int]] = []
+        hook = ProgressHook(lambda done, total: log.append(("progress", done, total)))
+        for index in hook.tqdm(list(range(chunks))):
+            log.append(("result", index, -1))
+        return log
+
+    def test_one_chunk_reports_zero_until_its_result_is_taken(self):
+        assert self.run(1) == [
+            ("progress", 0, 1),
+            ("result", 0, -1),
+            ("progress", 1, 1),
+        ]
+
+    def test_many_chunks_report_only_finished_ones(self):
+        assert self.run(3) == [
+            ("progress", 0, 3),
+            ("result", 0, -1),
+            ("progress", 1, 3),
+            ("result", 1, -1),
+            ("progress", 2, 3),
+            ("result", 2, -1),
+            ("progress", 3, 3),
+        ]
+
+    def test_a_cancel_before_a_chunk_stops_the_iteration(self):
+        from voice_inference.engine import ProgressHook
+
+        taken: list[int] = []
+
+        def callback(done: int, total: int) -> None:
+            if done == 1:
+                raise RuntimeError("job failed elsewhere")
+
+        with pytest.raises(RuntimeError, match="failed elsewhere"):
+            for index in ProgressHook(callback).tqdm(list(range(3))):
+                taken.append(index)
+        assert taken == [0]

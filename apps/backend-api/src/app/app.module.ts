@@ -60,6 +60,7 @@ import { JobQueueService } from '../jobs/job-queue.service';
 import { JobEventsService, JOB_EVENT_HANDLER } from '../jobs/job-events.service';
 import { JobDispatcherService } from '../jobs/job-dispatcher.service';
 import { JobSweepService } from '../jobs/job-sweep.service';
+import { JobFailureCleanup } from '../jobs/job-failure-cleanup';
 import { LocalQueueBridge } from '../jobs/local-queue-bridge';
 import { createVoiceJobLauncher } from '../jobs/job-launcher.factory';
 import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
@@ -122,6 +123,7 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
     },
     JobDispatcherService,
     JobSweepService,
+    JobFailureCleanup,
     LocalQueueBridge,
     {
       provide: OIDC_TOKEN_VERIFIER,

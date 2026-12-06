@@ -1,4 +1,4 @@
-import type { JobPart, JobStatusResponse } from '../api/types';
+import type { JobStatusResponse } from '../api/types';
 import { formatApprox } from './format';
 
 /**
@@ -19,52 +19,86 @@ export interface Bar {
   label: string;
 }
 
+/**
+ * The plain stages a person sees (#132): Queued → Starting → Generating →
+ * Saving → Ready, or Failed. How a clone runs inside (parts, chunks,
+ * joining) is never shown.
+ */
+export type Stage = 'Queued' | 'Starting' | 'Generating' | 'Saving' | 'Ready' | 'Failed';
+
 export interface JobView {
   tone: Tone;
   group: FilterGroup;
   label: string;
   /** Right-hand hint next to the label: time left, a typical wait, … */
   hint?: string;
+  /** At most one bar: the whole clone, 0 to 100%. */
   bars: Bar[];
   /** For a failed job, a reason a person can act on. */
   reason?: string;
-  isSplit: boolean;
-  partsDone?: number;
-  partCount?: number;
 }
 
-const PART_DONE = new Set(['partCompleted', 'completed']);
+export const FAILURE_MESSAGE = 'Something went wrong generating your audio. Please try again.';
+const TIMEOUT_MESSAGE =
+  'It ran out of time. Try a shorter script, or split it into several clones.';
 
-function partFraction(part: JobPart): number | undefined {
-  if (PART_DONE.has(part.stage)) return 1;
-  if (part.total && part.total > 0) return Math.min(1, (part.current ?? 0) / part.total);
-  return part.stage === 'queued' ? 0 : undefined;
-}
-
-function partLabel(part: JobPart): string {
-  if (PART_DONE.has(part.stage)) return `Part ${part.part + 1}: done`;
-  if (part.total) return `Part ${part.part + 1}: ${part.current ?? 0} of ${part.total} chunks`;
-  return `Part ${part.part + 1}: ${part.stage}`;
-}
-
-/** Plain-language reason for a failure, from the worker's error string. */
+/**
+ * A short, friendly reason for a failure. The API already sends one; this
+ * also covers older APIs that sent the worker's raw error, which only says
+ * more than "something went wrong" for a timeout.
+ */
 export function failureReason(error: string | undefined): string {
-  if (!error) return 'Something went wrong while cloning. Try again.';
-  if (error.startsWith('TimeoutError')) {
-    return 'It ran out of time. Try a shorter script, or split it into several clones.';
+  if (error && (error.startsWith('TimeoutError') || error.startsWith('It ran out of time'))) {
+    return TIMEOUT_MESSAGE;
   }
-  // Worker errors look like "SomeError: message"; the message is the useful part.
-  const message = error.replace(/^[A-Za-z]+Error:\s*/, '').trim();
-  return message.length > 0 && message.length <= 200
-    ? message
-    : 'Something went wrong while cloning. Try again.';
+  return FAILURE_MESSAGE;
 }
 
-function remaining(status: JobStatusResponse, estimatedTime: number | undefined, now: number) {
-  const currentEstimate = status.estimatedTime ?? estimatedTime;
-  if (!currentEstimate || !status.startedAt) return undefined;
-  const left = Date.parse(status.startedAt) + currentEstimate * 1000 - now;
-  return left > 0 ? `${formatApprox(left / 1000)} left` : 'finishing up';
+/** The plain stage for an API status. */
+export function stageOf(status: string): Stage {
+  switch (status) {
+    case 'queued':
+    case 'pending':
+      return 'Queued';
+    case 'generating':
+      return 'Generating';
+    case 'uploading':
+      return 'Saving';
+    case 'completed':
+      return 'Ready';
+    case 'failed':
+      return 'Failed';
+    default:
+      // dispatched, running, provisioning, transcribing, …
+      return 'Starting';
+  }
+}
+
+/** The API's 0–100 progress, clamped, or undefined when it sent none. */
+function percent(status: JobStatusResponse): number | undefined {
+  const value = status.progress;
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  return Math.min(100, Math.max(0, Math.round(value)));
+}
+
+/**
+ * "about N min left", from the estimate and how far along the clone is.
+ * The countdown from the start is used while it is ahead; once a clone runs
+ * past its estimate, the share of the estimate still to do takes over, so the
+ * hint never sits at zero while work remains.
+ */
+export function timeLeft(
+  status: JobStatusResponse,
+  estimatedTime: number | undefined,
+  now: number,
+): string | undefined {
+  const estimate = status.estimatedTime ?? estimatedTime;
+  if (!estimate || !status.startedAt) return undefined;
+  const elapsed = (now - Date.parse(status.startedAt)) / 1000;
+  if (!Number.isFinite(elapsed)) return undefined;
+  const done = (percent(status) ?? 0) / 100;
+  const left = Math.max(estimate - elapsed, estimate * (1 - done));
+  return left < 60 ? 'less than a minute left' : `${formatApprox(left)} left`;
 }
 
 /** How a job's status reads in the list and on its detail page. */
@@ -80,77 +114,42 @@ export function describeJob(
       label: 'No longer available',
       reason: 'This tab’s session ended, so the server no longer shows this job to it.',
       bars: [],
-      isSplit: false,
     };
   }
   if (!status) {
-    return { tone: 'unknown', group: 'active', label: 'Checking…', bars: [{ label: 'Checking status' }], isSplit: false };
+    return { tone: 'unknown', group: 'active', label: 'Checking…', bars: [{ label: 'Checking status' }] };
   }
 
-  const parts = status.parts ?? [];
-  const isSplit = parts.length > 1;
-  const partsDone = isSplit ? parts.filter((part) => PART_DONE.has(part.stage)).length : undefined;
-  const base = { isSplit, partsDone, partCount: isSplit ? parts.length : undefined };
-
-  switch (status.status) {
-    case 'queued':
-    case 'dispatched':
+  const stage = stageOf(status.status);
+  const value = percent(status);
+  switch (stage) {
+    case 'Ready':
+      return { tone: 'ready', group: 'ready', label: 'Ready', bars: [] };
+    case 'Failed':
       return {
-        ...base,
-        tone: 'waiting',
-        group: 'active',
-        label: 'Starting a worker',
-        hint: 'usually 3–5 min',
-        bars: [{ label: 'Waiting for a worker' }],
-      };
-    case 'completed':
-      return { ...base, tone: 'ready', group: 'ready', label: 'Ready', bars: [] };
-    case 'failed':
-      return {
-        ...base,
         tone: 'failed',
         group: 'other',
         label: 'Failed',
         reason: failureReason(status.error),
         bars: [],
       };
-    default: {
-      const hint = remaining(status, options.estimatedTime, now);
-      if (isSplit) {
-        const joining = status.status === 'uploading' && partsDone === parts.length;
-        return {
-          ...base,
-          tone: 'working',
-          group: 'active',
-          label: joining
-            ? 'Joining parts'
-            : `Generating · ${partsDone} of ${parts.length} parts done`,
-          hint,
-          bars: parts.map((part) => ({ fraction: partFraction(part), label: partLabel(part) })),
-        };
-      }
-      const progress = status.progress;
-      const labels: Record<string, string> = {
-        running: 'Loading the model',
-        transcribing: 'Listening to the voice',
-        generating: 'Generating',
-        uploading: 'Saving the result',
-      };
-      const fraction =
-        progress?.total && progress.total > 0
-          ? Math.min(1, (progress.current ?? 0) / progress.total)
-          : undefined;
-      const counted =
-        status.status === 'generating' && progress?.total
-          ? ` · ${progress.current ?? 0} of ${progress.total} chunks`
-          : '';
+    case 'Queued':
       return {
-        ...base,
-        tone: 'working',
+        tone: 'waiting',
         group: 'active',
-        label: `${labels[status.status] ?? 'Working'}${counted}`,
-        hint,
-        bars: [{ fraction, label: labels[status.status] ?? 'Working' }],
+        label: 'Queued',
+        hint: 'usually 3–5 min to start',
+        bars: [{ label: 'Waiting to start' }],
+      };
+    default: {
+      const label = stage === 'Generating' && value !== undefined ? `Generating · ${value}%` : stage;
+      return {
+        tone: stage === 'Starting' && !status.startedAt ? 'waiting' : 'working',
+        group: 'active',
+        label,
+        hint: timeLeft(status, options.estimatedTime, now) ?? (status.startedAt ? undefined : 'usually 3–5 min to start'),
+        // Before the API reports any progress the bar is a moving stripe.
+        bars: [{ fraction: value ? value / 100 : undefined, label: 'Progress' }],
       };
     }
   }

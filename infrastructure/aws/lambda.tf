@@ -2,6 +2,10 @@
 # Function URL: HTTP requests, SQS clone-jobs/job-events, and the EventBridge
 # sweep all invoke the same function (apps/backend-api/src/lambda.ts).
 locals {
+  # How often a clone worker beats (ecs.tf, gpu.tf). The API reads the same
+  # value and derives the per-part heartbeat timeout from it (2.5 beats, #132).
+  voice_job_heartbeat_seconds = 30
+
   api_env = {
     CLOUD_PROVIDER                          = "aws"
     JOB_STORE                               = "dynamodb"
@@ -27,6 +31,10 @@ locals {
     WEB_SESSION_REQUIRE_TURNSTILE           = tostring(var.web_session_require_turnstile)
     VOICE_CLONE_STARTUP_SECONDS             = tostring(var.voice_clone_startup_seconds)
     VOICE_CLONE_SECONDS_PER_CHAR            = tostring(var.voice_clone_seconds_per_char)
+    # #132: the jobs table stream (job_failures mapping below) triggers
+    # failure cleanup, so the API's own failure writes don't run it inline.
+    JOB_FAILURE_CLEANUP         = "stream"
+    VOICE_JOB_HEARTBEAT_SECONDS = tostring(local.voice_job_heartbeat_seconds)
     # Accounts (#114).
     COGNITO_USER_POOL_ID = aws_cognito_user_pool.accounts.id
     COGNITO_CLIENT_ID    = aws_cognito_user_pool_client.web.id
@@ -261,4 +269,37 @@ resource "aws_lambda_event_source_mapping" "job_events" {
   function_name           = aws_lambda_function.api.arn
   batch_size              = 10
   function_response_types = ["ReportBatchItemFailures"]
+}
+
+# Event-driven failure cleanup (#132). The filter passes only MODIFY records
+# that move a job item's status to `failed` from anything else, so the Lambda
+# runs once per failed job (plus retries) and never for progress writes, and
+# filtered-out records are not billed. The handler (job-failure-stream.ts)
+# repeats the test, stops the job's ECS tasks, deletes voice_results/<job>-*
+# and frees a slot a worker's own fallback write left behind. Cleanup is
+# idempotent, so retries and a bisected batch are harmless.
+resource "aws_lambda_event_source_mapping" "job_failures" {
+  event_source_arn                   = aws_dynamodb_table.voice_jobs.stream_arn
+  function_name                      = aws_lambda_function.api.arn
+  starting_position                  = "LATEST"
+  batch_size                         = 5
+  maximum_batching_window_in_seconds = 0
+  bisect_batch_on_function_error     = true
+  maximum_retry_attempts             = 3
+  maximum_record_age_in_seconds      = 3600
+  function_response_types            = ["ReportBatchItemFailures"]
+
+  filter_criteria {
+    filter {
+      pattern = jsonencode({
+        eventName = ["MODIFY"]
+        dynamodb = {
+          NewImage = { status = { S = ["failed"] } }
+          OldImage = { status = { S = [{ "anything-but" = ["failed"] }] } }
+        }
+      })
+    }
+  }
+
+  depends_on = [aws_iam_role_policy_attachment.api_lambda_dynamodb]
 }

@@ -43,6 +43,7 @@ import {
   VoiceJobPart,
   VoiceJobStatus,
 } from '../jobs/job-store';
+import { jobProgressPercent, userFacingJobError } from '../jobs/job-health';
 
 // Re-export database interfaces for backwards compatibility
 export type VoiceCloningJob = DatabaseVoiceCloningJob;
@@ -67,9 +68,17 @@ export interface JobStatusResponse {
   jobId: string;
   status: VoiceJobStatus;
   estimatedTime?: number;
-  /** For a split clone, current/total count finished parts (#52). */
-  progress?: { stage: string; current?: number; total?: number };
-  /** For a split clone: each part's own stage and progress, in part order. */
+  /**
+   * How far along the clone is, 0 to 100 (#132): start-up up to 10, then
+   * chunks done across every part up to 90, then saving. Absent once failed.
+   */
+  progress?: number;
+  /**
+   * API-key (service and admin) callers only, for debugging: the job's raw
+   * stage progress (for a split clone, current/total count finished parts).
+   */
+  progressDetail?: { stage: string; current?: number; total?: number };
+  /** API-key callers only: each part's own stage and chunks, in part order. */
   parts?: Array<{ part: number; stage: string; current?: number; total?: number }>;
   downloadUrl?: string;
   expiresAt?: string;
@@ -80,6 +89,10 @@ export interface JobStatusResponse {
   downloadable: boolean;
   /** Credits reserved and, once settled, charged for a web clone (#115). */
   credits?: VoiceJobCredits;
+  /**
+   * Why it failed. The web app gets a short friendly message; API-key
+   * callers get the worker's raw error.
+   */
   error?: string;
   createdAt: Date;
   startedAt?: Date;
@@ -430,17 +443,29 @@ export class VoiceService {
       }
     }
 
+    // The web app (a web session) sees one progress value and a friendly
+    // error; parts, chunk counts and raw worker errors are for API-key
+    // (service and admin) callers only (#132).
+    const progress = jobProgressPercent(job);
+    const detailed = !webSessionId;
     return {
       jobId: job.id,
       status: job.status,
       ...(job.estimatedTime !== undefined ? { estimatedTime: job.estimatedTime } : {}),
-      progress: job.progress,
-      ...(job.partTexts ? { parts: partProgress(job.partTexts.length, job.parts) } : {}),
+      ...(progress !== undefined ? { progress } : {}),
+      ...(detailed && job.progress ? { progressDetail: job.progress } : {}),
+      ...(detailed && job.partTexts
+        ? { parts: partProgress(job.partTexts.length, job.parts) }
+        : {}),
       ...(download ?? {}),
       ...(playback ?? {}),
       downloadable,
       ...(job.credits ? { credits: job.credits } : {}),
-      error: job.error,
+      ...(detailed
+        ? { error: job.error }
+        : job.status === 'failed'
+          ? { error: userFacingJobError(job.error) }
+          : {}),
       createdAt: job.createdAt,
       startedAt: job.startedAt,
       completedAt: job.completedAt,

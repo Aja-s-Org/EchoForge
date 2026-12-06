@@ -1,4 +1,4 @@
-import { HeadObjectCommand, S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { HeadObjectCommand, S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { getPresignedDownload, getPresignedUpload } from '@echoforge/storage-utils';
 import { Injectable, Logger } from '@nestjs/common';
 import { Storage } from '@google-cloud/storage';
@@ -255,6 +255,34 @@ export class StorageService {
       this.logger.error(`Failed to delete file ${key}`, error);
       throw error;
     }
+  }
+
+  /**
+   * Keys under `prefix`, e.g. a failed clone's part files and partial result
+   * (`voice_results/<job>-`, #132). The API role already has ListBucket.
+   */
+  async listFiles(prefix: string): Promise<string[]> {
+    if (this.provider === 'gcp') {
+      const [files] = await new Storage().bucket(this.bucket).getFiles({ prefix });
+      return files.map((file) => file.name);
+    }
+    const s3 = new S3Client({ region: process.env['AWS_REGION'] ?? 'us-east-1' });
+    const keys: string[] = [];
+    let continuationToken: string | undefined;
+    do {
+      const response = await s3.send(
+        new ListObjectsV2Command({
+          Bucket: this.bucket,
+          Prefix: prefix,
+          ContinuationToken: continuationToken,
+        }),
+      );
+      for (const object of response.Contents ?? []) {
+        if (object.Key) keys.push(object.Key);
+      }
+      continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;
+    } while (continuationToken);
+    return keys;
   }
 
   async getFileSize(key: string): Promise<number> {

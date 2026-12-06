@@ -28,6 +28,7 @@ from .engine import CloneRequest, Engine, F5Engine, transcript_for_reference
 from .events import EventEmitter, JobEvent, JobEventPublisher, create_event_publisher
 from .gpu_client import GpuClient, GpuSettings
 from .heartbeat import Heartbeat
+from .job_watch import JobCancelledError, JobWatch
 from .job_store import TERMINAL_STATUSES, JobStore, create_job_store
 from .model_store import sync_models
 from .sample_store import SampleStorage, sample_storage_from_env
@@ -67,7 +68,9 @@ class ProgressReporter:
     def report(self, current: int, total: int) -> None:
         if total <= 0:
             return
-        current = min(max(1, current), total)
+        # Finished chunks: 0 before the first one is done (#132), which also
+        # tells the API the part's chunk count early.
+        current = min(max(0, current), total)
         if self._last == (current, total):
             return
 
@@ -106,7 +109,7 @@ def _report_failure(
     if emitter.emit("failed", error=error, terminal=True):
         return
     try:
-        store.update(
+        written = store.update(
             job_id,
             {
                 "status": "failed",
@@ -114,7 +117,10 @@ def _report_failure(
                 "error": error,
                 "completedAt": _utc_now_iso(),
             },
+            unless_terminal=True,
         )
+        if written is None:
+            logger.info("Job %s was already finished; not writing failed", job_id)
     except Exception:
         # No exception details: a validation error could echo the document.
         logger.error("Could not write failed status for job %s", job_id)
@@ -133,12 +139,17 @@ def _report_completed(
     job_id: str,
     output_file: str,
     duration_ms: int | None = None,
+    samples: SampleStorage | None = None,
 ) -> None:
     """Publish ``completed``; write it to the store only if the publish fails.
 
     Events are the source of truth, so the document is only written here as a
     fallback when the terminal event could not be published. ``duration_ms``
     is the result's length; the API settles the clone's credits to it (#115).
+
+    The fallback never overwrites a job that is already terminal (#132): a job
+    another part or the sweep failed stays failed, and the result this task
+    uploaded is deleted, as the API's cleanup may have run before it existed.
     """
     if emitter.emit(
         "completed", outputFile=output_file, durationMs=duration_ms, terminal=True
@@ -152,7 +163,44 @@ def _report_completed(
     }
     if duration_ms is not None:
         fields["audioDurationMs"] = duration_ms
-    store.update(job_id, fields)
+    if store.update(job_id, fields, unless_terminal=True) is not None:
+        return
+    logger.info("Job %s was already finished; not writing completed", job_id)
+    if samples is not None:
+        _delete_quietly(samples, job_id, output_file)
+
+
+def _delete_quietly(samples: SampleStorage, job_id: str, key: str) -> None:
+    try:
+        samples.delete(key)
+    except Exception:
+        logger.warning(
+            "Could not delete %s of failed job %s; the bucket lifecycle removes it",
+            key,
+            job_id,
+        )
+
+
+def _upload_while_alive(
+    watch: JobWatch, samples: SampleStorage, job_id: str, key: str, data: bytes
+) -> None:
+    """Upload a part or result only while the job is alive (#132).
+
+    The job is read just before the upload, so a failed job never uploads,
+    and just after it: if the job failed during the upload, this task deletes
+    what it wrote. Together with the API's cleanup, which lists the job's
+    files only after the job is marked failed, no late object survives: either
+    the object existed when cleanup listed (and cleanup deletes it), or the
+    failure was written before the read after the upload (and this deletes
+    it). Raises ``JobCancelledError`` in both "failed" cases.
+    """
+    watch.check(force=True)
+    samples.upload(key, data, "audio/wav")
+    try:
+        watch.check(force=True)
+    except JobCancelledError:
+        _delete_quietly(samples, job_id, key)
+        raise
 
 
 def _run_on_gpu(
@@ -212,17 +260,19 @@ def _finish_part(
     emitter: EventEmitter,
     store: JobStore,
     samples: SampleStorage,
+    watch: JobWatch,
 ) -> tuple[str, int | None] | None:
     """Upload one part of a split clone (#52); join the parts if it was last.
 
     Returns the joined result's key and length in milliseconds for the task
     that joined the parts, and None for every other part. ``partCompleted``
     is awaited before the part is recorded, so the API counts this part as
-    done before ``completed``.
+    done before ``completed``. Both uploads check the job first and after
+    (#132), so a failed job gets no part file and no joined result.
     """
     _set_stage(emitter, "uploading")
     part_file = f"voice_results/{job_id}-part{part}.wav"
-    samples.upload(part_file, wav_bytes(audio, sample_rate), "audio/wav")
+    _upload_while_alive(watch, samples, job_id, part_file, wav_bytes(audio, sample_rate))
     emitter.emit("partCompleted", terminal=True)
     if not store.record_part_output(job_id, part, part_file):
         return None
@@ -244,7 +294,7 @@ def _finish_part(
         decoded.append(read_wav(samples.download(str(key))))
     joined, rate = join_wavs(decoded)
     output_file = f"voice_results/{job_id}-{int(time.time() * 1000)}.wav"
-    samples.upload(output_file, wav_bytes(joined, rate), "audio/wav")
+    _upload_while_alive(watch, samples, job_id, output_file, wav_bytes(joined, rate))
     return output_file, audio_duration_ms(joined, rate)
 
 
@@ -284,7 +334,9 @@ def _execute_claimed_job(
     exit_process: Callable[[int], None] = _exit_process,
     gpu_client: GpuClient | None = None,
     part: int | None = None,
+    status_check_seconds: float = 10.0,
 ) -> int:
+    watch = JobWatch(store, job_id, min_interval_seconds=status_check_seconds)
     emitter = EventEmitter(
         publisher,
         job_id,
@@ -317,7 +369,15 @@ def _execute_claimed_job(
         if deadline_seconds:
             deadline = Deadline(deadline_seconds, on_deadline)
             deadline.start()
-        heartbeat = Heartbeat(store, job_id, heartbeat_interval_seconds)
+        # A part beats under its own key (#132); every beat also tells the
+        # watch whether the job failed elsewhere.
+        heartbeat = Heartbeat(
+            store,
+            job_id,
+            heartbeat_interval_seconds,
+            part=part,
+            on_status=watch.note_status,
+        )
         heartbeat.start()
         try:
             current = store.get(job_id) or {}
@@ -350,6 +410,8 @@ def _execute_claimed_job(
             return 0
 
         engine = engine_factory()
+        # Loading the model takes minutes; don't start on a job that failed.
+        watch.check(force=True)
 
         with tempfile.TemporaryDirectory(prefix="voice-job-") as work_dir:
             sample_key = current.get("voiceSampleFile")
@@ -379,24 +441,39 @@ def _execute_claimed_job(
                 secrets.append(reference_text)
 
             progress = ProgressReporter(emitter, progress_interval_seconds)
+
+            def on_chunk(current_chunk: int, total_chunks: int) -> None:
+                # Between chunks: stop here if the job failed elsewhere (#132).
+                watch.check()
+                progress.report(current_chunk, total_chunks)
+
             result = engine.clone(
                 CloneRequest(
                     sample_path=reference_path,
                     text=text,
                     sample_transcript=reference_text,
                     speed=float(current.get("speed") or 1.0),
-                    progress=progress.report,
+                    progress=on_chunk,
                 )
             )
             if guard.owner is not None:
                 # The deadline has reported the timeout; don't upload a result.
                 guard.timed_out_done.wait()
                 return 1
+            # Don't upload a part or result for a job that failed meanwhile.
+            watch.check(force=True)
             progress.finish()
 
             if part is not None:
                 joined = _finish_part(
-                    job_id, part, result.audio, result.sample_rate, emitter, store, samples
+                    job_id,
+                    part,
+                    result.audio,
+                    result.sample_rate,
+                    emitter,
+                    store,
+                    samples,
+                    watch,
                 )
                 if not guard.take("worker"):
                     guard.timed_out_done.wait()
@@ -405,13 +482,19 @@ def _execute_claimed_job(
                     # Another part finishes last and joins the result.
                     return 0
                 joined_file, joined_ms = joined
-                _report_completed(emitter, store, job_id, joined_file, joined_ms)
+                _report_completed(
+                    emitter, store, job_id, joined_file, joined_ms, samples
+                )
                 return 0
 
             _set_stage(emitter, "uploading")
             output_file = f"voice_results/{job_id}-{int(time.time() * 1000)}.wav"
-            samples.upload(
-                output_file, wav_bytes(result.audio, result.sample_rate), "audio/wav"
+            _upload_while_alive(
+                watch,
+                samples,
+                job_id,
+                output_file,
+                wav_bytes(result.audio, result.sample_rate),
             )
 
             if not guard.take("worker"):
@@ -424,8 +507,21 @@ def _execute_claimed_job(
                 job_id,
                 output_file,
                 audio_duration_ms(result.audio, result.sample_rate),
+                samples,
             )
             exit_code = 0
+    except JobCancelledError:
+        # Another part or the sweep already failed the job, and the API is
+        # cleaning up: publish nothing and exit quietly.
+        if not guard.take("worker"):
+            guard.timed_out_done.wait()
+            return 1
+        logger.info(
+            "Voice job %s%s stopped: the job failed elsewhere",
+            job_id,
+            f" part {part}" if part is not None else "",
+        )
+        exit_code = 0
     except Exception as error:
         if not guard.take("worker"):
             guard.timed_out_done.wait()
@@ -602,6 +698,7 @@ def main(argv: list[str] | None = None) -> int:
         deadline_seconds=deadline_seconds,
         gpu_client=gpu_client,
         task_index=_task_index(env),
+        status_check_seconds=_positive_float(env, "VOICE_JOB_STATUS_CHECK_SECONDS", 10.0),
     )
 
 

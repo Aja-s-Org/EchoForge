@@ -9,7 +9,6 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Iterable, Protocol
 
@@ -98,15 +97,40 @@ class ProgressHook:
         self._callback = callback
 
     def tqdm(self, iterable: Iterable[Any]) -> Iterable[Any]:
+        """Report finished chunks only.
+
+        F5-TTS iterates the chunk futures and calls ``future.result()`` after
+        each yield, so chunk k is done only once the consumer asks for the
+        next item. The callback runs before every yield with the chunks done
+        so far (0 before the first), which is also where the worker checks
+        whether the job failed elsewhere, and once more after the last chunk.
+        """
         try:
             total = len(iterable)  # type: ignore[arg-type]
         except TypeError:
             total = 0
-        delivered = 0
+        done = 0
         for item in iterable:
-            delivered += 1
-            self._callback(delivered, total)
+            self._callback(done, total)
             yield item
+            done += 1
+        self._callback(done, total)
+
+
+class SerialChunkPool(ThreadPoolExecutor):
+    """F5-TTS's chunk pool, limited to one chunk at a time.
+
+    When the progress callback raises between chunks (the job failed
+    elsewhere, #132), the chunks not started yet are cancelled instead of run:
+    the stock ``__exit__`` would wait for every queued chunk to finish.
+    """
+
+    def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+        super().__init__(max_workers=1)
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
+        self.shutdown(wait=True, cancel_futures=exc_type is not None)
+        return False
 
 
 def _quiet(*_args: Any, **_kwargs: Any) -> None:
@@ -175,7 +199,7 @@ class F5Engine:
         try:
             from f5_tts.infer import utils_infer
 
-            utils_infer.ThreadPoolExecutor = partial(ThreadPoolExecutor, max_workers=1)
+            utils_infer.ThreadPoolExecutor = SerialChunkPool
         except ImportError:
             pass
 

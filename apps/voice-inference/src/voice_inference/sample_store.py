@@ -13,6 +13,10 @@ class SampleStorage(Protocol):
 
     def upload(self, key: str, data: bytes, content_type: str) -> None: ...
 
+    def delete(self, key: str) -> None:
+        """Remove an object this worker wrote for a job that failed meanwhile (#132)."""
+        ...
+
 
 class GcsSampleStorage:
     """GCS implementation, lazily imported so fakes need no client library."""
@@ -40,6 +44,10 @@ class GcsSampleStorage:
         self.client.bucket(bucket_name).blob(object_name).upload_from_string(
             data, content_type=content_type
         )
+
+    def delete(self, key: str) -> None:
+        bucket_name, object_name = self._resolve(key)
+        self.client.bucket(bucket_name).blob(object_name).delete()
 
     def _resolve(self, key: str) -> tuple[str, str]:
         if key.startswith("gs://"):
@@ -73,6 +81,10 @@ class S3SampleStorage:
     def upload(self, key: str, data: bytes, content_type: str) -> None:
         bucket_name, object_name = self._resolve(key)
         self.client.put_object(Bucket=bucket_name, Key=object_name, Body=data, ContentType=content_type)
+
+    def delete(self, key: str) -> None:
+        bucket_name, object_name = self._resolve(key)
+        self.client.delete_object(Bucket=bucket_name, Key=object_name)
 
     def _resolve(self, key: str) -> tuple[str, str]:
         if key.startswith("s3://"):

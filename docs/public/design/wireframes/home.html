@@ -43,7 +43,7 @@ button:focus-visible,a:focus-visible,textarea:focus-visible,select:focus-visible
     <section aria-labelledby="clone-title" style="display: flex; flex-direction: column; gap: 24px">
       <div style="display: flex; flex-direction: column; gap: 8px">
         <h1 id="clone-title" style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 1.1; letter-spacing: -0.02em">Clone a voice</h1>
-        <p style="margin: 0; color: #93A7AF; max-width: 640px">Upload a short recording of the voice, then type what it should say. Long scripts are split into parts and generated side by side.</p>
+        <p style="margin: 0; color: #93A7AF; max-width: 640px">Upload a short recording of the voice, then type what it should say. Long scripts take longer; the bar shows how far along each file is.</p>
       </div>
 
       <div style="display: flex; flex-wrap: wrap; gap: 24px; padding: 24px; border: 1px solid #1C272D; border-radius: 20px; background: #0F171B">
@@ -116,29 +116,24 @@ button:focus-visible,a:focus-visible,textarea:focus-visible,select:focus-visible
 
       <div style="border: 1px solid #1C272D; border-radius: 20px; background: #0F171B; overflow: hidden">
 
-        <!-- Row: generating, split -->
-        <a href="job-detail.html" style="display: flex; flex-wrap: wrap; gap: 20px; align-items: center; padding: 20px 24px; border-bottom: 1px solid #1A242A; text-decoration: none; color: inherit">
+        <!-- Row: generating (one bar, whether or not the clone runs in parts) -->
+        <div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: center; padding: 20px 24px; border-bottom: 1px solid #1A242A">
           <div style="width: 44px; height: 44px; border-radius: 12px; background: #102A27; color: #2BD4B4; display: flex; align-items: center; justify-content: center; flex: none">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg>
           </div>
           <div style="flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px">
             <span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">“Chapter three. The harbour was quiet when…”</span>
-            <span style="color: #7D939B; font-size: 13px">Voice: narrator-sample.wav · 4,918 characters · split into 4 parts</span>
+            <span style="color: #7D939B; font-size: 13px">Voice: narrator-sample.wav · 4,918 characters</span>
           </div>
           <div style="flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
             <div style="display: flex; justify-content: space-between; font-size: 13px">
-              <span style="color: #5FE3C8; font-weight: 500">Generating · 1 of 4 parts done</span>
+              <span style="color: #5FE3C8; font-weight: 500">Generating · 62%</span>
               <span style="color: #93A7AF">about 22 min left</span>
             </div>
-            <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px">
-              <div style="height: 6px; border-radius: 3px; background: linear-gradient(90deg, #2BD4B4 87%, #1C2E33 87%)"></div>
-              <div style="height: 6px; border-radius: 3px; background: #2BD4B4"></div>
-              <div style="height: 6px; border-radius: 3px; background: linear-gradient(90deg, #2BD4B4 75%, #1C2E33 75%)"></div>
-              <div style="height: 6px; border-radius: 3px; background: linear-gradient(90deg, #2BD4B4 87%, #1C2E33 87%)"></div>
-            </div>
+            <div style="height: 6px; border-radius: 3px; background: linear-gradient(90deg, #2BD4B4 62%, #1C2E33 62%)"></div>
           </div>
-          <span style="width: 120px; display: flex; justify-content: flex-end; color: #93A7AF; font-size: 14px">Details →</span>
-        </a>
+          <span style="width: 120px; flex: none"></span>
+        </div>
 
         <!-- Row: queued -->
         <div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: center; padding: 20px 24px; border-bottom: 1px solid #1A242A">

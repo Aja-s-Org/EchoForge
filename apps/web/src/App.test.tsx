@@ -70,7 +70,7 @@ describe('App', () => {
 
     const list = await screen.findByRole('list');
     expect(within(list).getByText('“Hello from the forge.”')).toBeTruthy();
-    await waitFor(() => expect(within(list).getByText('Starting a worker')).toBeTruthy());
+    await waitFor(() => expect(within(list).getByText('Queued')).toBeTruthy());
     expect(calls.slice(0, 4)).toEqual([
       'POST /api/web/session',
       'POST /api/voice/request-upload',

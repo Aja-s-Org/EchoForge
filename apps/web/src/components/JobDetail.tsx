@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { JobStatusResponse } from '../api/types';
 import { formatCount, formatTime, shortId } from '../lib/format';
-import { describeJob, downloadableStatus, type JobView } from '../lib/jobView';
+import { describeJob, downloadableStatus, stageOf, type Stage } from '../lib/jobView';
 import { LANGUAGES } from './UploadPanel';
 import type { StoredJob } from '../state/jobStore';
 import type { TrackedStatus } from '../state/useJobStatuses';
@@ -19,34 +19,24 @@ interface Step {
   detail: string;
 }
 
-const RANK: Record<string, number> = {
-  queued: 0,
-  dispatched: 0,
-  running: 1,
-  transcribing: 1,
-  generating: 2,
-  uploading: 3,
-  completed: 4,
-  failed: -1,
-};
+/** The stepper, in the plain stages of #132. */
+const STEPS: Stage[] = ['Queued', 'Starting', 'Generating', 'Saving', 'Ready'];
 
-/** The stage stepper: queued → worker started → generating → (joining) → ready. */
-export function stepsFor(status: JobStatusResponse | undefined, view: JobView): Step[] {
-  const rank = status ? (RANK[status.status] ?? 0) : 0;
-  const failed = status?.status === 'failed';
-  const labels = ['Queued', 'Worker started', view.isSplit ? 'Generating parts' : 'Generating', view.isSplit ? 'Joining parts' : 'Saving', 'Ready'];
+/** The stage stepper: queued → starting → generating → saving → ready. */
+export function stepsFor(status: JobStatusResponse | undefined): Step[] {
+  const stage = status ? stageOf(status.status) : 'Queued';
+  const rank = STEPS.indexOf(stage);
+  const failed = stage === 'Failed';
   const details = [
     formatTime(status?.createdAt),
-    status?.startedAt
-      ? `${formatTime(status.startedAt)}${view.partCount ? ` · ${view.partCount} in parallel` : ''}`
-      : '',
+    status?.startedAt ? formatTime(status.startedAt) : '',
     '',
     '',
     status?.completedAt ? formatTime(status.completedAt) : '—',
   ];
   // A failed job stops at the furthest stage it reached.
   const reached = failed ? (status?.completedAt ? 2 : status?.startedAt ? 1 : 0) : rank;
-  return labels.map((label, index) => {
+  return STEPS.map((label, index) => {
     let state: StepState;
     if (failed) state = index < reached ? 'done' : index === reached ? 'failed' : 'next';
     else if (index < rank || rank === 4) state = 'done';
@@ -90,9 +80,8 @@ export function JobDetail({
 
   const status = tracked?.status;
   const view = describeJob(status, { estimatedTime: job.estimatedTime, missing: tracked?.missing, now });
-  const steps = stepsFor(status, view);
+  const steps = stepsFor(status);
   const language = LANGUAGES.find((option) => option.code === job.language)?.label ?? job.language;
-  const parts = status?.parts && status.parts.length > 1 ? status.parts : [];
   const longScript = job.script.length > 600;
 
   return (
@@ -132,12 +121,10 @@ export function JobDetail({
         ) : (
           <div className="stack-8">
             <div className="row-between small">
-              <span className={`state-label tone-${view.tone}`}>
-                {view.isSplit ? `${view.partsDone} / ${view.partCount} parts` : view.label}
-              </span>
+              <span className={`state-label tone-${view.tone}`}>{view.label}</span>
               {view.hint && <span className="muted">{view.hint}</span>}
             </div>
-            <ProgressBars bars={view.isSplit ? [{ fraction: (view.partsDone ?? 0) / (view.partCount ?? 1), label: 'Parts done' }] : view.bars} tone={view.tone} />
+            <ProgressBars bars={view.bars} tone={view.tone} />
             <p className="small subtle">The download appears here when it’s ready. You can leave this page; the list keeps tracking it.</p>
           </div>
         )}
@@ -153,35 +140,6 @@ export function JobDetail({
           </li>
         ))}
       </ol>
-
-      {parts.length > 0 && (
-        <section className="stack-16" aria-labelledby="parts-title">
-          <div className="stack-4">
-            <h2 id="parts-title" className="section-title">Parts</h2>
-            <p className="small subtle">
-              The script was cut at sentence ends into {parts.length} parts that run at the same
-              time, then joined with a short crossfade.
-            </p>
-          </div>
-          <div className="parts-grid">
-            {parts.map((part, index) => {
-              const bar = view.bars[index];
-              const done = bar?.fraction === 1;
-              return (
-                <div key={part.part} className="panel part-card">
-                  <div className="row-between small">
-                    <span className="part-name">Part {part.part + 1}</span>
-                    <span className={done ? 'text-teal' : 'muted mono'}>
-                      {done ? 'Done' : part.total ? `${part.current ?? 0} of ${part.total} chunks` : part.stage}
-                    </span>
-                  </div>
-                  {bar && <ProgressBars bars={[bar]} tone={done ? 'ready' : 'working'} />}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
 
       <section className="detail-columns">
         <div className="panel stack-8 detail-card">

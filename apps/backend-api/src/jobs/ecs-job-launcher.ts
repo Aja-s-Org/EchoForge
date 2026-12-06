@@ -341,7 +341,7 @@ export class EcsJobLauncher implements VoiceJobLauncher {
           new StopTaskCommand({
             cluster: this.cluster,
             task,
-            reason: 'EchoForge job lease expired or launch was aborted',
+            reason: 'EchoForge job failed, its lease expired or its launch was aborted',
           }),
         ),
       ),

@@ -14,17 +14,19 @@ The F5-TTS checkpoint (`SWivid/F5-TTS`, `F5TTS_v1_Base`) is licensed **CC-BY-NC-
 4. The worker claims the job, copies models, transcribes if needed, generates audio, uploads the WAV to S3, and publishes ordered job events to the SQS FIFO `job-events` queue.
 5. The API Lambda consumes job events and applies them to DynamoDB. Clients poll `GET /api/voice/jobs/:id` and download the result from a signed S3 URL.
 6. An EventBridge Scheduler rule invokes the API Lambda every minute to sweep stale leases, expired jobs, and lost queue messages.
+7. When a job moves to `failed`, by any route, the jobs table's DynamoDB Stream invokes the API Lambda (filtered to that transition only), which stops the job's other ECS tasks and deletes its files. See [When a part fails](/performance/#when-a-part-fails).
 
 ## Resources
 
 | Resource | Purpose |
 | --- | --- |
-| `aws_lambda_function.api` + Function URL | Backend API HTTP handler; also handles SQS and EventBridge sweep invocations |
+| `aws_lambda_function.api` + Function URL | Backend API HTTP handler; also handles SQS, EventBridge sweep and jobs table stream invocations |
+| `aws_lambda_event_source_mapping.job_failures` | Feeds the jobs table's DynamoDB Stream to the API Lambda, filtered to jobs moving to `failed`, for failure cleanup |
 | `aws_cloudfront_distribution.web` | Serves the web app from private S3 and forwards `/api/*` to the Function URL with `x-cloudfront-origin-verify` |
 | `aws_s3_bucket.web` | Private `dist/apps/web` bucket, readable only through CloudFront OAC |
 | `aws_s3_bucket.samples` | Uploaded samples and generated audio, 1-day lifecycle, direct browser uploads via presigned POST |
 | `aws_s3_bucket.models` | Model files copied by clone workers at startup |
-| `aws_dynamodb_table.voice_jobs` | Clone job records, including split-part state; 24-hour TTL, or 30 days for a logged-in user's clone. The sparse `ownerSub-createdAt-index` serves the [clone history](/api/history) |
+| `aws_dynamodb_table.voice_jobs` | Clone job records, including split-part state; 24-hour TTL, or 30 days for a logged-in user's clone. The sparse `ownerSub-createdAt-index` serves the [clone history](/api/history). Its stream (`NEW_AND_OLD_IMAGES`) drives failure cleanup |
 | `aws_dynamodb_table.web_sessions` | Browser web-session records; TTL-based expiry |
 | `aws_sqs_queue.clone_jobs` + DLQ | Standard queue for clone dispatch; retries at capacity and dead-letters after max receives |
 | `aws_sqs_queue.job_events` + DLQ | FIFO queue for ordered worker progress events, one message group per job |
