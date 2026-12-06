@@ -51,6 +51,8 @@ import {
   ClaimWebSessionResult,
   CreditBalance,
   CreditsUnsupportedError,
+  DailyUsage,
+  GrantCreditsInput,
 } from './job-store';
 
 export interface FirestoreJobStoreOptions {
@@ -197,6 +199,19 @@ export class FirestoreJobStore implements JobStore {
 
   async settleTerminalCredits(): Promise<number> {
     return 0;
+  }
+
+  /** Admin tools (#117) are AWS only: no grants or usage aggregates here. */
+  async grantCredits(_input: GrantCreditsInput): Promise<CreditBalance> {
+    throw new CreditsUnsupportedError('Firestore');
+  }
+
+  async getDailyUsage(_days: string[]): Promise<DailyUsage[]> {
+    throw new CreditsUnsupportedError('Firestore');
+  }
+
+  async listRecentJobs(limit: number): Promise<VoiceJob[]> {
+    return this.list({ limit });
   }
 
   async list(options: ListJobsOptions = {}): Promise<VoiceJob[]> {

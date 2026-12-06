@@ -256,6 +256,73 @@ export interface CreditBalance {
   usedSeconds: number;
   /** Set on an anonymous session's balance once an account claimed it. */
   claimedBy?: string;
+  /**
+   * Extra seconds admins granted on this balance (#117), added to the
+   * account's allowance. Present only once something was granted.
+   */
+  grantedSeconds?: number;
+  /** Each grant, oldest first, with its note (#117). */
+  grants?: CreditGrant[];
+}
+
+/** One admin credit grant (#117), kept on the balance item it raised. */
+export interface CreditGrant {
+  seconds: number;
+  note?: string;
+  /** Who granted it: the admin's account ID (`account_<sub>`). */
+  grantedBy: string;
+  /** ISO time of the grant. */
+  at: string;
+}
+
+export interface GrantCreditsInput {
+  /** The balance to raise, e.g. today's `user:<sub>:<day>`. */
+  account: CreditAccount;
+  /** Whole seconds to add to the balance's allowance; positive. */
+  seconds: number;
+  note?: string;
+  grantedBy: string;
+  now?: Date;
+}
+
+/**
+ * One UTC day of settled usage (#117), kept as a small aggregate item that
+ * every credit settlement adds to. Reports read 30 of these, never a scan.
+ */
+export interface DailyUsage {
+  /** `YYYY-MM-DD`. */
+  day: string;
+  /** Seconds charged to signed-in users' balances. */
+  accountSeconds: number;
+  /** Seconds charged to anonymous web sessions. */
+  anonymousSeconds: number;
+  /** Seconds per signed-in user (Cognito `sub`) that day. */
+  users: Record<string, number>;
+}
+
+/** Usage aggregates outlive the 30-day report by a few days. */
+export const DAILY_USAGE_TTL_DAYS = 35;
+
+/**
+ * Whom a settled charge counts for in the daily usage (#117), from the
+ * balances it was reserved on. Balance IDs are written by the credit policy
+ * (`user:<sub>:<day>`, `session:<sid>`, `ip:<ip>:<day>`); a charge on a
+ * user's balance is that user's, anything else is anonymous.
+ */
+export function creditUsageOf(accountIds: string[]): {
+  scope: 'account' | 'anonymous';
+  ownerSub?: string;
+} {
+  for (const id of accountIds) {
+    const match = /^user:([^:]+):/.exec(id);
+    if (match?.[1]) return { scope: 'account', ownerSub: match[1] };
+  }
+  return { scope: 'anonymous' };
+}
+
+/** The UTC day a settlement at `now` counts towards. */
+export function usageDay(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 10);
 }
 /**
  * A fixed-window allowance for one account and action (#116): at most `max`
@@ -551,6 +618,28 @@ export interface JobStore {
    * Called by the sweep; returns the number settled.
    */
   settleTerminalCredits(): Promise<number>;
+
+  /**
+   * Raise a balance's allowance by `seconds` for its day and record the
+   * grant with its note (#117). Grants never decrease, so a reservation
+   * that read the balance before a grant can only be stricter, never looser.
+   * Returns the balance after the grant. Throws CreditsUnsupportedError
+   * where the store has no credits.
+   */
+  grantCredits(input: GrantCreditsInput): Promise<CreditBalance>;
+  /**
+   * Settled usage for each listed UTC day (#117), in the order asked; a day
+   * with no usage reads as zeros. Every settlement that charges seconds adds
+   * them to its day's aggregate in the same atomic write. Throws
+   * CreditsUnsupportedError where the store has no credits.
+   */
+  getDailyUsage(days: string[]): Promise<DailyUsage[]>;
+  /**
+   * The most recent jobs across every caller, newest first (#117). DynamoDB
+   * answers it with one bounded Query per status on an existing index,
+   * never a table Scan.
+   */
+  listRecentJobs(limit: number): Promise<VoiceJob[]>;
 }
 
 /**
@@ -579,7 +668,9 @@ export function creditShortfall(
   return reservation.accounts.flatMap((account, index) => {
     if (account.allowanceSeconds === undefined) return [];
     const balance = balances[index] ?? { id: account.id, usedSeconds: 0 };
-    return balance.usedSeconds + reservation.seconds > account.allowanceSeconds
+    // Admin grants (#117) raise the allowance for the balance's day.
+    const allowance = account.allowanceSeconds + (balance.grantedSeconds ?? 0);
+    return balance.usedSeconds + reservation.seconds > allowance
       ? [balance]
       : [];
   });

@@ -60,6 +60,12 @@ import {
   AccountAllowanceInput,
   AccountAllowanceResult,
   accountAllowanceWindow,
+  CreditGrant,
+  DailyUsage,
+  DAILY_USAGE_TTL_DAYS,
+  GrantCreditsInput,
+  creditUsageOf,
+  usageDay,
 } from './job-store';
 
 /** Sparse GSI: hash `ownerSub`, range `createdAt` (ISO string) (#118). */
@@ -136,6 +142,13 @@ const HOLD_PREFIX = '__hold:';
 const HOLD_STATUS = '__credit-hold';
 /** Holds outlive any job that is still running; TTL is only a backstop. */
 const HOLD_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * One small aggregate item per UTC day of settled usage (#117):
+ * `accountSeconds`, `anonymousSeconds`, and one `u:<sub>` number per user.
+ */
+const USAGE_PREFIX = '__usage:';
+const USAGE_USER_PREFIX = 'u:';
+const DAY_MS = 24 * 60 * 60 * 1000;
 const INTERNAL_ID_PREFIX = '__';
 const CPU_COUNTER_ID = `${COUNTER_PREFIX}cpu`;
 const GPU_COUNTER_ID = `${COUNTER_PREFIX}gpu`;
@@ -924,8 +937,9 @@ export class DynamoDBJobStore implements JobStore {
       // balance update conditional on still having room. A parallel submit
       // that wins first fails this transaction, and the retry re-reads.
       const reservation = input.creditReservation;
+      let balances: CreditBalance[] = [];
       if (reservation) {
-        const balances = await this.getCreditBalances(
+        balances = await this.getCreditBalances(
           reservation.accounts.map((account) => account.id)
         );
         // A claimed session balance is closed. Each reserve below is also
@@ -973,8 +987,13 @@ export class DynamoDBJobStore implements JobStore {
               ...(reservation
                 ? [
                     this.holdPut(job.id, reservation.seconds, reservation.accounts),
-                    ...reservation.accounts.map((account) =>
-                      this.creditReserve(account, reservation.seconds, job.id)
+                    ...reservation.accounts.map((account, index) =>
+                      this.creditReserve(
+                        account,
+                        reservation.seconds,
+                        job.id,
+                        balances[index]?.grantedSeconds ?? 0
+                      )
                     ),
                   ]
                 : []),
@@ -1480,15 +1499,136 @@ export class DynamoDBJobStore implements JobStore {
             ConsistentRead: true,
           })
         );
+        return this.deserializeBalance(id, (res.Item ?? {}) as AttributeMap);
+      })
+    );
+  }
+
+  private deserializeBalance(id: string, item: AttributeMap): CreditBalance {
+    const claimedBy = this.stringValue(item['claimedBy']);
+    const granted = this.numberValue(item['granted']);
+    const grants = Array.isArray(item['grants'])
+      ? (item['grants'] as unknown[]).flatMap((entry): CreditGrant[] => {
+          const grant = entry as Record<string, unknown> | null;
+          const seconds = this.numberValue(grant?.['seconds']);
+          const grantedBy = this.stringValue(grant?.['grantedBy']);
+          const at = this.stringValue(grant?.['at']);
+          const note = this.stringValue(grant?.['note']);
+          return seconds !== undefined && grantedBy && at
+            ? [{ seconds, grantedBy, at, ...(note ? { note } : {}) }]
+            : [];
+        })
+      : [];
+    return {
+      id,
+      usedSeconds: this.numberValue(item['used']) ?? 0,
+      ...(claimedBy ? { claimedBy } : {}),
+      ...(granted ? { grantedSeconds: granted } : {}),
+      ...(grants.length ? { grants } : {}),
+    };
+  }
+
+  /**
+   * One unconditional update on the balance item (#117): `granted` grows by
+   * the grant, and the grant joins the `grants` list with its note. The item
+   * keeps the TTL of its day, so the grant record lives as long as the
+   * balance it raised; the API also logs every grant.
+   */
+  async grantCredits(input: GrantCreditsInput): Promise<CreditBalance> {
+    const grant: CreditGrant = {
+      seconds: input.seconds,
+      ...(input.note ? { note: input.note } : {}),
+      grantedBy: input.grantedBy,
+      at: (input.now ?? new Date()).toISOString(),
+    };
+    const res = await this.client.send(
+      new UpdateCommand({
+        TableName: this.tableName,
+        Key: { id: this.creditId(input.account.id) },
+        UpdateExpression:
+          'SET #expiresAt = if_not_exists(#expiresAt, :expiresAt), ' +
+          '#grants = list_append(if_not_exists(#grants, :empty), :grant) ' +
+          'ADD #granted :seconds',
+        ExpressionAttributeNames: {
+          '#expiresAt': 'expiresAt',
+          '#grants': 'grants',
+          '#granted': 'granted',
+        },
+        ExpressionAttributeValues: {
+          ':expiresAt': this.toEpochSeconds(input.account.expiresAt),
+          ':empty': [],
+          ':grant': [grant],
+          ':seconds': input.seconds,
+        },
+        ReturnValues: 'ALL_NEW',
+      })
+    );
+    return this.deserializeBalance(
+      input.account.id,
+      (res.Attributes ?? {}) as AttributeMap
+    );
+  }
+
+  async getDailyUsage(days: string[]): Promise<DailyUsage[]> {
+    // At most a few dozen single-item reads; the report is admin-only.
+    return Promise.all(
+      days.map(async (day) => {
+        const res = await this.client.send(
+          new GetCommand({
+            TableName: this.tableName,
+            Key: { id: `${USAGE_PREFIX}${day}` },
+          })
+        );
         const item = (res.Item ?? {}) as AttributeMap;
-        const claimedBy = this.stringValue(item['claimedBy']);
+        const users: Record<string, number> = {};
+        for (const [key, value] of Object.entries(item)) {
+          const seconds = this.numberValue(value);
+          if (key.startsWith(USAGE_USER_PREFIX) && seconds !== undefined) {
+            users[key.slice(USAGE_USER_PREFIX.length)] = seconds;
+          }
+        }
         return {
-          id,
-          usedSeconds: this.numberValue(item['used']) ?? 0,
-          ...(claimedBy ? { claimedBy } : {}),
+          day,
+          accountSeconds: this.numberValue(item['accountSeconds']) ?? 0,
+          anonymousSeconds: this.numberValue(item['anonymousSeconds']) ?? 0,
+          users,
         };
       })
     );
+  }
+
+  /**
+   * Newest jobs across every caller (#117), without a Scan: one Query per
+   * job status on `status-queued-index` (range `_queuedAtEpoch`, the
+   * creation or last publish time), newest first and limited to `limit`
+   * items each, then merged by creation time.
+   */
+  async listRecentJobs(limit: number): Promise<VoiceJob[]> {
+    if (limit <= 0) return [];
+    const perStatus = await Promise.all(
+      VOICE_JOB_STATUSES.map(async (status) => {
+        const res = await this.client.send(
+          new QueryCommand({
+            TableName: this.tableName,
+            IndexName: 'status-queued-index',
+            KeyConditionExpression: '#status = :status',
+            ExpressionAttributeNames: { '#status': 'status' },
+            ExpressionAttributeValues: { ':status': status },
+            ScanIndexForward: false,
+            Limit: limit,
+          })
+        );
+        return this.liveJobs((res.Items ?? []) as AttributeMap[]);
+      })
+    );
+    return perStatus
+      .flat()
+      .sort(
+        (a, b) =>
+          b.createdAt.getTime() - a.createdAt.getTime() ||
+          (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+      )
+      .slice(0, limit);
   }
 
   async deleteCreditBalances(ids: string[]): Promise<{ inUse: string[] }> {
@@ -1986,7 +2126,13 @@ export class DynamoDBJobStore implements JobStore {
   private creditReserve(
     account: CreditAccount,
     seconds: number,
-    jobId: string
+    jobId: string,
+    /**
+     * Seconds granted on the balance (#117) when it was read. Grants only
+     * ever grow, so a grant landing after the read can only make this
+     * condition stricter than it needs to be (and the caller retries).
+     */
+    grantedSeconds = 0
   ): TransactItem {
     const limited = account.allowanceSeconds !== undefined;
     return {
@@ -2009,7 +2155,10 @@ export class DynamoDBJobStore implements JobStore {
           ':hold': new Set([jobId]),
           ':expiresAt': this.toEpochSeconds(account.expiresAt),
           ...(limited
-            ? { ':max': (account.allowanceSeconds ?? 0) - seconds }
+            ? {
+                ':max':
+                  (account.allowanceSeconds ?? 0) + grantedSeconds - seconds,
+              }
             : {}),
         },
       },
@@ -2066,7 +2215,45 @@ export class DynamoDBJobStore implements JobStore {
       ...hold.accounts.map((account) =>
         this.creditAdd(account, delta, { remove: [hold.jobId] })
       ),
+      ...(charged > 0 ? [this.usageAdd(hold, charged)] : []),
     ];
+  }
+
+  /**
+   * Add a settled charge to today's usage aggregate (#117), in the same
+   * transaction as the settlement, so it counts exactly once. The item is
+   * tiny and written once per finished clone, which the global concurrency
+   * caps keep to a handful a minute; a rare conflict just retries.
+   */
+  private usageAdd(hold: HoldRecord, charged: number): TransactItem {
+    const now = new Date();
+    const day = usageDay(now);
+    const { scope, ownerSub } = creditUsageOf(
+      hold.accounts.map((account) => account.id)
+    );
+    const dayStart = Date.parse(`${day}T00:00:00.000Z`);
+    return {
+      Update: {
+        TableName: this.tableName,
+        Key: { id: `${USAGE_PREFIX}${day}` },
+        UpdateExpression:
+          'SET #day = :day, #expiresAt = if_not_exists(#expiresAt, :expiresAt) ' +
+          `ADD #scope :seconds${ownerSub ? ', #user :seconds' : ''}`,
+        ExpressionAttributeNames: {
+          '#day': 'day',
+          '#expiresAt': 'expiresAt',
+          '#scope': scope === 'account' ? 'accountSeconds' : 'anonymousSeconds',
+          ...(ownerSub ? { '#user': `${USAGE_USER_PREFIX}${ownerSub}` } : {}),
+        },
+        ExpressionAttributeValues: {
+          ':day': day,
+          ':expiresAt': this.toEpochSeconds(
+            new Date(dayStart + (1 + DAILY_USAGE_TTL_DAYS) * DAY_MS)
+          ),
+          ':seconds': charged,
+        },
+      },
+    };
   }
 
   /**

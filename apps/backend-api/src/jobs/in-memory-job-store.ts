@@ -42,11 +42,18 @@ import {
   AccountAllowanceInput,
   AccountAllowanceResult,
   accountAllowanceWindow,
+  CreditGrant,
+  DailyUsage,
+  GrantCreditsInput,
+  creditUsageOf,
+  usageDay,
 } from './job-store';
 
 interface MemoryBalance {
   used: number;
   claimedBy?: string;
+  granted?: number;
+  grants?: CreditGrant[];
 }
 
 interface MemoryHold {
@@ -97,6 +104,8 @@ export class InMemoryJobStore implements JobStore {
   private readonly holds = new Map<string, MemoryHold>();
   /** Account allowance counters (#116); never expire here. */
   private readonly allowances = new Map<string, number>();
+  /** Daily usage aggregates by UTC day (#117). */
+  private readonly usage = new Map<string, DailyUsage>();
 
   constructor(
     private readonly options: {
@@ -420,6 +429,39 @@ export class InMemoryJobStore implements JobStore {
     return settled;
   }
 
+  async grantCredits(input: GrantCreditsInput): Promise<CreditBalance> {
+    const id = input.account.id;
+    const balance = this.balances.get(id) ?? { used: 0 };
+    const grant: CreditGrant = {
+      seconds: input.seconds,
+      ...(input.note ? { note: input.note } : {}),
+      grantedBy: input.grantedBy,
+      at: (input.now ?? new Date()).toISOString(),
+    };
+    this.balances.set(id, {
+      ...balance,
+      granted: (balance.granted ?? 0) + input.seconds,
+      grants: [...(balance.grants ?? []), grant],
+    });
+    return this.readBalances([id])[0]!;
+  }
+
+  async getDailyUsage(days: string[]): Promise<DailyUsage[]> {
+    return days.map((day) => {
+      const usage = this.usage.get(day);
+      return usage
+        ? { ...usage, users: { ...usage.users } }
+        : { day, accountSeconds: 0, anonymousSeconds: 0, users: {} };
+    });
+  }
+
+  async listRecentJobs(limit: number): Promise<VoiceJob[]> {
+    return [...this.jobs.values()]
+      .sort(newestFirst)
+      .slice(0, Math.max(0, limit))
+      .map(cloneJob);
+  }
+
   private readBalances(ids: string[]): CreditBalance[] {
     return ids.map((id) => {
       const balance = this.balances.get(id);
@@ -427,8 +469,32 @@ export class InMemoryJobStore implements JobStore {
         id,
         usedSeconds: balance?.used ?? 0,
         ...(balance?.claimedBy ? { claimedBy: balance.claimedBy } : {}),
+        ...(balance?.granted ? { grantedSeconds: balance.granted } : {}),
+        ...(balance?.grants?.length
+          ? { grants: balance.grants.map((grant) => ({ ...grant })) }
+          : {}),
       };
     });
+  }
+
+  /** Add a settled charge to its day's usage aggregate (#117). */
+  private recordUsage(accountIds: string[], seconds: number): void {
+    if (seconds <= 0) return;
+    const day = usageDay();
+    const usage = this.usage.get(day) ?? {
+      day,
+      accountSeconds: 0,
+      anonymousSeconds: 0,
+      users: {},
+    };
+    const { scope, ownerSub } = creditUsageOf(accountIds);
+    if (scope === 'account') {
+      usage.accountSeconds += seconds;
+      if (ownerSub) usage.users[ownerSub] = (usage.users[ownerSub] ?? 0) + seconds;
+    } else {
+      usage.anonymousSeconds += seconds;
+    }
+    this.usage.set(day, usage);
   }
 
   private addUsage(id: string, seconds: number): void {
@@ -449,6 +515,7 @@ export class InMemoryJobStore implements JobStore {
     for (const id of hold.accountIds) {
       this.addUsage(id, charged - hold.seconds);
     }
+    this.recordUsage(hold.accountIds, charged);
     if (!job) return job;
     return {
       ...job,
