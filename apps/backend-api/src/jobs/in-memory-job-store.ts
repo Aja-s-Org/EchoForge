@@ -354,6 +354,18 @@ export class InMemoryJobStore implements JobStore {
     return this.readBalances(ids);
   }
 
+  async deleteCreditBalances(ids: string[]): Promise<{ inUse: string[] }> {
+    const inUse: string[] = [];
+    for (const id of ids) {
+      const held = [...this.holds.values()].some((hold) =>
+        hold.accountIds.includes(id)
+      );
+      if (held) inUse.push(id);
+      else this.balances.delete(id);
+    }
+    return { inUse };
+  }
+
   async claimWebSession(
     input: ClaimWebSessionInput
   ): Promise<ClaimWebSessionResult> {

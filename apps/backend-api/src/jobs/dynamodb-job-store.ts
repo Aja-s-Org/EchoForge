@@ -1491,6 +1491,28 @@ export class DynamoDBJobStore implements JobStore {
     );
   }
 
+  async deleteCreditBalances(ids: string[]): Promise<{ inUse: string[] }> {
+    const inUse: string[] = [];
+    for (const id of ids) {
+      try {
+        // A settlement removes its job from `holds`, and DynamoDB drops the
+        // attribute once the set is empty: no `holds` means nothing open.
+        await this.client.send(
+          new DeleteCommand({
+            TableName: this.tableName,
+            Key: { id: this.creditId(id) },
+            ConditionExpression: 'attribute_not_exists(#holds)',
+            ExpressionAttributeNames: { '#holds': 'holds' },
+          })
+        );
+      } catch (error) {
+        if (!(error instanceof ConditionalCheckFailedException)) throw error;
+        inUse.push(id);
+      }
+    }
+    return { inUse };
+  }
+
   /**
    * Step one moves the session's spent seconds to the account exactly once:
    * the session balance gains `claimedBy` on the condition that it had none

@@ -34,7 +34,7 @@ export const DELETION_MAX_ROUNDS = 5;
  *    at most DELETION_MAX_ROUNDS rounds of deleting (then 409, without
  *    deleting the user). A newly found running clone gets the same 409 as in
  *    step 1.
- * 4. Delete the credit records (AccountDataCleaner, #115).
+ * 4. Delete the recent credit balances (AccountDataCleaner, #115).
  * 5. Delete the Cognito user last.
  *
  * Until step 5 the user can still log in, so if any step fails they simply

@@ -124,6 +124,11 @@ export class DatabaseService {
     return this.jobStore.getCreditBalances(ids);
   }
 
+  /** Delete credit balances, leaving any with an open reservation (#116). */
+  async deleteCreditBalances(ids: string[]): Promise<{ inUse: string[] }> {
+    return this.jobStore.deleteCreditBalances(ids);
+  }
+
   /** Give an anonymous session's clones and spent credits to an account (#115). */
   async claimWebSession(
     input: ClaimWebSessionInput,

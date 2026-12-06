@@ -95,7 +95,7 @@ Errors:
 1. The current password must be right, and none of the account's clones may still be queued or running (`409`: wait for it to finish). Nothing is deleted before these checks pass.
 2. Every job the account owns is deleted the same way as [deleting a history entry](./history#delete-voice-history-jobid): its result and part files first, then the record.
 3. Just before the user is deleted, the owned jobs are listed again, and step 2 runs for any clone another tab added meanwhile (a running one gets the same `409`). If new clones still appear after 5 rounds, the API answers `409` without deleting the user; trying again finishes the job.
-4. The account's credit records are deleted (once credits exist, [#115](https://github.com/Aja-s-Org/EchoForge/issues/115)).
+4. The account's [credit balances](./credits) for today and yesterday (UTC) are deleted. Older ones only hold a day's count and expire on their own a few days later. A balance still reserved by a clone that is just settling gets the same `409`.
 5. The Cognito user is deleted. Its refresh tokens stop working and the email can sign up again straight away.
 
 The Cognito user goes last so a failure part way is safe to retry: until then the user can still log in and try again, jobs already deleted are no longer listed, and a user that is already gone counts as deleted. Voice samples are not tied to the account; they expire with the bucket's 1-day rule. The web app logs out afterwards and forgets the tab's own list of clones.

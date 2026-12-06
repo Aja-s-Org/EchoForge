@@ -9,6 +9,7 @@ import {
   DELETION_MAX_ROUNDS,
 } from './account-deletion.service';
 import { AccountDataCleaner } from './account-data-cleaner';
+import { CreditAccount, userAccount } from '../credits/credit-policy';
 import { AccountSettingsService } from './account-settings.service';
 import { AccountClaims } from '../auth/cognito-token-verifier';
 import { InMemoryJobStore } from '../jobs/in-memory-job-store';
@@ -282,9 +283,62 @@ describe('AccountDeletionService (#116)', () => {
 });
 
 describe('AccountDataCleaner (#116)', () => {
-  it('is a no-op until #115 adds credit records', async () => {
+  const NOW = new Date('2026-12-06T00:30:00Z');
+  const TODAY = userAccount('sub-ada', NOW);
+  const YESTERDAY = userAccount('sub-ada', new Date('2026-12-05T12:00:00Z'));
+  const OLDER = userAccount('sub-ada', new Date('2026-12-04T12:00:00Z'));
+  let store: InMemoryJobStore;
+  let cleaner: AccountDataCleaner;
+
+  beforeEach(() => {
+    store = new InMemoryJobStore();
+    cleaner = new AccountDataCleaner(new DatabaseService(store));
+  });
+
+  async function reserve(sessionId: string, account: CreditAccount) {
+    const result = await store.createWebSessionJob({
+      voiceSampleFile: `uploads/${sessionId}/sample.wav`,
+      transcription: 'Hello there',
+      webSessionId: sessionId,
+      ownerSub: 'sub-ada',
+      maxActiveJobs: 50,
+      maxClonesPerHour: 50,
+      clonesSince: new Date(NOW.getTime() - 60 * 60 * 1000),
+      creditReservation: { seconds: 30, accounts: [account] },
+    });
+    if (result.outcome !== 'created') throw new Error(result.outcome);
+    return result.job;
+  }
+
+  async function used(...ids: string[]) {
+    return (await store.getCreditBalances(ids)).map((b) => b.usedSeconds);
+  }
+
+  it("deletes today's and yesterday's balances and leaves older ones to expire", async () => {
+    for (const account of [TODAY, YESTERDAY, OLDER]) {
+      const job = await reserve(`s-${account.id}`, account);
+      await store.update(job.id, { status: 'completed' });
+    }
+    await store.settleTerminalCredits();
+    expect(await used(TODAY.id, YESTERDAY.id, OLDER.id)).toEqual([30, 30, 30]);
+
+    await cleaner.deleteCreditRecords('sub-ada', NOW);
+
+    expect(await used(TODAY.id, YESTERDAY.id, OLDER.id)).toEqual([0, 0, 30]);
+  });
+
+  it('succeeds when the account has no balances', async () => {
     await expect(
-      new AccountDataCleaner().deleteCreditRecords('sub-ada')
+      cleaner.deleteCreditRecords('sub-ada', NOW)
     ).resolves.toBeUndefined();
+  });
+
+  it('refuses while a balance still holds a reservation', async () => {
+    await reserve('s-held', TODAY);
+
+    await expect(
+      cleaner.deleteCreditRecords('sub-ada', NOW)
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(await used(TODAY.id)).toEqual([30]);
   });
 });

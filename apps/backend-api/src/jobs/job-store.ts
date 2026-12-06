@@ -526,6 +526,12 @@ export interface JobStore {
    */
   getCreditBalances(ids: string[]): Promise<CreditBalance[]>;
   /**
+   * Delete the listed credit balances (#116, account deletion). Missing ones
+   * are fine. A balance still holding an open reservation is left alone and
+   * returned in `inUse`, so the caller can retry once the clone has settled.
+   */
+  deleteCreditBalances(ids: string[]): Promise<{ inUse: string[] }>;
+  /**
    * Give an anonymous session's jobs to an account and add the seconds the
    * session spent to the account's balance (#115). The transfer happens at
    * most once per session; repeating the call only picks up stragglers.
