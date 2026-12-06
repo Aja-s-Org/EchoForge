@@ -4,7 +4,6 @@ import { VoiceService } from './voice.service';
 import { StorageService } from './storage.service';
 import { DatabaseService } from './database.service';
 import { MetricsService } from './metrics.service';
-import { CleanupService } from './cleanup.service';
 import { InMemoryJobStore } from '../jobs/in-memory-job-store';
 import { InMemoryCloneJobQueue } from '../jobs/job-queue';
 import { JobQueueService } from '../jobs/job-queue.service';
@@ -41,7 +40,6 @@ describe('VoiceService web sessions', () => {
       storageService,
       databaseService,
       new MetricsService(databaseService),
-      { cleanupOldJobs: vi.fn().mockResolvedValue(0) } as unknown as CleanupService,
       new JobQueueService(queue, store),
     );
   });

@@ -92,4 +92,4 @@ AWS Terraform supplies GPU routing/time-model values from `voice_gpu_*` only whe
 
 ## Legacy
 
-The API still reads a set of `VOICE_CLONING_*` and `VOICE_CLEANUP_*` variables from before the Cloud Run job design. They tune the in-process processor and the cleanup service that the [admin routes](./admin) report on. The defaults live in [`config/voice.config.ts`](https://github.com/Aja-s-Org/EchoForge/blob/main/apps/backend-api/src/config/voice.config.ts).
+The API still reads a set of `VOICE_CLONING_*` variables from before the Cloud Run job design. They tune the in-process processor that the [admin routes](./admin) report on. The defaults live in [`config/voice.config.ts`](https://github.com/Aja-s-Org/EchoForge/blob/main/apps/backend-api/src/config/voice.config.ts).

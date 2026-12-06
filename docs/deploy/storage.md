@@ -51,4 +51,4 @@ The deployment adds both Firebase Hosting domains to `cors_origins`. The rule al
 
 Bucket lifecycle rules and Firestore TTL both run in the background, and Google doesn't promise to act at the exact moment. Objects and documents can outlive their expiry by up to about a day.
 
-In-process cleanup in the API is off on Google Cloud (`VOICE_CLEANUP_ENABLED=false`): the lifecycle rules and TTL are what actually remove data.
+The API has no in-process cleanup: the lifecycle rules and TTL are what remove data.

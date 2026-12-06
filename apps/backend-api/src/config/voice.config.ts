@@ -114,7 +114,7 @@ export class VoiceConfigManager {
       requireAuthentication: true,
       allowedApiKeyPrefixes: ['sk_', 'ek_', 'vc_'],
       adminRoles: ['admin', 'service'],
-      adminPermissions: ['voice.monitor', 'voice.cleanup', 'voice.configure', 'voice.list'],
+      adminPermissions: ['voice.monitor', 'voice.configure', 'voice.list'],
       
       // Database configuration
       databaseType: 'memory',

@@ -11,9 +11,8 @@ import { DatabaseService } from '../services/database.service';
 import { InMemoryJobStore } from '../jobs/in-memory-job-store';
 import type { VoiceService } from '../services/voice.service';
 import type { MetricsService } from '../services/metrics.service';
-import type { CleanupService } from '../services/cleanup.service';
 
-type AdminHandler = 'getMetrics' | 'getCleanupStats' | 'runCleanup' | 'getCleanupConfig';
+type AdminHandler = 'getMetrics' | 'getQueueStats' | 'getPerformanceStats' | 'listJobs';
 
 function httpContext(
   request: AuthenticatedRequest,
@@ -45,17 +44,10 @@ describe('RolesGuard on /voice/admin routes', () => {
     controller = new VoiceAdminController(
       {
         getMetrics: vi.fn().mockResolvedValue({ totalJobs: 3 }),
-        getCleanupStats: vi.fn().mockResolvedValue({ runs: 1 }),
+        getQueueStats: vi.fn().mockResolvedValue({ queuedJobs: 0 }),
+        getPerformanceStats: vi.fn().mockResolvedValue({ averageMs: 0 }),
       } as unknown as VoiceService,
       {} as MetricsService,
-      {
-        runImmediateCleanup: vi.fn().mockResolvedValue({
-          jobsDeleted: 0,
-          filesDeleted: 0,
-          totalSpaceFreedMB: 0,
-        }),
-        getConfig: vi.fn().mockReturnValue({ enabled: true }),
-      } as unknown as CleanupService,
       database,
     );
     guard = new RolesGuard(new Reflector());
@@ -107,7 +99,7 @@ describe('RolesGuard on /voice/admin routes', () => {
     );
   });
 
-  it.each<AdminHandler>(['getMetrics', 'getCleanupStats', 'runCleanup', 'getCleanupConfig'])(
+  it.each<AdminHandler>(['getMetrics', 'getQueueStats', 'getPerformanceStats', 'listJobs'])(
     'lets an sk_ service key call %s',
     async (handler) => {
       const result = await call(handler, { 'x-api-key': 'sk_live-api-key-1234' });
@@ -156,11 +148,11 @@ describe('RolesGuard on /voice/admin routes', () => {
   it('refuses a service-role caller missing a permission with 403', () => {
     const request = {
       method: 'GET',
-      path: '/api/voice/admin/cleanup-stats',
+      path: '/api/voice/admin/jobs',
       headers: {},
       user: { id: 'service_x', roles: ['service'], permissions: ['voice.monitor'] },
     } as unknown as AuthenticatedRequest;
-    expect(() => guard.canActivate(httpContext(request, 'getCleanupStats'))).toThrow(
+    expect(() => guard.canActivate(httpContext(request, 'listJobs'))).toThrow(
       expect.objectContaining({ status: 403 }),
     );
   });

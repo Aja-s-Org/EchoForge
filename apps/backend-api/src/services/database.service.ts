@@ -260,29 +260,4 @@ export class DatabaseService {
     };
   }
 
-  async cleanupOldJobs(maxAgeHours = 24): Promise<number> {
-    const startTime = Date.now();
-    const cutoffTime = new Date();
-    cutoffTime.setHours(cutoffTime.getHours() - maxAgeHours);
-
-    const oldJobs = (await this.listJobs()).filter(
-      (job) => job.createdAt < cutoffTime
-    );
-
-    for (const job of oldJobs) {
-      await this.jobStore.delete(job.id);
-      this.jobMetrics.delete(job.id);
-    }
-
-    const duration = Date.now() - startTime;
-    this.recordOperation('cleanupOldJobs', true, duration, {
-      deletedCount: oldJobs.length,
-      maxAgeHours,
-    });
-
-    this.logger.log(
-      `Cleaned up ${oldJobs.length} voice cloning jobs older than ${maxAgeHours} hours`
-    );
-    return oldJobs.length;
-  }
 }

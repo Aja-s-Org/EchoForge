@@ -4,18 +4,13 @@
 
 The `/voice/admin/*` routes are for operators. They need an `sk_` service key, the only kind that carries these permissions. An `ek_` or `vc_` key gets `403`; a missing or invalid key, or a web token, gets `401`.
 
-| Route                                                                    | Permission        | Returns                                                                                                      |
-| ------------------------------------------------------------------------ | ----------------- | ------------------------------------------------------------------------------------------------------------ |
-| <span class="method get">GET</span> `/voice/admin/metrics`               | `voice.monitor`   | Job counts and processing metrics, including `gpuFallbackJobs`                                               |
-| <span class="method get">GET</span> `/voice/admin/performance`           | `voice.monitor`   | Timing and resource figures                                                                                  |
-| <span class="method get">GET</span> `/voice/admin/queue-stats`           | `voice.monitor`   | Queued and running jobs                                                                                      |
-| <span class="method get">GET</span> `/voice/admin/alerts`                | `voice.monitor`   | Current alert conditions                                                                                     |
-| <span class="method get">GET</span> `/voice/admin/storage-usage`         | `voice.monitor`   | Estimated storage used                                                                                       |
-| <span class="method get">GET</span> `/voice/admin/cleanup-stats`         | `voice.cleanup`   | What the last cleanups removed                                                                               |
-| <span class="method post">POST</span> `/voice/admin/cleanup/run`         | `voice.cleanup`   | Runs a cleanup now                                                                                           |
-| <span class="method post">POST</span> `/voice/admin/cleanup/job/{jobId}` | `voice.cleanup`   | Removes one job. `?deleteFiles=false` keeps its files (default `true`). `404` if the job can't be cleaned up |
-| <span class="method get">GET</span> `/voice/admin/jobs`                  | `voice.list`      | Lists jobs, newest first                                                                                     |
-| <span class="method get">GET</span> `/voice/admin/config/cleanup`        | `voice.configure` | The cleanup settings in force                                                                                |
+| Route                                                          | Permission      | Returns                                                        |
+| -------------------------------------------------------------- | --------------- | -------------------------------------------------------------- |
+| <span class="method get">GET</span> `/voice/admin/metrics`     | `voice.monitor` | Job counts and processing metrics, including `gpuFallbackJobs` |
+| <span class="method get">GET</span> `/voice/admin/performance` | `voice.monitor` | Timing and resource figures                                    |
+| <span class="method get">GET</span> `/voice/admin/queue-stats` | `voice.monitor` | Queued and running jobs                                        |
+| <span class="method get">GET</span> `/voice/admin/alerts`      | `voice.monitor` | Current alert conditions                                       |
+| <span class="method get">GET</span> `/voice/admin/jobs`        | `voice.list`    | Lists jobs, newest first                                       |
 
 `/voice/admin/jobs` takes these query parameters:
 
