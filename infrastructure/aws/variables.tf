@@ -180,6 +180,17 @@ variable "voice_inference_image_tag" {
   }
 }
 
+variable "voice_cpu_architecture" {
+  type        = string
+  default     = "X86_64"
+  description = "CPU architecture of the Fargate clone task: X86_64 or ARM64 (Graviton). The release workflow builds the voice-inference image for both (#112)."
+
+  validation {
+    condition     = contains(["X86_64", "ARM64"], var.voice_cpu_architecture)
+    error_message = "voice_cpu_architecture must be X86_64 or ARM64"
+  }
+}
+
 variable "backend_api_image_tag" {
   type        = string
   description = "Tag of the backend-api image in ECR. Set by the release workflow (#80); repositories are immutable so :latest cannot be updated."
