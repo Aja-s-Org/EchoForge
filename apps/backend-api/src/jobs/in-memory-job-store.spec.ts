@@ -441,7 +441,18 @@ describe('InMemoryJobStore voice consent (#119)', () => {
 
   it('stores no record on a job created without one', async () => {
     const store = new InMemoryJobStore();
-    expect((await store.create(newJob)).voiceConsent).toBeUndefined();
+    const job = await store.create(newJob);
+    expect(job.voiceConsent).toBeUndefined();
+    expect(job.voiceConsentExempt).toBeUndefined();
+  });
+
+  it('keeps the exemption marker of an admin or API-key clone', async () => {
+    const store = new InMemoryJobStore();
+    const admin = await store.create({ ...newJob, voiceConsentExempt: 'admin' });
+    const apiKey = await store.create({ ...newJob, voiceConsentExempt: 'api-key' });
+
+    expect((await store.get(admin.id))?.voiceConsentExempt).toBe('admin');
+    expect((await store.get(apiKey.id))?.voiceConsentExempt).toBe('api-key');
   });
 });
 

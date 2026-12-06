@@ -19,7 +19,7 @@ import {
 } from '../config/voice-constants';
 import { routeClone } from '../config/clone-estimate';
 import { splitText } from '../config/text-split';
-import type { VoiceConsentRecord } from '../config/voice-consent';
+import type { VoiceConsentExemption, VoiceConsentRecord } from '../config/voice-consent';
 import {
   getWebSessionMaxActiveJobs,
   getWebSessionMaxClonesPerHour,
@@ -169,13 +169,19 @@ export class VoiceService {
    *
    * `options.voiceConsent` (#119) is the attestation record the controller
    * built after checking it; it is stored on the job as given.
+   * `options.voiceConsentExempt` marks a clone the controller let through
+   * without it (an admin's or an API-key client's).
    */
   async cloneVoice(
     request: CloneVoiceRequest,
     clientIp?: string,
     webSessionId?: string,
     ownerSub?: string,
-    options: { admin?: boolean; voiceConsent?: VoiceConsentRecord } = {},
+    options: {
+      admin?: boolean;
+      voiceConsent?: VoiceConsentRecord;
+      voiceConsentExempt?: VoiceConsentExemption;
+    } = {},
   ): Promise<CloneVoiceResponse> {
     if (webSessionId) {
       const expectedPrefix = `uploads/${webSessionId}/`;
@@ -278,6 +284,9 @@ export class VoiceService {
       ...(webSessionId ? { webSessionId } : {}),
       ...(webSessionId && ownerSub ? { ownerSub } : {}),
       ...(options.voiceConsent ? { voiceConsent: options.voiceConsent } : {}),
+      ...(options.voiceConsentExempt
+        ? { voiceConsentExempt: options.voiceConsentExempt }
+        : {}),
       ...(route.backend === 'gpu' ? { backend: 'gpu' as const } : {}),
       ...(partTexts && partTexts.length > 1 ? { partTexts } : {}),
       ...(cpuFallbackRoute

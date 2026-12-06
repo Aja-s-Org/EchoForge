@@ -93,7 +93,7 @@ With a web token, an optional `X-Account-Token: <Cognito ID token>` header saves
 | Status | When |
 |---|---|
 | `202` | `{ jobId, status: "queued", estimatedTime }` |
-| `400` | Invalid body, or text too long to clone in time. With a web token (not an admin): `voiceConsent` missing or not accepted (`code: "VoiceConsentRequired"`), or an old version (`code: "VoiceConsentOutdated"`); both carry `currentVersion` |
+| `400` | Invalid body, or text too long to clone in time. With a web token (not an admin): `voiceConsent` missing, malformed or not accepted (`code: "VoiceConsentRequired"`), or a missing, non-string or old version (`code: "VoiceConsentOutdated"`); both carry `currentVersion` |
 | `401` | No valid credential, or an `X-Account-Token` that is not a valid ID token (`code: "AccountTokenInvalid"`) |
 | `404` | Web token, and the sample belongs to another session |
 | `402` | Web token, and the clone's estimated audio is more than the [credits](./credits#insufficient-credits) left (`code: "InsufficientCredits"`) |

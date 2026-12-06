@@ -178,6 +178,9 @@ describe('VoiceController', () => {
           speed: 1.0,
         },
         '127.0.0.1',
+        undefined,
+        undefined,
+        { voiceConsentExempt: 'api-key' },
       );
       expect(result).toEqual(mockResponse);
     });
@@ -368,6 +371,9 @@ describe('VoiceController', () => {
           speed: 1.5,
         },
         '127.0.0.1',
+        undefined,
+        undefined,
+        { voiceConsentExempt: 'api-key' },
       );
     });
 
