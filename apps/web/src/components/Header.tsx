@@ -43,6 +43,8 @@ function AccountMenu() {
       <a
         href={SETTINGS_HREF}
         className="account-name"
+        // Starts with the visible name, so voice control still finds it.
+        aria-label={`${who}, Settings`}
         title={`${session.user.email ?? ''} · Settings`}
       >
         {who}

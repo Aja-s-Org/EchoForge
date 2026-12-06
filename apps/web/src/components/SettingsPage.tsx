@@ -74,8 +74,13 @@ function ThemeSection({ session }: { session?: AccountSession }) {
     setError(undefined);
     if (!session) return;
     try {
-      await updateProfile(accounts, { theme: next });
-      await accounts.reload();
+      // One save at a time, newest choice last, so quick changes cannot
+      // leave the account on a different theme than the page.
+      await theme.saveToAccount(next, async (value) => {
+        await updateProfile(accounts, { theme: value });
+        await accounts.reload();
+      });
+      setError(undefined);
     } catch (caught) {
       setError(
         `Your theme is saved in this browser, but not to your account: ${accountError(caught)}`
@@ -154,13 +159,74 @@ function NameSection({ session }: { session: AccountSession }) {
   );
 }
 
+/**
+ * The address waiting for its code, per account, kept in the tab's
+ * sessionStorage so a reload stays on the code step (#116).
+ */
+export const PENDING_EMAIL_CHANGE_KEY = 'echoforge.pendingEmailChange';
+
+function readPendingEmail(sub: string): string | undefined {
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_EMAIL_CHANGE_KEY);
+    const value = raw
+      ? (JSON.parse(raw) as { sub?: unknown; email?: unknown })
+      : {};
+    return value.sub === sub && typeof value.email === 'string'
+      ? value.email
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writePendingEmail(sub: string, email: string | undefined): void {
+  try {
+    if (email) {
+      window.sessionStorage.setItem(
+        PENDING_EMAIL_CHANGE_KEY,
+        JSON.stringify({ sub, email })
+      );
+    } else {
+      window.sessionStorage.removeItem(PENDING_EMAIL_CHANGE_KEY);
+    }
+  } catch {
+    // Storage blocked: the code step lasts for this page view.
+  }
+}
+
 function EmailSection({ session }: { session: AccountSession }) {
   const { accounts } = useServices();
   const { busy, error, setError, run } = useSubmit();
+  const sub = session.user.sub;
   const [email, setEmail] = useState('');
-  const [pending, setPending] = useState<string>();
+  const [password, setPassword] = useState('');
+  const [pending, setPendingState] = useState(() => readPendingEmail(sub));
   const [code, setCode] = useState('');
   const [info, setInfo] = useState<string>();
+
+  const setPending = (next: string | undefined) => {
+    writePendingEmail(sub, next);
+    setPendingState(next);
+  };
+
+  /** Sends a code to `next`; the password is cleared whatever happens. */
+  const sendCode = (next: string, resend: boolean) => {
+    const currentPassword = password;
+    void run(async () => {
+      try {
+        const delivery = await changeEmail(accounts, next, currentPassword);
+        setPending(next);
+        setCode('');
+        setInfo(
+          resend
+            ? `We sent a new code to ${delivery.destination ?? next}.`
+            : `We sent a 6-digit code to ${delivery.destination ?? next}. Until you enter it, keep logging in with ${session.user.email ?? 'your current email'}.`
+        );
+      } finally {
+        setPassword('');
+      }
+    });
+  };
 
   const request = (event: FormEvent) => {
     event.preventDefault();
@@ -170,14 +236,13 @@ function EmailSection({ session }: { session: AccountSession }) {
       setError('That is already your email address.');
       return;
     }
-    void run(async () => {
-      const delivery = await changeEmail(accounts, next);
-      setPending(next);
-      setCode('');
-      setInfo(
-        `We sent a 6-digit code to ${delivery.destination ?? next}. Until you enter it, keep logging in with ${session.user.email ?? 'your current email'}.`
-      );
-    });
+    sendCode(next, false);
+  };
+
+  const resend = (event: FormEvent) => {
+    event.preventDefault();
+    setInfo(undefined);
+    if (pending) sendCode(pending, true);
   };
 
   const confirm = (event: FormEvent) => {
@@ -206,36 +271,59 @@ function EmailSection({ session }: { session: AccountSession }) {
       }
     >
       {pending ? (
-        <form className="stack-16" onSubmit={confirm}>
-          <Field
-            label={`Code sent to ${pending}`}
-            type="text"
-            name="code"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            pattern="\d{6}"
-            maxLength={6}
-            required
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-          />
-          <Status error={error} info={info} />
-          <div className="row-12 wrap">
-            <SubmitButton busy={busy}>Confirm new email</SubmitButton>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={busy}
-              onClick={() => {
-                setPending(undefined);
-                setInfo(undefined);
-                setError(undefined);
-              }}
-            >
-              Use a different address
-            </button>
-          </div>
-        </form>
+        <div className="stack-16">
+          <form className="stack-16" onSubmit={confirm}>
+            <Field
+              label={`Code sent to ${pending}`}
+              type="text"
+              name="code"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="\d{6}"
+              maxLength={6}
+              required
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+            />
+            <Status error={error} info={info} />
+            <div className="row-12 wrap">
+              <SubmitButton busy={busy}>Confirm new email</SubmitButton>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={busy}
+                onClick={() => {
+                  setPending(undefined);
+                  setPassword('');
+                  setInfo(undefined);
+                  setError(undefined);
+                }}
+              >
+                Use a different address
+              </button>
+            </div>
+          </form>
+          <form
+            className="stack-16"
+            aria-label="Resend the code"
+            onSubmit={resend}
+          >
+            <Field
+              label="Current password, to send a new code"
+              type="password"
+              name="resend-password"
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <div>
+              <button type="submit" className="btn btn-outline" disabled={busy}>
+                Resend code
+              </button>
+            </div>
+          </form>
+        </div>
       ) : (
         <form className="stack-16" onSubmit={request}>
           <Field
@@ -246,6 +334,15 @@ function EmailSection({ session }: { session: AccountSession }) {
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+          />
+          <Field
+            label="Current password"
+            type="password"
+            name="current-password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
           />
           <Status error={error} info={info} />
           <div>
@@ -262,23 +359,26 @@ function deleteError(error: unknown): string {
   return accountError(error);
 }
 
-function DeleteSection({ session }: { session: AccountSession }) {
-  const { accounts } = useServices();
-  const [typed, setTyped] = useState('');
+function DeleteSection() {
+  const { accounts, jobs } = useServices();
+  const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const email = session.user.email ?? '';
-  const matches =
-    email !== '' && typed.trim().toLowerCase() === email.toLowerCase();
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!matches) return;
+    if (!password) return;
+    const currentPassword = password;
+    // Not kept after use, whether or not the deletion works.
+    setPassword('');
     setBusy(true);
     setError(undefined);
     try {
-      await deleteAccount(accounts, typed.trim());
+      await deleteAccount(accounts, currentPassword);
       accounts.forgetDeleted();
+      // The tab's own list would only link to clones that no longer exist.
+      jobs.clear();
+      writePendingEmail('', undefined);
       accounts.setNotice('Your account was deleted.');
       navigate(accountHref('log-in'));
     } catch (caught) {
@@ -302,20 +402,20 @@ function DeleteSection({ session }: { session: AccountSession }) {
           </span>
         </p>
         <Field
-          label={`Type ${email} to confirm`}
-          type="email"
-          name="confirm-email"
-          autoComplete="off"
+          label="Current password, to confirm"
+          type="password"
+          name="delete-password"
+          autoComplete="current-password"
           required
-          value={typed}
-          onChange={(e) => setTyped(e.target.value)}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
         />
         <Status error={error} />
         <div>
           <button
             type="submit"
             className="btn btn-danger btn-lg"
-            disabled={!matches || busy}
+            disabled={!password || busy}
             aria-busy={busy}
           >
             {busy && <span className="spinner" aria-hidden="true" />}
@@ -349,7 +449,7 @@ export function SettingsPage() {
         <div key={session.user.sub} className="stack-16">
           <NameSection session={session} />
           <EmailSection session={session} />
-          <DeleteSection session={session} />
+          <DeleteSection />
         </div>
       ) : (
         <p className="small muted">

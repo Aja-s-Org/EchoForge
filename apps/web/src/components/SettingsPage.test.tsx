@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { ACCOUNT_KEY, AccountService } from '../api/accounts';
@@ -146,7 +146,9 @@ describe('SettingsPage (#116)', () => {
     await user.click(screen.getByRole('button', { name: 'Save name' }));
 
     expect(await screen.findByText('Display name saved.')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Countess' })).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: 'Countess, Settings' })
+    ).toBeTruthy();
     expect(
       calls.find((call) => call.url === '/api/account/profile')?.body
     ).toEqual({ name: 'Countess' });
@@ -164,12 +166,16 @@ describe('SettingsPage (#116)', () => {
     });
 
     await user.type(screen.getByLabelText('New email'), 'new@example.com');
+    await user.type(screen.getByLabelText('Current password'), 'Passw0rd!');
     await user.click(screen.getByRole('button', { name: 'Send code' }));
 
     expect(
       await screen.findByText(/keep logging in with ada@example.com/)
     ).toBeTruthy();
     expect(accounts.getSnapshot()?.user.email).toBe('ada@example.com');
+    expect(
+      calls.find((call) => call.url === '/api/account/email')?.body
+    ).toEqual({ email: 'new@example.com', currentPassword: 'Passw0rd!' });
 
     await user.type(
       screen.getByLabelText('Code sent to new@example.com'),
@@ -202,6 +208,7 @@ describe('SettingsPage (#116)', () => {
     });
 
     await user.type(screen.getByLabelText('New email'), 'new@example.com');
+    await user.type(screen.getByLabelText('Current password'), 'Passw0rd!');
     await user.click(screen.getByRole('button', { name: 'Send code' }));
     await user.type(
       await screen.findByLabelText('Code sent to new@example.com'),
@@ -214,8 +221,87 @@ describe('SettingsPage (#116)', () => {
     );
   });
 
-  it('deletes the account after the email is typed, then logs out', async () => {
+  it('asks for the password again when a wrong one is refused, and clears it', async () => {
     const user = userEvent.setup();
+    const { calls } = setup((url) => {
+      if (url === '/api/account/email') {
+        return json(403, {
+          message: 'That password is not right.',
+          code: 'IncorrectPassword',
+        });
+      }
+      return undefined;
+    });
+
+    await user.type(screen.getByLabelText('New email'), 'new@example.com');
+    await user.type(screen.getByLabelText('Current password'), 'wrong');
+    await user.click(screen.getByRole('button', { name: 'Send code' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'That password is not right.'
+    );
+    expect(
+      (screen.getByLabelText('Current password') as HTMLInputElement).value
+    ).toBe('');
+    // A 403 is not a refused login: no refresh, no retry.
+    expect(calls.map((call) => call.url)).toEqual(['/api/account/email']);
+  });
+
+  it('keeps the code step across a reload and can resend the code', async () => {
+    const user = userEvent.setup();
+    const routes = (url: string) =>
+      url === '/api/account/email'
+        ? json(200, { destination: 'n***@e***' })
+        : undefined;
+    const first = setup(routes);
+
+    await user.type(screen.getByLabelText('New email'), 'new@example.com');
+    await user.type(screen.getByLabelText('Current password'), 'Passw0rd!');
+    await user.click(screen.getByRole('button', { name: 'Send code' }));
+    await screen.findByLabelText('Code sent to new@example.com');
+
+    // A reload: a fresh page in the same tab.
+    cleanup();
+    first.accounts.dispose();
+    const { calls } = setup(routes);
+
+    expect(screen.getByLabelText('Code sent to new@example.com')).toBeTruthy();
+    await user.type(
+      screen.getByLabelText('Current password, to send a new code'),
+      'Passw0rd!'
+    );
+    await user.click(screen.getByRole('button', { name: 'Resend code' }));
+
+    expect(
+      await screen.findByText('We sent a new code to n***@e***.')
+    ).toBeTruthy();
+    expect(
+      calls.find((call) => call.url === '/api/account/email')?.body
+    ).toEqual({ email: 'new@example.com', currentPassword: 'Passw0rd!' });
+    expect(
+      (
+        screen.getByLabelText(
+          'Current password, to send a new code'
+        ) as HTMLInputElement
+      ).value
+    ).toBe('');
+  });
+
+  it('deletes the account with the current password, then logs out and forgets the tab’s clones', async () => {
+    const user = userEvent.setup();
+    window.sessionStorage.setItem(
+      'echoforge.jobs',
+      JSON.stringify([
+        {
+          jobId: 'a'.repeat(32),
+          title: 'Hello',
+          voice: 'me.wav',
+          script: 'Hello',
+          language: 'en',
+          createdAt: new Date().toISOString(),
+        },
+      ])
+    );
     const { calls, accounts } = setup((url, method) => {
       if (url === '/api/account' && method === 'DELETE') return json(204);
       return undefined;
@@ -226,26 +312,23 @@ describe('SettingsPage (#116)', () => {
     });
     expect((button as HTMLButtonElement).disabled).toBe(true);
     await user.type(
-      screen.getByLabelText('Type ada@example.com to confirm'),
-      'eve@example.com'
-    );
-    expect((button as HTMLButtonElement).disabled).toBe(true);
-    await user.clear(screen.getByLabelText('Type ada@example.com to confirm'));
-    await user.type(
-      screen.getByLabelText('Type ada@example.com to confirm'),
-      'ADA@example.com'
+      screen.getByLabelText('Current password, to confirm'),
+      'Passw0rd!'
     );
     await user.click(button);
 
     await waitFor(() => expect(window.location.hash).toBe('#/log-in'));
     expect(accounts.getSnapshot()).toBeUndefined();
     expect(window.localStorage.getItem(ACCOUNT_KEY)).toBeNull();
+    expect(
+      JSON.parse(window.sessionStorage.getItem('echoforge.jobs') ?? '[]')
+    ).toEqual([]);
     expect(await screen.findByText('Your account was deleted.')).toBeTruthy();
     expect(calls.find((call) => call.url === '/api/account')).toMatchObject({
       method: 'DELETE',
       auth: 'Bearer h.p.s',
       access: 'a.c.c',
-      body: { confirmEmail: 'ADA@example.com' },
+      body: { currentPassword: 'Passw0rd!' },
     });
   });
 
@@ -262,8 +345,8 @@ describe('SettingsPage (#116)', () => {
     });
 
     await user.type(
-      screen.getByLabelText('Type ada@example.com to confirm'),
-      'ada@example.com'
+      screen.getByLabelText('Current password, to confirm'),
+      'Passw0rd!'
     );
     await user.click(
       screen.getByRole('button', { name: 'Delete my account permanently' })
@@ -272,6 +355,14 @@ describe('SettingsPage (#116)', () => {
     expect((await screen.findByRole('alert')).textContent).toContain(
       'A clone is still running'
     );
+    // The password is not kept after use.
+    expect(
+      (
+        screen.getByLabelText(
+          'Current password, to confirm'
+        ) as HTMLInputElement
+      ).value
+    ).toBe('');
     expect(accounts.getSnapshot()?.user.sub).toBe('sub-1');
     expect(window.location.hash).toBe('#/settings');
   });

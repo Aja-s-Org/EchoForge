@@ -22,13 +22,15 @@ export function updateProfile(
   });
 }
 
+/** Sends a code to `email`; needs the current password (#116). */
 export function changeEmail(
   accounts: AccountService,
-  email: string
+  email: string,
+  currentPassword: string
 ): Promise<CodeDelivery> {
   return accounts.request<CodeDelivery>(
     '/account/email',
-    json('POST', { email }),
+    json('POST', { email, currentPassword }),
     {
       withAccessToken: true,
     }
@@ -46,11 +48,14 @@ export function verifyEmail(
   );
 }
 
+/** Deletes the account for good; needs the current password (#116). */
 export function deleteAccount(
   accounts: AccountService,
-  confirmEmail: string
+  currentPassword: string
 ): Promise<void> {
-  return accounts.request<void>('/account', json('DELETE', { confirmEmail }), {
-    withAccessToken: true,
-  });
+  return accounts.request<void>(
+    '/account',
+    json('DELETE', { currentPassword }),
+    { withAccessToken: true }
+  );
 }
