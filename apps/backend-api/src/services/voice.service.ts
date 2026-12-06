@@ -2,6 +2,7 @@ import {
   Inject,
   Optional,
   BadRequestException,
+  GoneException,
   Injectable,
   Logger,
   NotFoundException,
@@ -12,6 +13,7 @@ import {
 import {
   getVoiceSampleMaxBytes,
   isAllowedAudioContentType,
+  isResultAudioExpired,
 } from '../config/voice-constants';
 import { routeClone } from '../config/clone-estimate';
 import { splitText } from '../config/text-split';
@@ -91,10 +93,17 @@ export class VoiceService {
     private readonly launcher?: VoiceJobLauncher,
   ) {}
 
+  /**
+   * `ownerSub` is the logged-in account starting the clone from the web app
+   * (#118). It is only recorded alongside a web session: the tab's limits
+   * still apply, and the job then keeps its record for 30 days in the
+   * account's history. API-key clones never get an owner.
+   */
   async cloneVoice(
     request: CloneVoiceRequest,
     clientIp?: string,
     webSessionId?: string,
+    ownerSub?: string,
   ): Promise<CloneVoiceResponse> {
     if (webSessionId) {
       const expectedPrefix = `uploads/${webSessionId}/`;
@@ -195,6 +204,7 @@ export class VoiceService {
       status: 'queued' as const,
       estimatedTime: route.estimatedSeconds,
       ...(webSessionId ? { webSessionId } : {}),
+      ...(webSessionId && ownerSub ? { ownerSub } : {}),
       ...(route.backend === 'gpu' ? { backend: 'gpu' as const } : {}),
       ...(partTexts && partTexts.length > 1 ? { partTexts } : {}),
       ...(cpuFallbackRoute
@@ -267,7 +277,10 @@ export class VoiceService {
     }
 
     let download: ResultDownload | undefined;
-    if (job.status === 'completed' && job.outputFile) {
+    // An owned job's record outlives its audio (#118): stop handing out links
+    // once the 24-hour result window has passed.
+    const audioExpired = Boolean(job.ownerSub) && isResultAudioExpired(job);
+    if (job.status === 'completed' && job.outputFile && !audioExpired) {
       try {
         download = await this.storageService.getDownloadUrl(job.outputFile, job.id);
       } catch (error) {
@@ -306,6 +319,9 @@ export class VoiceService {
 
     if (job.status !== 'completed' || !job.outputFile) {
       throw new Error(`Job not completed or no output available: ${jobId}`);
+    }
+    if (job.ownerSub && isResultAudioExpired(job)) {
+      throw new GoneException('The audio for this clone has expired');
     }
 
     try {

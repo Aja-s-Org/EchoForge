@@ -10,8 +10,12 @@ import {
   waitUntilTableNotExists,
   type AttributeValue,
 } from '@aws-sdk/client-dynamodb';
-import { DynamoDBJobStore } from './dynamodb-job-store';
-import { VOICE_JOB_TTL_MS } from './job-store';
+import { DynamoDBJobStore, OWNER_INDEX } from './dynamodb-job-store';
+import {
+  InvalidCursorError,
+  OWNED_VOICE_JOB_TTL_MS,
+  VOICE_JOB_TTL_MS,
+} from './job-store';
 
 // DynamoDB Local signs requests but ignores the credentials. Setting them here
 // keeps the contract suite self-contained on a clean developer machine.
@@ -56,6 +60,8 @@ async function recreateTables(): Promise<void> {
         { AttributeName: '_heartbeatAtEpoch', AttributeType: 'N' },
         { AttributeName: '_leaseUntilEpoch', AttributeType: 'N' },
         { AttributeName: '_queuedAtEpoch', AttributeType: 'N' },
+        { AttributeName: 'ownerSub', AttributeType: 'S' },
+        { AttributeName: 'createdAt', AttributeType: 'S' },
       ],
       KeySchema: [{ AttributeName: 'id', KeyType: 'HASH' }],
       GlobalSecondaryIndexes: [
@@ -90,6 +96,15 @@ async function recreateTables(): Promise<void> {
           KeySchema: [
             { AttributeName: 'status', KeyType: 'HASH' },
             { AttributeName: '_queuedAtEpoch', KeyType: 'RANGE' },
+          ],
+          Projection: { ProjectionType: 'ALL' },
+        },
+        // Mirrors infrastructure/aws/dynamodb.tf (#118).
+        {
+          IndexName: OWNER_INDEX,
+          KeySchema: [
+            { AttributeName: 'ownerSub', KeyType: 'HASH' },
+            { AttributeName: 'createdAt', KeyType: 'RANGE' },
           ],
           Projection: { ProjectionType: 'ALL' },
         },
@@ -504,6 +519,95 @@ describe.skipIf(!endpoint)('DynamoDBJobStore (DynamoDB Local)', () => {
     expect(
       (await store.list({ status: 'queued' })).map((job) => job.id)
     ).toHaveLength(created.length);
+  });
+
+  describe('clone history (#118)', () => {
+    const webSessionId = 'a'.repeat(32);
+    const limits = {
+      maxActiveJobs: 100,
+      maxClonesPerHour: 100,
+      clonesSince: new Date(Date.now() - 60 * 60 * 1000),
+    };
+
+    async function owned(store: DynamoDBJobStore, ownerSub: string, at: Date) {
+      const result = await store.createWebSessionJob({
+        ...newJob,
+        ...limits,
+        webSessionId,
+        ownerSub,
+        now: at,
+      });
+      if (result.outcome !== 'created') throw new Error(result.outcome);
+      return result.job;
+    }
+
+    it('gives owned jobs a 30-day record and anonymous jobs one day', async () => {
+      const store = makeStore();
+      const mine = await owned(store, 'sub-a', new Date());
+      const anonymous = await store.create(newJob);
+
+      const ownedAge =
+        (await store.get(mine.id))!.expiresAt.getTime() - mine.createdAt.getTime();
+      expect(ownedAge).toBeGreaterThanOrEqual(OWNED_VOICE_JOB_TTL_MS - 1_000);
+      expect(ownedAge).toBeLessThanOrEqual(OWNED_VOICE_JOB_TTL_MS);
+      const anonymousAge =
+        (await store.get(anonymous.id))!.expiresAt.getTime() -
+        anonymous.createdAt.getTime();
+      expect(anonymousAge).toBeLessThanOrEqual(VOICE_JOB_TTL_MS);
+    });
+
+    it('pages one owner through the index, newest first, and leaves others out', async () => {
+      const store = makeStore();
+      const base = Date.now() - 10 * 60 * 1000;
+      const mine = [];
+      for (let i = 0; i < 5; i += 1) {
+        mine.push(await owned(store, 'sub-a', new Date(base + i * 1000)));
+      }
+      await owned(store, 'sub-b', new Date(base + 500));
+      await store.create(newJob);
+
+      const first = await store.listOwnerJobs('sub-a', { limit: 2 });
+      expect(first.jobs.map((job) => job.id)).toEqual([mine[4]!.id, mine[3]!.id]);
+      expect(first.nextCursor).toBeDefined();
+
+      const second = await store.listOwnerJobs('sub-a', {
+        limit: 2,
+        cursor: first.nextCursor,
+      });
+      expect(second.jobs.map((job) => job.id)).toEqual([mine[2]!.id, mine[1]!.id]);
+
+      const third = await store.listOwnerJobs('sub-a', {
+        limit: 2,
+        cursor: second.nextCursor,
+      });
+      expect(third.jobs.map((job) => job.id)).toEqual([mine[0]!.id]);
+      expect(third.nextCursor).toBeUndefined();
+
+      // Another owner's cursor never reaches DynamoDB.
+      await expect(
+        store.listOwnerJobs('sub-b', { limit: 2, cursor: first.nextCursor })
+      ).rejects.toBeInstanceOf(InvalidCursorError);
+    });
+
+    it('drops expired owned jobs that TTL has not removed yet', async () => {
+      const store = makeStore();
+      const job = await owned(store, 'sub-a', new Date());
+      await store.update(job.id, { expiresAt: new Date(Date.now() - 1_000) });
+
+      expect((await store.listOwnerJobs('sub-a', { limit: 10 })).jobs).toEqual([]);
+    });
+
+    it('deletes only the owner’s finished jobs', async () => {
+      const store = makeStore();
+      const job = await owned(store, 'sub-a', new Date());
+
+      expect(await store.deleteOwnedJob(job.id, 'sub-a')).toBe('active');
+      await store.update(job.id, { status: 'completed' });
+      expect(await store.deleteOwnedJob(job.id, 'sub-b')).toBe('not-found');
+      expect(await store.deleteOwnedJob(job.id, 'sub-a')).toBe('deleted');
+      expect(await store.get(job.id)).toBeNull();
+      expect(await store.deleteOwnedJob(job.id, 'sub-a')).toBe('not-found');
+    });
   });
 
   it('finds sweep candidates, repairs them and frees terminal slots', async () => {

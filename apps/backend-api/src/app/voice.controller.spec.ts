@@ -75,6 +75,38 @@ describe('VoiceController', () => {
       expect(result).toEqual(mockResponse);
     });
 
+    it('passes the logged-in owner along with the web session (#118)', async () => {
+      vi.mocked(voiceService.cloneVoice).mockResolvedValue({ jobId: 'j', status: 'queued' });
+      const body = {
+        voiceSampleFile: `uploads/${'a'.repeat(32)}/1-audio.wav`,
+        transcription: 'Hello',
+        language: 'en',
+        speed: 1.0,
+      };
+      const base = { ip: '127.0.0.1', headers: {}, connection: { remoteAddress: '127.0.0.1' } };
+
+      await voiceController.cloneVoice(body, {
+        ...base,
+        user: { id: 'web_a', webSessionId: 'a'.repeat(32), account: { sub: 'sub-ada' } },
+      } as any);
+      expect(voiceService.cloneVoice).toHaveBeenLastCalledWith(
+        expect.anything(),
+        '127.0.0.1',
+        'a'.repeat(32),
+        'sub-ada',
+      );
+
+      await voiceController.cloneVoice(body, {
+        ...base,
+        user: { id: 'web_a', webSessionId: 'a'.repeat(32) },
+      } as any);
+      expect(voiceService.cloneVoice).toHaveBeenLastCalledWith(
+        expect.anything(),
+        '127.0.0.1',
+        'a'.repeat(32),
+      );
+    });
+
     it('does not include request text in error context', async () => {
       const mockRequest = {
         voiceSampleFile: 'uploads/1234567890-audio.wav',

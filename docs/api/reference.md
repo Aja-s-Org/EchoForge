@@ -12,8 +12,10 @@ Every public route, grouped by what it's for. Paths are relative to `/api`. For 
 | [`GET /voice/results/{jobId}`](#get-voice-results-jobid) | API key or web token |
 | [`POST /voice/clone-with-upload`](#post-voice-clone-with-upload) | API key |
 | [`POST /voice/process`](#post-voice-process) | None (legacy) |
+| [`GET /voice/history`](./history#get-voice-history) | Account ID token |
+| [`DELETE /voice/history/{jobId}`](./history#delete-voice-history-jobid) | Account ID token |
 
-Admin and internal routes are on [their own page](./admin).
+Admin and internal routes are on [their own page](./admin). The account routes (`/auth/*`) are described in [Accounts](./accounts).
 
 ## Web sessions
 
@@ -75,11 +77,13 @@ Queues a clone from an uploaded sample. [Details](./clone-a-voice#_3-queue-the-c
 | `speed` | number | no | `0.5` to `2.0`, default `1.0` |
 | `sampleTranscript` | string | no | Ignored for samples longer than about 12 seconds |
 
+With a web token, an optional `X-Account-Token: <Cognito ID token>` header saves the clone to that account's [history](./history) and keeps its record for 30 days. API-key requests ignore the header.
+
 | Status | When |
 |---|---|
 | `202` | `{ jobId, status: "queued", estimatedTime }` |
 | `400` | Invalid body, or text too long to clone in time |
-| `401` | No valid credential |
+| `401` | No valid credential, or an `X-Account-Token` that is not a valid ID token (`code: "AccountTokenInvalid"`) |
 | `404` | Web token, and the sample belongs to another session |
 | `413` | Sample over `VOICE_SAMPLE_MAX_BYTES` |
 | `422` | Sample missing, empty, or the wrong stored type |
@@ -107,6 +111,7 @@ Returns a fresh signed download link. [Details](./clone-a-voice#_5-download-the-
 | `400` | The job hasn't completed |
 | `401` | No valid credential |
 | `404` | No such job, or (web token) another session's job |
+| `410` | A logged-in user's clone whose audio is past its 24 hours ([history](./history#retention)) |
 | `503` | Signing temporarily unavailable |
 
 ### POST /voice/clone-with-upload

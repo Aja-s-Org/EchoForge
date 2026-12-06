@@ -1,7 +1,11 @@
 import { Firestore } from '@google-cloud/firestore';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FirestoreJobStore } from './firestore-job-store';
-import { VOICE_JOB_TTL_MS, VoiceJob } from './job-store';
+import {
+  OwnerHistoryUnsupportedError,
+  VOICE_JOB_TTL_MS,
+  VoiceJob,
+} from './job-store';
 
 const COLLECTION = 'voice-jobs-test';
 const emulatorHost = process.env['FIRESTORE_EMULATOR_HOST'];
@@ -357,5 +361,19 @@ describe.skipIf(!emulatorHost)('FirestoreJobStore (emulator)', () => {
     ).toBeInstanceOf(Date);
 
     expect(await store.releaseTerminalSlots()).toBe(1);
+  });
+});
+
+describe('FirestoreJobStore clone history (#118)', () => {
+  // No emulator needed: the store refuses before touching Firestore.
+  const store = new FirestoreJobStore({} as Firestore);
+
+  it('says plainly that owner queries are AWS only', async () => {
+    await expect(
+      store.listOwnerJobs('sub-a', { limit: 10 })
+    ).rejects.toBeInstanceOf(OwnerHistoryUnsupportedError);
+    await expect(
+      store.deleteOwnedJob('a'.repeat(32), 'sub-a')
+    ).rejects.toBeInstanceOf(OwnerHistoryUnsupportedError);
   });
 });

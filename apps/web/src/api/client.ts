@@ -22,7 +22,24 @@ export interface ApiClientOptions {
   fetch?: Fetch;
   /** Cloudflare Turnstile token, once #62 turns the check on. */
   turnstileToken?: () => Promise<string | undefined>;
+  /**
+   * The logged-in user's Cognito ID token, if any (#118). Sent with clones
+   * as `X-Account-Token` so they land in the account's history; the tab's
+   * web session stays in `Authorization` and keeps its limits.
+   */
+  accountToken?: () => Promise<string | undefined>;
+  /**
+   * A new ID token after the API refused `refused` (#118). Fails, rather
+   * than returning nothing, when the login can't be renewed, so a logged-in
+   * user's clone never goes ahead anonymously.
+   */
+  refreshAccountToken?: (refused: string) => Promise<string>;
 }
+
+/** Header carrying the account's ID token on POST /voice/clone (#118). */
+export const ACCOUNT_TOKEN_HEADER = 'X-Account-Token';
+/** The API's error code when it refuses that token. */
+export const ACCOUNT_TOKEN_INVALID = 'AccountTokenInvalid';
 
 /**
  * Talks to the EchoForge API with this tab's web-session token (#58). The
@@ -33,6 +50,8 @@ export class ApiClient {
   private readonly basePath: string;
   private readonly fetchImpl: Fetch;
   private readonly turnstileToken?: () => Promise<string | undefined>;
+  private readonly accountToken?: () => Promise<string | undefined>;
+  private readonly refreshAccountToken?: (refused: string) => Promise<string>;
   private session: WebSession | undefined;
   private pending: Promise<WebSession> | undefined;
 
@@ -40,6 +59,8 @@ export class ApiClient {
     this.basePath = options.basePath ?? '/api';
     this.fetchImpl = options.fetch ?? ((...args) => window.fetch(...args));
     this.turnstileToken = options.turnstileToken;
+    this.accountToken = options.accountToken;
+    this.refreshAccountToken = options.refreshAccountToken;
     this.session = loadSession();
   }
 
@@ -50,11 +71,38 @@ export class ApiClient {
     });
   }
 
-  clone(request: CloneRequest): Promise<CloneAccepted> {
-    return this.authed<CloneAccepted>('/voice/clone', {
-      method: 'POST',
-      body: JSON.stringify(request),
-    });
+  /**
+   * Starts a clone; a logged-in user's clone is saved to their history. If
+   * the API refuses the ID token (`AccountTokenInvalid`), the login is
+   * refreshed once and the clone retried once. When the login can't be
+   * renewed the clone stops with that error instead of going ahead
+   * anonymously.
+   */
+  async clone(request: CloneRequest): Promise<CloneAccepted> {
+    const send = (idToken: string | undefined) =>
+      this.authed<CloneAccepted>('/voice/clone', {
+        method: 'POST',
+        body: JSON.stringify(request),
+        ...(idToken ? { headers: { [ACCOUNT_TOKEN_HEADER]: idToken } } : {}),
+      });
+
+    const idToken = await this.accountToken?.();
+    try {
+      return await send(idToken);
+    } catch (error) {
+      if (
+        !idToken ||
+        !this.refreshAccountToken ||
+        !(error instanceof ApiError) ||
+        error.status !== 401 ||
+        error.code !== ACCOUNT_TOKEN_INVALID
+      ) {
+        throw error;
+      }
+      // The guard refuses the token before a job exists, so retrying cannot
+      // start the clone twice.
+      return send(await this.refreshAccountToken(idToken));
+    }
   }
 
   jobStatus(jobId: string): Promise<JobStatusResponse> {
@@ -149,6 +197,9 @@ export class ApiClient {
       return await send(token);
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401) throw error;
+      // The account's ID token was refused, not the web session: renewing the
+      // tab session would not help. clone() refreshes the login instead.
+      if (error.code === ACCOUNT_TOKEN_INVALID) throw error;
       // The token was rejected early (clock skew, server restart with a new
       // key): renew once and retry.
       if (this.session?.token === token) {

@@ -19,6 +19,14 @@
 
 Outputs: `cognito_user_pool_id` and `cognito_web_client_id`. The client secret is not an output.
 
+## Clone history
+
+[Clone history](/api/history) adds one global secondary index to the jobs table, `ownerSub-createdAt-index` (partition key `ownerSub`, sort key `createdAt`, projection `ALL`), and the two attribute definitions it needs. On the on-demand table this is an in-place `UpdateTable`: the plan shows `aws_dynamodb_table.voice_jobs` as **update in-place**, never as a replacement. If a plan ever says `must be replaced`, stop: replacing the table would drop every job record.
+
+DynamoDB builds the index in the background after the apply (minutes for a table this size); until it is `ACTIVE`, `GET /api/voice/history` fails. Only jobs with an `ownerSub` enter the index, so anonymous clones add nothing to it. Owned records live 30 days instead of one; at a few hundred bytes to a few KB each, the extra storage is negligible. The API role already has `dynamodb:Query` on `index/*`, and the deploy role's PowerUserAccess covers the table change.
+
+Deleting a clone from the history removes its result files, so the API's `echoforge-storage-api` policy grants `s3:DeleteObject` on the samples bucket's `voice_results/*` (the final audio and the split-clone parts) and nothing else. The API does not delete uploaded voice samples; the bucket's one-day lifecycle rule removes them. Without this permission, deleting any completed clone returns `503`.
+
 ## Checking a deploy
 
 After a release, on the deployed site:
@@ -26,5 +34,7 @@ After a release, on the deployed site:
 1. Sign up with a real address, receive the code, confirm, log in and log out.
 2. Use **Forgot your password?** and reset it with the emailed code.
 3. Optionally confirm a request without a Turnstile token is refused: `POST /api/auth/log-in` with only `email` and `password` returns `403`.
+4. While logged in, start a clone, then open **History**: the clone is listed, its download works once it finishes, and **Delete** removes it. Log out and open `#/history`: you are sent to log in.
+5. Start a clone while logged out and check it does not appear in anyone's history.
 
 Users can be listed, disabled or deleted in the Cognito console, or with `aws cognito-idp admin-*` commands.

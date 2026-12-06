@@ -1,0 +1,196 @@
+import 'reflect-metadata';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
+import { INestApplication, Module } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import type { AddressInfo } from 'node:net';
+import { VoiceController } from './voice.controller';
+import { ACCOUNT_TOKEN_INVALID_CODE } from '../auth/account-token.guard';
+import {
+  ACCOUNT_TOKEN_VERIFIER,
+  AccountClaims,
+  AccountTokenVerifier,
+} from '../auth/cognito-token-verifier';
+import { WebApiKeyGuard } from '../auth/web-api-key.guard';
+import { WebSessionService } from '../auth/web-session.service';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store';
+import { InMemoryCloneJobQueue } from '../jobs/job-queue';
+import { JobQueueService } from '../jobs/job-queue.service';
+import { DatabaseService } from '../services/database.service';
+import { ErrorHandlerService } from '../services/error-handler.service';
+import { MetricsService } from '../services/metrics.service';
+import { StorageService } from '../services/storage.service';
+import { VoiceService } from '../services/voice.service';
+
+const VALID_ID_TOKEN = 'header.payload.valid';
+const CLAIMS: AccountClaims = {
+  sub: 'sub-ada',
+  username: 'sub-ada',
+  email: 'ada@example.com',
+  groups: [],
+};
+
+/**
+ * POST /voice/clone over real HTTP (#118): WebApiKeyGuard, then
+ * AccountTokenGuard, then the controller and VoiceService with an in-memory
+ * store. Only the Cognito signature check is faked (CognitoIdTokenVerifier
+ * has its own tests) and storage, which is never reached over the network.
+ *
+ * Vitest compiles with esbuild, which does not emit decorator metadata, so
+ * the constructor types Nest would read from it are declared here.
+ */
+Reflect.defineMetadata(
+  'design:paramtypes',
+  [VoiceService, ErrorHandlerService, StorageService],
+  VoiceController
+);
+Reflect.defineMetadata(
+  'design:paramtypes',
+  [WebSessionService],
+  WebApiKeyGuard
+);
+
+describe('POST /voice/clone with an account token (HTTP, #118)', () => {
+  let app: INestApplication;
+  let baseUrl: string;
+  let store: InMemoryJobStore;
+  let sessions: WebSessionService;
+  let verifier: AccountTokenVerifier & { verify: ReturnType<typeof vi.fn> };
+
+  beforeAll(async () => {
+    vi.stubEnv('WEB_SESSION_SIGNING_KEY', 'w'.repeat(64));
+    vi.stubEnv('TURNSTILE_SECRET_KEY', '');
+    vi.stubEnv('WEB_SESSION_REQUIRE_TURNSTILE', '');
+    vi.stubEnv('WEB_SESSION_MAX_ACTIVE_JOBS', '10');
+    vi.stubEnv('WEB_SESSION_MAX_CLONES_PER_HOUR', '10');
+
+    store = new InMemoryJobStore();
+    const database = new DatabaseService(store);
+    const metrics = new MetricsService(database);
+    const storage = {
+      getObjectMetadata: vi.fn(async () => ({
+        size: 1024,
+        contentType: 'audio/wav',
+      })),
+    } as unknown as StorageService;
+    sessions = new WebSessionService(database);
+    verifier = {
+      enabled: true,
+      verify: vi.fn(async (token: string) =>
+        token === VALID_ID_TOKEN ? CLAIMS : null
+      ),
+    };
+
+    @Module({
+      controllers: [VoiceController],
+      providers: [
+        { provide: WebSessionService, useValue: sessions },
+        { provide: ACCOUNT_TOKEN_VERIFIER, useValue: verifier },
+        {
+          provide: VoiceService,
+          useValue: new VoiceService(
+            storage,
+            database,
+            metrics,
+            new JobQueueService(new InMemoryCloneJobQueue(), store)
+          ),
+        },
+        {
+          provide: ErrorHandlerService,
+          useValue: new ErrorHandlerService(database, metrics),
+        },
+        { provide: StorageService, useValue: storage },
+      ],
+    })
+    class CloneRouteModule {}
+
+    app = await NestFactory.create(CloneRouteModule, { logger: false });
+    await app.listen(0, '127.0.0.1');
+    const { port } = app.getHttpServer().address() as AddressInfo;
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    vi.unstubAllEnvs();
+  });
+
+  beforeEach(() => {
+    verifier.verify.mockClear();
+  });
+
+  async function clone(accountToken?: string) {
+    const { token } = await sessions.createSession(undefined, '10.0.0.1');
+    const sid = sessions.verifyToken(token)?.sid;
+    const response = await fetch(`${baseUrl}/voice/clone`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        ...(accountToken === undefined
+          ? {}
+          : { 'X-Account-Token': accountToken }),
+      },
+      body: JSON.stringify({
+        voiceSampleFile: `uploads/${sid}/1234567890-audio.wav`,
+        transcription: 'Hello, this is a test.',
+      }),
+    });
+    return {
+      response,
+      body: (await response.json()) as Record<string, unknown>,
+    };
+  }
+
+  it('refuses a web-session clone with an invalid X-Account-Token with 401', async () => {
+    const before = (await store.list()).length;
+    const { response, body } = await clone('header.payload.forged');
+
+    expect(response.status).toBe(401);
+    expect(body).toMatchObject({ code: ACCOUNT_TOKEN_INVALID_CODE });
+    expect(verifier.verify).toHaveBeenCalledWith('header.payload.forged');
+    // No job was created, so the web app can refresh the login and retry.
+    expect((await store.list()).length).toBe(before);
+  });
+
+  it('records the owner on a web-session clone with a valid X-Account-Token', async () => {
+    const { response, body } = await clone(VALID_ID_TOKEN);
+
+    expect(response.status).toBe(202);
+    const job = await store.get(String(body['jobId']));
+    expect(job?.ownerSub).toBe('sub-ada');
+    expect(job?.webSessionId).toMatch(/^[a-f0-9]{32}$/);
+  });
+
+  it('keeps a web-session clone without the header anonymous', async () => {
+    const { response, body } = await clone();
+
+    expect(response.status).toBe(202);
+    expect((await store.get(String(body['jobId'])))?.ownerSub).toBeUndefined();
+    expect(verifier.verify).not.toHaveBeenCalled();
+  });
+
+  it('refuses a clone without a web session or API key before reading the account token', async () => {
+    const response = await fetch(`${baseUrl}/voice/clone`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Account-Token': VALID_ID_TOKEN,
+      },
+      body: JSON.stringify({
+        voiceSampleFile: 'uploads/x/1-a.wav',
+        transcription: 'hi',
+      }),
+    });
+
+    expect(response.status).toBe(401);
+    expect(verifier.verify).not.toHaveBeenCalled();
+  });
+});

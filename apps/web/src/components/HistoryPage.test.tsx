@@ -1,0 +1,259 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { ACCOUNT_KEY, AccountService } from '../api/accounts';
+import { ApiClient } from '../api/client';
+import type { HistoryEntry } from '../api/history';
+import { App } from '../App';
+import { AppContext } from '../state/AppContext';
+import { JobStore } from '../state/jobStore';
+
+function json(status: number, body?: unknown) {
+  return body === undefined
+    ? new Response(null, { status })
+    : new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+}
+
+const SESSION = {
+  idToken: 'h.p.s',
+  refreshToken: 'refresh-1',
+  expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+  user: { sub: 'sub-1', username: 'sub-1', email: 'ada@example.com', name: 'Ada' },
+};
+
+function entry(overrides: Partial<HistoryEntry>): HistoryEntry {
+  return {
+    jobId: 'a'.repeat(32),
+    createdAt: '2026-12-05T10:00:00.000Z',
+    status: 'completed',
+    textLength: 42,
+    firstLine: 'Hello from the archive',
+    backend: 'cpu',
+    audioExpired: false,
+    ...overrides,
+  };
+}
+
+type Call = { url: string; method: string; auth: string | null };
+
+function setup(
+  routes: (url: string, method: string) => Response | undefined,
+  stored: unknown = SESSION
+) {
+  if (stored) window.localStorage.setItem(ACCOUNT_KEY, JSON.stringify(stored));
+  window.location.hash = '#/history';
+  const calls: Call[] = [];
+  const fetch = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const url = String(input);
+    const method = init.method ?? 'GET';
+    calls.push({ url, method, auth: new Headers(init.headers).get('Authorization') });
+    return routes(url, method) ?? json(404, { message: 'not found' });
+  });
+  const services = {
+    api: new ApiClient({ fetch }),
+    jobs: new JobStore(),
+    accounts: new AccountService({ fetch }),
+  };
+  render(
+    <AppContext.Provider value={services}>
+      <App />
+    </AppContext.Provider>
+  );
+  return { calls, services, user: userEvent.setup() };
+}
+
+describe('history page (#118)', () => {
+  it('sends logged-out visitors to log in', async () => {
+    setup(() => undefined, null);
+
+    await waitFor(() => expect(window.location.hash).toBe('#/log-in'));
+    expect(await screen.findByText('Log in to see your clone history.')).toBeTruthy();
+  });
+
+  it('links to the history from the header when logged in', async () => {
+    setup(() => json(200, { entries: [] }));
+    const link = screen.getByRole('link', { name: 'History' });
+    expect(link.getAttribute('href')).toBe('#/history');
+    // Let the history load finish inside the test, so its state updates are
+    // wrapped in act().
+    expect(await screen.findByText('No clones yet')).toBeTruthy();
+  });
+
+  it('lists clones newest first with status, text, backend and audio state', async () => {
+    const { calls } = setup((url) =>
+      url.startsWith('/api/voice/history?')
+        ? json(200, {
+            entries: [
+              entry({
+                jobId: 'a'.repeat(32),
+                firstLine: 'Ready one',
+                backend: 'gpu',
+                textLength: 1234,
+                downloadUrl: 'https://signed.example/a.wav',
+              }),
+              entry({ jobId: 'b'.repeat(32), firstLine: 'Old one', audioExpired: true }),
+              entry({
+                jobId: 'c'.repeat(32),
+                firstLine: 'Broken one',
+                status: 'failed',
+                error: 'ValueError: The voice sample is silent',
+              }),
+              entry({ jobId: 'd'.repeat(32), firstLine: 'Busy one', status: 'generating' }),
+            ],
+          })
+        : undefined
+    );
+
+    const list = await screen.findByRole('list', { name: 'Clone history' });
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows.map((row) => within(row).getByText(/one”$/).textContent)).toEqual([
+      '“Ready one”',
+      '“Old one”',
+      '“Broken one”',
+      '“Busy one”',
+    ]);
+
+    const row = (index: number) => within(rows[index] as HTMLElement);
+    expect(row(0).getByText(/1,234 characters · GPU/)).toBeTruthy();
+    expect(row(0).getByRole('link', { name: /Download/ }).getAttribute('href')).toBe(
+      'https://signed.example/a.wav'
+    );
+    expect(row(1).getByText('Audio expired')).toBeTruthy();
+    expect(row(1).queryByRole('link', { name: /Download/ })).toBeNull();
+    expect(row(2).getByText('Failed')).toBeTruthy();
+    expect(row(2).getByText('The voice sample is silent')).toBeTruthy();
+    expect(row(3).getByText('In progress')).toBeTruthy();
+    // A running clone cannot be deleted yet.
+    expect(row(3).queryByRole('button', { name: /Delete/ })).toBeNull();
+    // No charge recorded until credits (#115) exist.
+    expect(screen.queryByText(/charged/)).toBeNull();
+
+    expect(calls[0]).toMatchObject({
+      url: '/api/voice/history?limit=20',
+      method: 'GET',
+      auth: 'Bearer h.p.s',
+    });
+  });
+
+  it('pages with the cursor', async () => {
+    const { user, calls } = setup((url) => {
+      if (url === '/api/voice/history?limit=20') {
+        return json(200, { entries: [entry({ firstLine: 'Newest' })], nextCursor: 'next-1' });
+      }
+      if (url === '/api/voice/history?limit=20&cursor=next-1') {
+        return json(200, { entries: [entry({ jobId: 'e'.repeat(32), firstLine: 'Older' })] });
+      }
+      return undefined;
+    });
+
+    await screen.findByText('“Newest”');
+    await user.click(screen.getByRole('button', { name: 'Show older clones' }));
+
+    expect(await screen.findByText('“Older”')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Show older clones' })).toBeNull();
+    expect(calls.map((call) => call.url)).toContain('/api/voice/history?limit=20&cursor=next-1');
+  });
+
+  it('deletes an entry only after confirmation', async () => {
+    const { user, calls } = setup((url, method) => {
+      if (url.startsWith('/api/voice/history?')) {
+        return json(200, { entries: [entry({ firstLine: 'Delete me' })] });
+      }
+      if (method === 'DELETE' && url === `/api/voice/history/${'a'.repeat(32)}`) {
+        return json(204);
+      }
+      return undefined;
+    });
+
+    await user.click(await screen.findByRole('button', { name: 'Delete “Delete me”' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(calls.some((call) => call.method === 'DELETE')).toBe(false);
+
+    await user.click(screen.getByRole('button', { name: 'Delete “Delete me”' }));
+    await user.click(screen.getByRole('button', { name: 'Yes, delete' }));
+
+    await waitFor(() => expect(screen.queryByText('“Delete me”')).toBeNull());
+    expect(calls.filter((call) => call.method === 'DELETE')).toEqual([
+      {
+        url: `/api/voice/history/${'a'.repeat(32)}`,
+        method: 'DELETE',
+        auth: 'Bearer h.p.s',
+      },
+    ]);
+    expect(screen.getByText('No clones yet')).toBeTruthy();
+  });
+
+  it('keeps the entry and explains when the delete fails', async () => {
+    const { user } = setup((url, method) => {
+      if (url.startsWith('/api/voice/history?')) {
+        return json(200, { entries: [entry({ firstLine: 'Stuck' })] });
+      }
+      if (method === 'DELETE') return json(503, { message: 'nope' });
+      return undefined;
+    });
+
+    await user.click(await screen.findByRole('button', { name: 'Delete “Stuck”' }));
+    await user.click(screen.getByRole('button', { name: 'Yes, delete' }));
+
+    expect((await screen.findByRole('alert')).textContent).toMatch(/hit a problem/);
+    expect(screen.getByText('“Stuck”')).toBeTruthy();
+  });
+
+  it('shows an empty state with a way to start cloning', async () => {
+    setup((url) => (url.startsWith('/api/voice/history?') ? json(200, { entries: [] }) : undefined));
+
+    expect(await screen.findByText('No clones yet')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Start a clone' }).getAttribute('href')).toBe('#/');
+  });
+
+  it('refreshes the login once and retries when the ID token is refused', async () => {
+    const { calls } = setup((url) => {
+      if (url === '/api/auth/refresh') {
+        return json(200, { ...SESSION, idToken: 'n.e.w', refreshToken: undefined });
+      }
+      if (url.startsWith('/api/voice/history?')) {
+        return calls.at(-1)?.auth === 'Bearer n.e.w'
+          ? json(200, { entries: [entry({ firstLine: 'After refresh' })] })
+          : json(401, { message: 'Log in to continue' });
+      }
+      return undefined;
+    });
+
+    expect(await screen.findByText('“After refresh”')).toBeTruthy();
+    expect(calls.map((call) => call.url)).toEqual([
+      '/api/voice/history?limit=20',
+      '/api/auth/refresh',
+      '/api/voice/history?limit=20',
+    ]);
+  });
+
+  it('logs out and says so when the refused login cannot be refreshed', async () => {
+    const { services } = setup((url) => {
+      if (url === '/api/auth/refresh') return json(401, { message: 'Refresh token revoked' });
+      if (url.startsWith('/api/voice/history?')) return json(401, { message: 'Log in to continue' });
+      return undefined;
+    });
+
+    await waitFor(() => expect(window.location.hash).toBe('#/log-in'));
+    expect(await screen.findByText('Your login has ended, please log in again.')).toBeTruthy();
+    expect(services.accounts.getSnapshot()).toBeUndefined();
+    expect(window.localStorage.getItem(ACCOUNT_KEY)).toBeNull();
+    expect(screen.queryByRole('link', { name: 'History' })).toBeNull();
+  });
+
+  it('stays logged in with a retryable error when the refresh cannot reach the server', async () => {
+    const { services } = setup((url) => {
+      if (url === '/api/auth/refresh') return json(503, { message: 'down' });
+      if (url.startsWith('/api/voice/history?')) return json(401, { message: 'Log in to continue' });
+      return undefined;
+    });
+
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      "Couldn't reach the server, try again."
+    );
+    expect(services.accounts.getSnapshot()).toBeDefined();
+  });
+});

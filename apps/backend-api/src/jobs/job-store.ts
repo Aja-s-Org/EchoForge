@@ -129,6 +129,12 @@ export interface VoiceJob {
   assembledBy?: number;
   /** Browser tab that owns this job, when submitted with a web session (#58). */
   webSessionId?: string;
+  /**
+   * Cognito `sub` of the logged-in account that started the clone from the
+   * web app (#118). Only owned jobs carry it, so only they appear in the
+   * DynamoDB `ownerSub-createdAt-index` and keep the 30-day record TTL.
+   */
+  ownerSub?: string;
   outputFile?: string;
   error?: string;
   metadata?: Record<string, unknown>;
@@ -142,7 +148,10 @@ export interface VoiceJob {
   startedAt?: Date;
   completedAt?: Date;
   updatedAt: Date;
-  /** Firestore TTL removes the document one day after creation. */
+  /**
+   * The store's TTL removes the record one day after creation, or 30 days
+   * after creation for a job with an owner (#118).
+   */
   expiresAt: Date;
 }
 
@@ -160,6 +169,7 @@ export type NewVoiceJob = Pick<VoiceJob, 'voiceSampleFile' | 'transcription'> &
       | 'partTexts'
       | 'metadata'
       | 'webSessionId'
+      | 'ownerSub'
       | 'executionName'
       | 'leaseUntil'
       | 'dispatchedAt'
@@ -245,6 +255,41 @@ export interface SweepCandidates {
   staleQueued: VoiceJob[];
 }
 
+export interface ListOwnerJobsOptions {
+  /** Page size; callers clamp it (the history API allows 1 to 50). */
+  limit: number;
+  /** Opaque value from a previous page's `nextCursor`. */
+  cursor?: string;
+}
+
+export interface OwnerJobsPage {
+  /** Newest first. */
+  jobs: VoiceJob[];
+  /** Present when there may be more jobs after this page. */
+  nextCursor?: string;
+}
+
+export type DeleteOwnedJobOutcome = 'deleted' | 'not-found' | 'active';
+
+/** A history cursor that this store did not issue, or one for another owner. */
+export class InvalidCursorError extends Error {
+  constructor() {
+    super('The cursor is not valid');
+    this.name = 'InvalidCursorError';
+  }
+}
+
+/**
+ * Clone history (#118) is AWS only. The Firestore store keeps working for
+ * every other operation but refuses the owner queries with this error.
+ */
+export class OwnerHistoryUnsupportedError extends Error {
+  constructor(store: string) {
+    super(`Clone history is not supported by the ${store} job store`);
+    this.name = 'OwnerHistoryUnsupportedError';
+  }
+}
+
 /**
  * Persistence contract shared by the API and the worker. Claims, dispatch
  * reservations and event applications are atomic so two API instances cannot
@@ -319,9 +364,35 @@ export interface JobStore {
   }): Promise<boolean>;
   /** Remove slots still held by completed/failed jobs. Returns the count freed. */
   releaseTerminalSlots(): Promise<number>;
+
+  /**
+   * One page of an account's jobs, newest first (#118). DynamoDB answers it
+   * from the owner index with a Query; it never scans the table.
+   * Throws InvalidCursorError for a bad cursor, and
+   * OwnerHistoryUnsupportedError where the store has no owner index.
+   */
+  listOwnerJobs(
+    ownerSub: string,
+    options: ListOwnerJobsOptions,
+  ): Promise<OwnerJobsPage>;
+  /**
+   * Delete a finished job only if `ownerSub` owns it (#118). Unknown and
+   * foreign jobs are both `not-found`; queued or running jobs are `active`.
+   * Unlike `delete`, it leaves the per-tab rate-limit counters alone, so
+   * deleting history never frees clone allowance.
+   */
+  deleteOwnedJob(
+    jobId: string,
+    ownerSub: string,
+  ): Promise<DeleteOwnedJobOutcome>;
 }
 
 export const VOICE_JOB_TTL_MS = 24 * 60 * 60 * 1000;
+/** Record TTL for a job a logged-in account started (#118). */
+export const OWNED_VOICE_JOB_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** History pages: default and largest page size (#118). */
+export const OWNER_JOBS_DEFAULT_LIMIT = 20;
+export const OWNER_JOBS_MAX_LIMIT = 50;
 
 const ACTIVE_STATUSES = new Set<VoiceJobStatus>([
   'dispatched',
@@ -534,12 +605,19 @@ function cloneParts(
   );
 }
 
-/** Build a job record once so the plain and rate-limited paths stay in sync. */
+/**
+ * Build a job record once so the plain and rate-limited paths stay in sync.
+ * `ttlMs` applies to anonymous and API-key jobs; a job with an owner keeps
+ * its record for `ownedTtlMs` (30 days by default, #118).
+ */
 export function makeVoiceJob(
   input: NewVoiceJob,
-  options: { id?: string; now?: Date; ttlMs?: number } = {},
+  options: { id?: string; now?: Date; ttlMs?: number; ownedTtlMs?: number } = {},
 ): VoiceJob {
   const now = options.now ?? new Date();
+  const ttlMs = input.ownerSub
+    ? (options.ownedTtlMs ?? OWNED_VOICE_JOB_TTL_MS)
+    : (options.ttlMs ?? VOICE_JOB_TTL_MS);
   return {
     voiceSampleFile: input.voiceSampleFile,
     transcription: input.transcription,
@@ -553,6 +631,7 @@ export function makeVoiceJob(
     partTexts: input.partTexts ? [...input.partTexts] : undefined,
     metadata: input.metadata ? { ...input.metadata } : undefined,
     webSessionId: input.webSessionId,
+    ...(input.ownerSub ? { ownerSub: input.ownerSub } : {}),
     executionName: input.executionName,
     leaseUntil: input.leaseUntil ? new Date(input.leaseUntil) : undefined,
     dispatchedAt: input.dispatchedAt ? new Date(input.dispatchedAt) : undefined,
@@ -564,7 +643,7 @@ export function makeVoiceJob(
     id: options.id ?? generateJobId(),
     createdAt: now,
     updatedAt: now,
-    expiresAt: new Date(now.getTime() + (options.ttlMs ?? VOICE_JOB_TTL_MS)),
+    expiresAt: new Date(now.getTime() + ttlMs),
   };
 }
 

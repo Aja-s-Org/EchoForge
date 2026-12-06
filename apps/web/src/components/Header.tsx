@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from 'react';
 import { useServices } from '../state/AppContext';
-import { accountHref, navigate } from '../state/useRoute';
+import { accountHref, HISTORY_HREF, navigate } from '../state/useRoute';
 import { LogoMark, Wordmark } from './Logo';
 import { TabIcon } from './icons';
 
@@ -29,6 +29,9 @@ function AccountMenu() {
   const who = session.user.name || session.user.email || 'your account';
   return (
     <nav className="account-menu" aria-label="Account">
+      <a href={HISTORY_HREF} className="btn btn-ghost">
+        History
+      </a>
       <span className="account-name" title={session.user.email}>
         {who}
       </span>

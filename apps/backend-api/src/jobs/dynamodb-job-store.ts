@@ -46,7 +46,51 @@ import {
   isWorkerActiveStatus,
   jobTaskCount,
   makeVoiceJob,
+  DeleteOwnedJobOutcome,
+  InvalidCursorError,
+  ListOwnerJobsOptions,
+  OwnerJobsPage,
 } from './job-store';
+
+/** Sparse GSI: hash `ownerSub`, range `createdAt` (ISO string) (#118). */
+export const OWNER_INDEX = 'ownerSub-createdAt-index';
+const OWNER_QUERY_MAX_ROUNDS = 5;
+const OWNER_CURSOR_KEYS = ['createdAt', 'id', 'ownerSub'] as const;
+
+function encodeOwnerCursor(key: Record<string, unknown>): string {
+  return Buffer.from(JSON.stringify(key)).toString('base64url');
+}
+
+/**
+ * Accept only a key shaped exactly like this index's LastEvaluatedKey, for
+ * the caller's own partition. Anything else (edited, foreign, or from another
+ * owner) is refused before it reaches DynamoDB.
+ */
+function decodeOwnerCursor(
+  cursor: string,
+  ownerSub: string
+): Record<string, string> {
+  let value: unknown;
+  try {
+    value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+  } catch {
+    throw new InvalidCursorError();
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new InvalidCursorError();
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  if (
+    keys.length !== OWNER_CURSOR_KEYS.length ||
+    keys.some((key, index) => key !== OWNER_CURSOR_KEYS[index]) ||
+    OWNER_CURSOR_KEYS.some((key) => typeof record[key] !== 'string') ||
+    record['ownerSub'] !== ownerSub
+  ) {
+    throw new InvalidCursorError();
+  }
+  return record as Record<string, string>;
+}
 
 /** Internal attributes are stripped before a job is returned to callers. */
 const INTERNAL_JOB_FIELDS = [
@@ -431,6 +475,81 @@ export class DynamoDBJobStore implements JobStore {
         });
     const jobs = this.liveJobs(items);
     return filterAndPaginateJobs(jobs, options);
+  }
+
+  /**
+   * One page of an account's clone history, newest first (#118). A Query on
+   * the sparse `ownerSub-createdAt-index` (only owned jobs carry `ownerSub`),
+   * never a Scan. The cursor is the index's LastEvaluatedKey, base64url
+   * encoded; it is checked to belong to the same owner before use.
+   */
+  async listOwnerJobs(
+    ownerSub: string,
+    options: ListOwnerJobsOptions
+  ): Promise<OwnerJobsPage> {
+    let startKey: AttributeMap | undefined = options.cursor
+      ? decodeOwnerCursor(options.cursor, ownerSub)
+      : undefined;
+    const jobs: VoiceJob[] = [];
+    // TTL deletion can lag by a day or two, so expired items are dropped here
+    // and the query continues; a few rounds is plenty to fill a page.
+    for (let round = 0; round < OWNER_QUERY_MAX_ROUNDS; round += 1) {
+      const res = await this.client.send(
+        new QueryCommand({
+          TableName: this.tableName,
+          IndexName: OWNER_INDEX,
+          KeyConditionExpression: '#owner = :owner',
+          ExpressionAttributeNames: { '#owner': 'ownerSub' },
+          ExpressionAttributeValues: { ':owner': ownerSub },
+          ScanIndexForward: false,
+          Limit: options.limit - jobs.length,
+          ...(startKey ? { ExclusiveStartKey: startKey } : {}),
+        })
+      );
+      jobs.push(...this.liveJobs((res.Items ?? []) as AttributeMap[]));
+      startKey = (res.LastEvaluatedKey ?? undefined) as AttributeMap | undefined;
+      if (!startKey || jobs.length >= options.limit) break;
+    }
+    return {
+      jobs,
+      ...(startKey ? { nextCursor: encodeOwnerCursor(startKey) } : {}),
+    };
+  }
+
+  async deleteOwnedJob(
+    jobId: string,
+    ownerSub: string
+  ): Promise<DeleteOwnedJobOutcome> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const record = await this.getJobRecord(jobId);
+      if (!record || record.job.ownerSub !== ownerSub) return 'not-found';
+      if (!isTerminalStatus(record.job.status)) return 'active';
+      try {
+        // The per-tab limit item is deliberately left alone: the job still
+        // counts towards the tab's hourly allowance it was created under.
+        await this.client.send(
+          new DeleteCommand({
+            TableName: this.tableName,
+            Key: { id: jobId },
+            ConditionExpression: `${this.jobCondition(record)} AND #owner = :owner`,
+            ExpressionAttributeNames: {
+              '#version': '_version',
+              '#owner': 'ownerSub',
+            } as Record<string, string>,
+            ExpressionAttributeValues: {
+              ':expected': record.version,
+              ':owner': ownerSub,
+            },
+          })
+        );
+        return 'deleted';
+      } catch (error) {
+        if (this.isConflict(error)) continue;
+        throw error;
+      }
+    }
+    // Still changing after every retry: report it as busy, not gone.
+    return 'active';
   }
 
   async countRunning(): Promise<number> {

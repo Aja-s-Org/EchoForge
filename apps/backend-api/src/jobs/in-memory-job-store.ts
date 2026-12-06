@@ -29,7 +29,43 @@ import {
   isTerminalStatus,
   isWorkerActiveStatus,
   webSessionLimitOutcome,
+  DeleteOwnedJobOutcome,
+  InvalidCursorError,
+  ListOwnerJobsOptions,
+  OwnerJobsPage,
 } from './job-store';
+
+/** Newest first, ties broken by ID so paging never skips or repeats a job. */
+function newestFirst(
+  a: Pick<VoiceJob, 'createdAt' | 'id'>,
+  b: Pick<VoiceJob, 'createdAt' | 'id'>
+): number {
+  const byTime = b.createdAt.getTime() - a.createdAt.getTime();
+  if (byTime !== 0) return byTime;
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+}
+
+function encodeMemoryCursor(job: VoiceJob): string {
+  return Buffer.from(
+    JSON.stringify({ c: job.createdAt.getTime(), i: job.id })
+  ).toString('base64url');
+}
+
+function decodeMemoryCursor(
+  cursor: string
+): Pick<VoiceJob, 'createdAt' | 'id'> {
+  try {
+    const value = JSON.parse(
+      Buffer.from(cursor, 'base64url').toString('utf8')
+    ) as { c?: unknown; i?: unknown };
+    if (typeof value.c === 'number' && typeof value.i === 'string') {
+      return { createdAt: new Date(value.c), id: value.i };
+    }
+  } catch {
+    // Fall through.
+  }
+  throw new InvalidCursorError();
+}
 
 /** Local/test implementation. Mutations are synchronous so claims are atomic. */
 export class InMemoryJobStore implements JobStore {
@@ -101,6 +137,38 @@ export class InMemoryJobStore implements JobStore {
     return filterAndPaginateJobs([...this.jobs.values()], options).map(
       cloneJob
     );
+  }
+
+  async listOwnerJobs(
+    ownerSub: string,
+    options: ListOwnerJobsOptions
+  ): Promise<OwnerJobsPage> {
+    const after = options.cursor ? decodeMemoryCursor(options.cursor) : undefined;
+    const now = Date.now();
+    const owned = [...this.jobs.values()]
+      .filter((job) => job.ownerSub === ownerSub)
+      .filter((job) => job.expiresAt.getTime() > now)
+      .sort(newestFirst)
+      .filter((job) => !after || newestFirst(job, after) > 0);
+    const page = owned.slice(0, options.limit);
+    const last = page[page.length - 1];
+    return {
+      jobs: page.map(cloneJob),
+      ...(owned.length > page.length && last
+        ? { nextCursor: encodeMemoryCursor(last) }
+        : {}),
+    };
+  }
+
+  async deleteOwnedJob(
+    jobId: string,
+    ownerSub: string
+  ): Promise<DeleteOwnedJobOutcome> {
+    const job = this.jobs.get(jobId);
+    if (!job || job.ownerSub !== ownerSub) return 'not-found';
+    if (!isTerminalStatus(job.status)) return 'active';
+    this.jobs.delete(jobId);
+    return 'deleted';
   }
 
   async countRunning(): Promise<number> {

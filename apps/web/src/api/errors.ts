@@ -32,3 +32,38 @@ export async function apiErrorFrom(response: Response): Promise<ApiError> {
     code,
   );
 }
+
+/** Shown when the API refuses the login's refresh token (#118). */
+export const LOGIN_ENDED_MESSAGE = 'Your login has ended, please log in again.';
+/** Shown when the login could not be renewed for network or server reasons. */
+export const LOGIN_RENEWAL_FAILED_MESSAGE = "Couldn't reach the server, try again.";
+
+/**
+ * The login is over: the refresh token was refused and the browser has
+ * forgotten it. Whatever the user was doing as a logged-in user stops here,
+ * so nothing (a clone, for example) quietly happens anonymously instead.
+ */
+export class LoginEndedError extends ApiError {
+  constructor() {
+    super(401, LOGIN_ENDED_MESSAGE, undefined, 'LoginEnded');
+    this.name = 'LoginEndedError';
+  }
+}
+
+/**
+ * The login could not be renewed because the server was unreachable or
+ * failed (network error or 5xx). The user stays logged in and can retry.
+ */
+export class LoginRenewalFailedError extends ApiError {
+  constructor(status: number) {
+    super(status, LOGIN_RENEWAL_FAILED_MESSAGE, undefined, 'LoginRenewalFailed');
+    this.name = 'LoginRenewalFailedError';
+  }
+}
+
+/** True for the two login-renewal errors, whose messages are shown as they are. */
+export function isLoginRenewalError(
+  error: unknown,
+): error is LoginEndedError | LoginRenewalFailedError {
+  return error instanceof LoginEndedError || error instanceof LoginRenewalFailedError;
+}

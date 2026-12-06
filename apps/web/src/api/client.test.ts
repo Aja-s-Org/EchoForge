@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import { submitError } from '../components/UploadPanel';
+import { ACCOUNT_KEY, AccountService } from './accounts';
 import { ApiClient } from './client';
-import { ApiError } from './errors';
+import { ApiError, LoginEndedError, LoginRenewalFailedError } from './errors';
 import { SESSION_KEY } from '../state/storage';
 
 const TOKEN_A = 'h.a.s';
@@ -82,6 +84,169 @@ describe('ApiClient', () => {
     });
 
     await expect(new ApiClient({ fetch }).result('c'.repeat(32))).resolves.toEqual({ ok: true });
+  });
+
+  describe('account token on clones (#118)', () => {
+    const request = { voiceSampleFile: 'uploads/x/1-a.wav', transcription: 'hi' };
+    const accountOf = (init: RequestInit) => new Headers(init.headers).get('X-Account-Token');
+
+    it('sends the logged-in ID token next to the web session', async () => {
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+      const fetch = stubFetch(() => reply(202, { jobId: 'a'.repeat(32), status: 'queued' }));
+
+      await new ApiClient({ fetch, accountToken: async () => 'id.token.sig' }).clone(request);
+
+      const init = fetch.mock.calls[0]?.[1] ?? {};
+      expect(authOf(init)).toBe(`Bearer ${TOKEN_A}`);
+      expect(accountOf(init)).toBe('id.token.sig');
+    });
+
+    it('sends no account header when nobody is logged in, or on other routes', async () => {
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+      const fetch = stubFetch(() => reply(200, { jobId: 'a'.repeat(32), status: 'queued' }));
+
+      await new ApiClient({ fetch, accountToken: async () => undefined }).clone(request);
+      await new ApiClient({ fetch, accountToken: async () => 'id.token.sig' }).jobStatus('a'.repeat(32));
+
+      for (const [, init] of fetch.mock.calls) expect(accountOf(init ?? {})).toBeNull();
+    });
+
+    it('does not renew the tab session when the API refuses the account token', async () => {
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+      const fetch = stubFetch(() =>
+        reply(401, { statusCode: 401, message: 'Your login has ended.', code: 'AccountTokenInvalid' }),
+      );
+
+      const error = await new ApiClient({ fetch, accountToken: async () => 'id.token.sig' })
+        .clone(request)
+        .catch((reason: unknown) => reason);
+
+      expect(error).toMatchObject({ status: 401, code: 'AccountTokenInvalid' });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('refreshes the login once and retries when the API refuses the account token', async () => {
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+      const fetch = stubFetch((_url, init) =>
+        accountOf(init) === 'fresh.id.token'
+          ? reply(202, { jobId: 'a'.repeat(32), status: 'queued' })
+          : reply(401, { statusCode: 401, message: 'Your login has ended.', code: 'AccountTokenInvalid' }),
+      );
+      const refreshAccountToken = vi.fn(async () => 'fresh.id.token');
+
+      await expect(
+        new ApiClient({ fetch, accountToken: async () => 'id.token.sig', refreshAccountToken }).clone(request),
+      ).resolves.toMatchObject({ jobId: 'a'.repeat(32) });
+
+      expect(refreshAccountToken).toHaveBeenCalledWith('id.token.sig');
+      expect(fetch.mock.calls.map(([, init]) => accountOf(init ?? {}))).toEqual(['id.token.sig', 'fresh.id.token']);
+    });
+
+    it('retries only once when the refreshed token is refused too', async () => {
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+      const fetch = stubFetch(() =>
+        reply(401, { statusCode: 401, message: 'Your login has ended.', code: 'AccountTokenInvalid' }),
+      );
+      const refreshAccountToken = vi.fn(async () => 'fresh.id.token');
+
+      await expect(
+        new ApiClient({ fetch, accountToken: async () => 'id.token.sig', refreshAccountToken }).clone(request),
+      ).rejects.toMatchObject({ status: 401, code: 'AccountTokenInvalid' });
+      expect(refreshAccountToken).toHaveBeenCalledTimes(1);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    describe('with the real account service', () => {
+      const login = (expiresAt: number) =>
+        window.localStorage.setItem(
+          ACCOUNT_KEY,
+          JSON.stringify({
+            idToken: 'id.token.sig',
+            refreshToken: 'refresh-1',
+            expiresAt: new Date(expiresAt).toISOString(),
+            user: { sub: 'sub-1', username: 'sub-1' },
+          }),
+        );
+      const clients = (fetch: ReturnType<typeof stubFetch>) => {
+        const accounts = new AccountService({ fetch });
+        const api = new ApiClient({
+          fetch,
+          accountToken: () => accounts.idToken(),
+          refreshAccountToken: (refused) => accounts.refreshIdToken(refused),
+        });
+        return { accounts, api };
+      };
+      const clonesSent = (fetch: ReturnType<typeof stubFetch>) =>
+        fetch.mock.calls.filter(([url]) => url === '/api/voice/clone');
+
+      it('logs out and stops the clone, never cloning anonymously, when the refresh is refused', async () => {
+        window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+        login(Date.now() + 3_600_000);
+        const fetch = stubFetch((url) => {
+          if (url === '/api/auth/refresh') return reply(401, { message: 'Refresh token revoked' });
+          return reply(401, { statusCode: 401, message: 'Your login has ended.', code: 'AccountTokenInvalid' });
+        });
+        const { accounts, api } = clients(fetch);
+
+        const error = await api.clone(request).catch((reason: unknown) => reason);
+
+        expect(error).toBeInstanceOf(LoginEndedError);
+        expect(submitError(error)).toBe('Your login has ended, please log in again.');
+        expect(accounts.getSnapshot()).toBeUndefined();
+        // Only the first attempt, with the refused token; no anonymous retry.
+        expect(clonesSent(fetch).map(([, init]) => accountOf(init ?? {}))).toEqual(['id.token.sig']);
+      });
+
+      it('stops the clone before sending it when an expired login cannot be refreshed', async () => {
+        window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+        login(Date.now() - 1000);
+        const fetch = stubFetch((url) =>
+          url === '/api/auth/refresh'
+            ? reply(400, { message: 'Refresh token expired' })
+            : reply(202, { jobId: 'a'.repeat(32), status: 'queued' }),
+        );
+        const { accounts, api } = clients(fetch);
+
+        await expect(api.clone(request)).rejects.toBeInstanceOf(LoginEndedError);
+        expect(accounts.getSnapshot()).toBeUndefined();
+        expect(clonesSent(fetch)).toHaveLength(0);
+      });
+
+      it('fails the clone with a retryable error and stays logged in when the refresh hits a server error', async () => {
+        window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+        login(Date.now() - 1000);
+        const fetch = stubFetch((url) =>
+          url === '/api/auth/refresh'
+            ? reply(503, { message: 'Service unavailable' })
+            : reply(202, { jobId: 'a'.repeat(32), status: 'queued' }),
+        );
+        const { accounts, api } = clients(fetch);
+
+        const error = await api.clone(request).catch((reason: unknown) => reason);
+
+        expect(error).toBeInstanceOf(LoginRenewalFailedError);
+        expect(submitError(error)).toBe("Couldn't reach the server, try again.");
+        expect(accounts.getSnapshot()).toBeDefined();
+        expect(clonesSent(fetch)).toHaveLength(0);
+      });
+
+      it('fails the same way when a refused token cannot be refreshed for network reasons', async () => {
+        window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+        login(Date.now() + 3_600_000);
+        const fetch = stubFetch((url) => {
+          if (url === '/api/auth/refresh') throw new TypeError('Failed to fetch');
+          return reply(401, { statusCode: 401, message: 'Your login has ended.', code: 'AccountTokenInvalid' });
+        });
+        const { accounts, api } = clients(fetch);
+
+        const error = await api.clone(request).catch((reason: unknown) => reason);
+
+        expect(error).toBeInstanceOf(LoginRenewalFailedError);
+        expect(submitError(error)).toBe("Couldn't reach the server, try again.");
+        expect(accounts.getSnapshot()).toBeDefined();
+        expect(clonesSent(fetch)).toHaveLength(1);
+      });
+    });
   });
 
   it('surfaces the API message and Retry-After as an ApiError', async () => {

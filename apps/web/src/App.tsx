@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { AccountPages } from './components/AccountPages';
 import { Header } from './components/Header';
+import { HistoryPage } from './components/HistoryPage';
 import { JobDetail } from './components/JobDetail';
 import { JobList } from './components/JobList';
 import { UploadPanel, type Draft } from './components/UploadPanel';
@@ -42,6 +43,8 @@ export function App() {
       <main id="main" className="page">
         {route.name === 'account' ? (
           <AccountPages page={route.page} />
+        ) : route.name === 'history' ? (
+          <HistoryPage />
         ) : route.name === 'job' ? (
           <JobDetail
             job={list.find((job) => job.jobId === route.jobId)}

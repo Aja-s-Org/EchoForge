@@ -24,7 +24,7 @@ The F5-TTS checkpoint (`SWivid/F5-TTS`, `F5TTS_v1_Base`) is licensed **CC-BY-NC-
 | `aws_s3_bucket.web` | Private `dist/apps/web` bucket, readable only through CloudFront OAC |
 | `aws_s3_bucket.samples` | Uploaded samples and generated audio, 1-day lifecycle, direct browser uploads via presigned POST |
 | `aws_s3_bucket.models` | Model files copied by clone workers at startup |
-| `aws_dynamodb_table.voice_jobs` | Clone job records, including split-part state; 24-hour TTL |
+| `aws_dynamodb_table.voice_jobs` | Clone job records, including split-part state; 24-hour TTL, or 30 days for a logged-in user's clone. The sparse `ownerSub-createdAt-index` serves the [clone history](/api/history) |
 | `aws_dynamodb_table.web_sessions` | Browser web-session records; TTL-based expiry |
 | `aws_sqs_queue.clone_jobs` + DLQ | Standard queue for clone dispatch; retries at capacity and dead-letters after max receives |
 | `aws_sqs_queue.job_events` + DLQ | FIFO queue for ordered worker progress events, one message group per job |

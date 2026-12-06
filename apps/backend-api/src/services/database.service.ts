@@ -4,7 +4,10 @@ import {
   CreateWebSessionInput,
   CreateWebSessionJobInput,
   CreateWebSessionJobResult,
+  DeleteOwnedJobOutcome,
   JobStore,
+  ListOwnerJobsOptions,
+  OwnerJobsPage,
   ListJobsOptions as JobStoreListOptions,
   NewVoiceJob,
   RefreshWebSessionInput,
@@ -122,6 +125,27 @@ export class DatabaseService {
       jobId,
     });
     return deleted;
+  }
+
+  /** One page of an account's clone history, newest first (#118). */
+  async listOwnerJobs(
+    ownerSub: string,
+    options: ListOwnerJobsOptions
+  ): Promise<OwnerJobsPage> {
+    return this.jobStore.listOwnerJobs(ownerSub, options);
+  }
+
+  /** Delete a finished job only if the account owns it (#118). */
+  async deleteOwnedJob(
+    jobId: string,
+    ownerSub: string
+  ): Promise<DeleteOwnedJobOutcome> {
+    const outcome = await this.jobStore.deleteOwnedJob(jobId, ownerSub);
+    this.recordOperation('deleteOwnedJob', outcome === 'deleted', 0, {
+      jobId,
+      outcome,
+    });
+    return outcome;
   }
 
   async listJobs(
@@ -259,5 +283,4 @@ export class DatabaseService {
       recentOperations: recentMetrics.slice(-10), // Last 10 operations
     };
   }
-
 }

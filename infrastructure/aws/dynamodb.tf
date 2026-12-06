@@ -36,6 +36,20 @@ resource "aws_dynamodb_table" "voice_jobs" {
     type = "N"
   }
 
+  # Clone history (#118). Only jobs a logged-in account started carry
+  # ownerSub, so the index below is sparse: anonymous and API-key jobs never
+  # enter it. createdAt is the job's ISO-8601 creation time, which sorts
+  # correctly as a string.
+  attribute {
+    name = "ownerSub"
+    type = "S"
+  }
+
+  attribute {
+    name = "createdAt"
+    type = "S"
+  }
+
   global_secondary_index {
     name            = "status-index"
     hash_key        = "status"
@@ -66,6 +80,19 @@ resource "aws_dynamodb_table" "voice_jobs" {
     name            = "status-queued-index"
     hash_key        = "status"
     range_key       = "_queuedAtEpoch"
+    projection_type = "ALL"
+  }
+
+  # GET /voice/history: one account's jobs, newest first (Query with
+  # ScanIndexForward = false). Adding a GSI is an in-place UpdateTable on this
+  # on-demand table, not a replacement; DynamoDB backfills it from existing
+  # items, of which only owned jobs qualify. ALL keeps the projection in step
+  # with new job fields (changing a projection later means rebuilding the
+  # index); owned records are a few hundred bytes to a few KB each.
+  global_secondary_index {
+    name            = "ownerSub-createdAt-index"
+    hash_key        = "ownerSub"
+    range_key       = "createdAt"
     projection_type = "ALL"
   }
 

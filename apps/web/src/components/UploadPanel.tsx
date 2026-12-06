@@ -6,7 +6,7 @@ import {
   type DragEvent,
   type FormEvent,
 } from 'react';
-import { ApiError } from '../api/errors';
+import { ApiError, isLoginRenewalError } from '../api/errors';
 import { TurnstileError } from '../api/turnstile';
 import {
   ACCEPT_ATTRIBUTE,
@@ -52,6 +52,9 @@ function sampleNote(duration: number | undefined): string | undefined {
 /** Explains an API refusal in the words of the form. */
 export function submitError(error: unknown): string {
   if (error instanceof TurnstileError) return error.message;
+  // The login ended or couldn't be renewed: the clone stopped rather than
+  // running anonymously, and the message says what to do.
+  if (isLoginRenewalError(error)) return error.message;
   if (!(error instanceof ApiError)) {
     return 'Could not reach EchoForge. Check your connection and try again.';
   }

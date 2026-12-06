@@ -760,6 +760,18 @@ button {
 }
 .turnstile:empty { display: none; }
 
+/* ---------- Clone history (#118) ---------- */
+
+.history-aside { width: auto; min-width: 120px; }
+.history-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+}
+.history-download { align-self: flex-start; gap: 6px; }
+
 /* ---------- Accounts (#114) ---------- */
 
 .account-menu {
