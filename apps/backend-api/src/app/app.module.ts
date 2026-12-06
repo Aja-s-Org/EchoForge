@@ -8,7 +8,6 @@ import { StorageService } from '../services/storage.service';
 import { VoiceService } from '../services/voice.service';
 import { DatabaseService } from '../services/database.service';
 import { MetricsService } from '../services/metrics.service';
-import { CleanupService } from '../services/cleanup.service';
 import { ErrorHandlerService } from '../services/error-handler.service';
 import { VoiceInferenceService } from '../services/voice-inference.service';
 import { AuthMiddleware } from '../middleware/auth.middleware';
@@ -65,7 +64,6 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
     VoiceService,
     DatabaseService,
     MetricsService,
-    CleanupService,
     ErrorHandlerService,
     VoiceInferenceService,
     GoogleApiClient,

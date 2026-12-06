@@ -4,13 +4,13 @@ The EchoForge API clones a voice from a short recording. You upload a sample, se
 
 All paths are relative to `/api`, for example `https://<host>/api/voice/clone`.
 
-| Page                                 | What it covers                                                               |
-| ------------------------------------ | ---------------------------------------------------------------------------- |
-| [Clone a voice](./clone-a-voice)     | The upload, queue, poll and download steps, with code                        |
-| [Web sessions](./web-sessions)       | How a browser tab gets a short-lived token instead of an API key             |
-| [Endpoints](./reference)             | Every public route, its request and its responses                            |
-| [Admin and internal routes](./admin) | Monitoring, cleanup and the routes the shelved Google Cloud deployment calls |
-| [Configuration](./configuration)     | Environment variables the API reads                                          |
+| Page                                 | What it covers                                                      |
+| ------------------------------------ | ------------------------------------------------------------------- |
+| [Clone a voice](./clone-a-voice)     | The upload, queue, poll and download steps, with code               |
+| [Web sessions](./web-sessions)       | How a browser tab gets a short-lived token instead of an API key    |
+| [Endpoints](./reference)             | Every public route, its request and its responses                   |
+| [Admin and internal routes](./admin) | Monitoring and the routes the shelved Google Cloud deployment calls |
+| [Configuration](./configuration)     | Environment variables the API reads                                 |
 
 ## Authentication
 
@@ -24,10 +24,10 @@ Authorization: Bearer <api-key>
 
 Only the keys listed in `ECHOFORGE_API_KEYS` are valid. That variable is a comma-separated list, read from Secret Manager when deployed. A `sk_`, `ek_` or `vc_` prefix alone is not a credential, and with the list empty every key is rejected.
 
-| Prefix       | Can use                                                                                                                 |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| `sk_`        | Every route, including `/voice/admin/*` (permissions `voice.monitor`, `voice.cleanup`, `voice.list`, `voice.configure`) |
-| `ek_`, `vc_` | The voice routes. Admin routes return `403`                                                                             |
+| Prefix       | Can use                                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------ |
+| `sk_`        | Every route, including `/voice/admin/*` (permissions `voice.monitor`, `voice.list`, `voice.configure`) |
+| `ek_`, `vc_` | The voice routes. Admin routes return `403`                                                            |
 
 Browser clients never hold an API key. They use a [web-session token](./web-sessions) instead, which works only on the four routes a browser needs. Admin, internal, metrics and `clone-with-upload` routes reject web tokens with `401`. The legacy `/voice/process` check needs no credential at all.
 

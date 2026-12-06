@@ -9,7 +9,6 @@ import { VoiceService, wavDurationSeconds } from './voice.service';
 import { StorageService } from './storage.service';
 import { DatabaseService } from './database.service';
 import { MetricsService } from './metrics.service';
-import { CleanupService } from './cleanup.service';
 import { VoiceInferenceService } from './voice-inference.service';
 import { InMemoryJobStore } from '../jobs/in-memory-job-store';
 import { InMemoryCloneJobQueue } from '../jobs/job-queue';
@@ -76,7 +75,6 @@ describe('VoiceService', () => {
       storageService,
       databaseService,
       new MetricsService(databaseService),
-      { cleanupOldJobs: vi.fn().mockResolvedValue(0) } as unknown as CleanupService,
       new JobQueueService(queue, store)
     );
   });
@@ -101,7 +99,6 @@ describe('VoiceService', () => {
       storageService,
       databaseService,
       new MetricsService(databaseService),
-      { cleanupOldJobs: vi.fn().mockResolvedValue(0) } as unknown as CleanupService,
       new JobQueueService(queue, store),
       launcher,
     );

@@ -23,7 +23,6 @@ import { RateLimitException } from '../auth/rate-limit.exception';
 import { StorageService } from './storage.service';
 import { DatabaseService, DatabaseVoiceCloningJob } from './database.service';
 import { MetricsService } from './metrics.service';
-import { CleanupService } from './cleanup.service';
 import { JobQueueService } from '../jobs/job-queue.service';
 import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from '../jobs/job-launcher';
 import {
@@ -86,7 +85,6 @@ export class VoiceService {
     private readonly storageService: StorageService,
     private readonly databaseService: DatabaseService,
     private readonly metricsService: MetricsService,
-    private readonly cleanupService: CleanupService,
     private readonly queue: JobQueueService,
     @Optional()
     @Inject(VOICE_JOB_LAUNCHER)
@@ -325,10 +323,6 @@ export class VoiceService {
     }
   }
 
-  async cleanupOldJobs(maxAgeHours = 24): Promise<void> {
-    await this.cleanupService.cleanupOldJobs(maxAgeHours);
-  }
-
   async getQueueStats() {
     const allJobs = await this.databaseService.listJobs();
 
@@ -353,10 +347,6 @@ export class VoiceService {
 
   async getMetrics() {
     return await this.metricsService.getMetricsSummary();
-  }
-
-  async getCleanupStats() {
-    return await this.cleanupService.getCleanupStats({ limit: 10 });
   }
 
   async getPerformanceStats() {

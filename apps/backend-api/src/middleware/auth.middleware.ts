@@ -26,7 +26,6 @@ export { validateApiKey };
  */
 export const ADMIN_PERMISSIONS = [
   'voice.monitor',
-  'voice.cleanup',
   'voice.configure',
 ] as const;
 
