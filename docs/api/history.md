@@ -55,7 +55,11 @@ Authorization: Bearer <Cognito ID token>
       "backend": "cpu",
       "downloadUrl": "https://…",
       "downloadExpiresAt": "2026-12-06T10:31:02.000Z",
-      "audioExpired": false
+      "audioExpired": false,
+      "voiceConsent": {
+        "version": "consent-v1",
+        "acceptedAt": "2026-12-06T10:15:02.090Z"
+      }
     }
   ],
   "nextCursor": "eyJjcmVhdGVkQXQiOi…"
@@ -71,6 +75,7 @@ Authorization: Bearer <Cognito ID token>
 | `downloadUrl`, `downloadExpiresAt` | Only while the audio exists; the link works for 15 minutes |
 | `audioExpired` | `true` for a completed clone whose audio is past its 24 hours |
 | `minutesCharged` | The [credits](./credits) the clone used, in minutes to two decimals, once it has finished: the real length of the audio, or `0` for a failed clone (refunded). Absent while running, and for clones from before credits |
+| `voiceConsent` | The [voice-consent attestation](./clone-a-voice#voice-consent) the user ticked for this clone: `version` and `acceptedAt`. The rest of the record (session and IP hash) is only in the [admin tools](./admin). Absent on admin clones, which are exempt, and on clones from before consent was required |
 
 A page can hold fewer than `limit` entries and still have a `nextCursor`; keep going until `nextCursor` is absent.
 
@@ -102,4 +107,4 @@ Owned jobs carry an `ownerSub` attribute, and the DynamoDB jobs table has a glob
 
 ## In the web app
 
-**History** in the header (when logged in) opens `#/history`. It shows each clone's time, status (with the reason for a failure), first line, length and backend, a download button while the audio exists or "Audio expired" after, and a delete button that asks for confirmation. Older clones load with **Show older clones**. Visitors who aren't logged in are sent to `#/log-in`.
+**History** in the header (when logged in) opens `#/history`. It shows each clone's time, status (with the reason for a failure), first line, length, backend and the voice consent given (for example "Consent consent-v1 given …"), a download button while the audio exists or "Audio expired" after, and a delete button that asks for confirmation. Older clones load with **Show older clones**. Visitors who aren't logged in are sent to `#/log-in`.

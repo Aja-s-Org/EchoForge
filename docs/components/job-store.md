@@ -38,6 +38,8 @@ Every job has `expiresAt = createdAt + 24 hours`, matching the samples bucket li
 
 ## Credits
 
+A web clone by an anonymous or signed-in user carries `voiceConsent` (#119): the attestation version, `acceptedAt` (an ISO string, not a date field), the `ownerSub` or `webSessionId`, and a salted `ipHash`, never the raw IP. Every store keeps it as a plain map on the job and returns a copy; see [Voice consent](/api/clone-a-voice#voice-consent).
+
 `createWebSessionJob` takes an optional credit reservation: the estimated seconds and the balances to take them from. Each balance is checked and charged in the transaction that creates the job, so parallel clones can't overspend. A `__hold:<jobId>` item records the open reservation. Every write that ends a job (`update`, `applyEvent`, the stale-job sweep through `failStaleRunning`, `delete`, `deleteOwnedJob`) deletes the hold in the same transaction and settles the balances: the real audio length for a completed job, nothing for anything else. The hold's version condition makes that happen once. `settleTerminalCredits`, run by the sweep, settles holds whose job ended through the worker's direct fallback write or no longer exists. `claimWebSession` moves a session's used seconds and open holds to an account, then gives the session's jobs an owner. `getCreditBalances` reads balances. The Firestore store refuses the credit calls with `CreditsUnsupportedError`. See [Credits](/api/credits#how-it-is-stored) for the items.
 
 ## Tests

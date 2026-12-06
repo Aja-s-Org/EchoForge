@@ -78,17 +78,59 @@ Only go on to step 3 if the upload succeeded.
   "voiceSampleFile": "uploads/1730000000000-audio.wav",
   "transcription": "Hello, this is a test message.",
   "language": "en",
-  "speed": 1.0
+  "speed": 1.0,
+  "voiceConsent": { "accepted": true, "version": "consent-v1" }
 }
 ```
 
-| Field              | Required | Notes                                                                                          |
-| ------------------ | -------- | ---------------------------------------------------------------------------------------------- |
-| `voiceSampleFile`  | yes      | The `fileName` from step 1                                                                     |
-| `transcription`    | yes      | The text to say. Up to 5000 characters, and less on a deployment with a time limit (see below) |
-| `language`         | no       | `en` (default) or `zh`                                                                         |
-| `speed`            | no       | `0.5` to `2.0`, default `1.0`                                                                  |
-| `sampleTranscript` | no       | What the sample says. Only useful for samples of about 12 seconds or less                      |
+| Field              | Required         | Notes                                                                                            |
+| ------------------ | ---------------- | ------------------------------------------------------------------------------------------------ |
+| `voiceSampleFile`  | yes              | The `fileName` from step 1                                                                       |
+| `transcription`    | yes              | The text to say. Up to 5000 characters, and less on a deployment with a time limit (see below)   |
+| `language`         | no               | `en` (default) or `zh`                                                                           |
+| `speed`            | no               | `0.5` to `2.0`, default `1.0`                                                                    |
+| `sampleTranscript` | no               | What the sample says. Only useful for samples of about 12 seconds or less                        |
+| `voiceConsent`     | with a web token | The [voice-consent attestation](#voice-consent): `{ "accepted": true, "version": "consent-v1" }` |
+
+### Voice consent
+
+Cloning someone's voice without their permission is the main way this product can be misused, so every clone from the web app needs the user to confirm they have the right to use the voice (#119). The web form shows a required checkbox, unticked by default, with this exact wording:
+
+> I am the person in this recording, or I have their permission to clone their voice.
+
+The wording and its version, `consent-v1`, live in one constant: `apps/backend-api/src/config/voice-consent.ts`, with a copy in the web app that a test keeps in sync. Changing the wording means bumping the version; from then on the API refuses clones that send the old version, so a page still showing the old text must reload and the user must tick the new one.
+
+| Caller                                     | `voiceConsent`              |
+| ------------------------------------------ | --------------------------- |
+| Anonymous web session                      | Required                    |
+| Signed-in user (web token + account token) | Required                    |
+| Admin (signed in, in the `admin` group)    | Not needed; ignored if sent |
+| API key (`sk_`, `ek_`, `vc_`)              | Not needed; ignored if sent |
+
+::: warning API-key clients are responsible for consent
+Service API-key clients are exempt from the attestation. Whoever holds the key is responsible for having the speaker's permission before cloning their voice, and nothing about consent is recorded on their jobs.
+:::
+
+Refusals, before any job is created:
+
+| `code`                 | Status | When                                                            |
+| ---------------------- | ------ | --------------------------------------------------------------- |
+| `VoiceConsentRequired` | `400`  | `voiceConsent` is missing, or `accepted` isn't `true`           |
+| `VoiceConsentOutdated` | `400`  | `version` isn't the current one. Reload to show the new wording |
+
+Both bodies carry `currentVersion`, for example `{ "statusCode": 400, "code": "VoiceConsentOutdated", "message": "…", "currentVersion": "consent-v1" }`.
+
+Each accepted web clone stores the record on its job as `voiceConsent`:
+
+| Field          | Notes                                                                                                          |
+| -------------- | -------------------------------------------------------------------------------------------------------------- |
+| `version`      | The version the user ticked                                                                                    |
+| `acceptedAt`   | ISO time the API accepted it                                                                                   |
+| `ownerSub`     | The signed-in user's Cognito `sub`; absent for anonymous sessions                                              |
+| `webSessionId` | The browser tab's web session                                                                                  |
+| `ipHash`       | Hex HMAC-SHA256 of the client IP under a server-side salt (see [Configuration](./configuration)). Never the IP |
+
+The client IP is the one the web-session limits use: the address left of the trusted proxy hops in `X-Forwarded-For` (`TRUST_PROXY_HOPS`). The record appears in the user's [history](./history) (version and time) and in the [admin clone detail](./admin) (all of it).
 
 Before queuing, the API checks the text and the stored object:
 

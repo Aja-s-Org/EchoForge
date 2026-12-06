@@ -29,6 +29,8 @@ Only the keys listed in `ECHOFORGE_API_KEYS` are valid. That variable is a comma
 | `sk_`        | Every route, including `/voice/admin/*` (permissions `voice.monitor`, `voice.list`, `voice.configure`) |
 | `ek_`, `vc_` | The voice routes. Admin routes return `403`                                                            |
 
+API-key clients are exempt from the [voice-consent attestation](./clone-a-voice#voice-consent) that web clones need: whoever holds the key is responsible for having the speaker's permission to clone their voice.
+
 Browser clients never hold an API key. They use a [web-session token](./web-sessions) instead, which works only on the four routes a browser needs. Admin, internal, metrics and `clone-with-upload` routes reject web tokens with `401`. The legacy `/voice/process` check needs no credential at all.
 
 The direct storage upload and the signed download are plain cloud-storage URLs. Send no `Authorization` header to them.

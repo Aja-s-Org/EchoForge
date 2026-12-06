@@ -8,13 +8,14 @@ An admin:
 
 - has no daily allowance: [credits](./credits) are never refused, and the minutes used are still recorded;
 - is not held to the per-tab limits on web clones or the per-IP limit on new [web sessions](./web-sessions). The global concurrency caps still apply to everyone;
+- clones without the [voice-consent attestation](./clone-a-voice#voice-consent) (#119): the web form hides the checkbox and the API accepts the clone without `voiceConsent`, so no consent record is stored on the job;
 - can use the system routes below and the account tools in the next section, with `Authorization: Bearer <ID token>`.
 
 `GET /auth/me` and the login responses report `admin: true` for these accounts; the web app shows its **Admin** page only then. The page is a convenience: every route checks the claim again on the server.
 
 A user added to or removed from the group gets the change at their next login or token refresh (ID tokens last 15 minutes by default, `cognito_id_token_validity_minutes`).
 
-In the code, `isAdmin(claims)` in `apps/backend-api/src/auth/admin-role.ts` is the one place that decides. Anything else that needs to treat admins differently (such as voice consent in #119) should call it rather than read the claim itself.
+In the code, `isAdmin(claims)` in `apps/backend-api/src/auth/admin-role.ts` is the one place that decides. Anything else that needs to treat admins differently (such as the voice-consent exemption in #119, checked in `VoiceController.cloneVoice`) calls it rather than reading the claim itself.
 
 ## Admin routes
 
@@ -97,6 +98,18 @@ An admin's own balance has `unlimited: true` and no `allowanceSeconds` or `remai
 **Usage** returns one entry per day, oldest first, each with `accountSeconds` (signed-in users) and `anonymousSeconds` (web visitors without a login), plus `totals` and the 10 `topUsers` (`sub`, `email` while the account exists, `seconds`). `days` is 1 to 30. The figures are the minutes charged when clones finish, kept in one small record per day for 35 days, so reading them never scans the jobs.
 
 **Clones** lists jobs from the status index, newest first; `limit` is 1 to 100. A clone has `jobId`, `status`, `backend`, `scope` (`account`, `anonymous` or `service`), `ownerSub` for an account's clone, the timestamps, `textLength`, `parts`, `reservedSeconds`, `chargedSeconds` and `error`. The transcript is never returned.
+
+A clone a user started with the [voice-consent attestation](./clone-a-voice#voice-consent) (#119) also has `voiceConsent`: `version`, `acceptedAt`, the `ownerSub` of a signed-in user, the `webSessionId`, and `ipHash`, a salted SHA-256 (HMAC) of the client IP. The raw IP is never stored, so it can't be shown; to check whether a known address made a clone, hash it the same way with the deployment's salt. Admin and API-key clones are exempt and have no `voiceConsent`; the admin clone page says so.
+
+```json
+"voiceConsent": {
+  "version": "consent-v1",
+  "acceptedAt": "2026-12-06T10:15:02.090Z",
+  "ownerSub": "8f0c2f1e-…",
+  "webSessionId": "a3c1…",
+  "ipHash": "5d41402abc4b2a76…"
+}
+```
 
 ## Internal routes
 
