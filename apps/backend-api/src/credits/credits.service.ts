@@ -14,6 +14,7 @@ import {
   creditPlanFor,
   creditsEnabled,
   sessionAccountId,
+  sessionBalanceExpiresAt,
   summarizeCredits,
   translateCreditsError,
   userAccount,
@@ -70,15 +71,25 @@ export class CreditsService {
         'Credits are not available on this deployment'
       );
     }
-    // A token just past its expiry still proves the tab, as it does for a refresh.
-    const claims = this.webSessions.verifyToken(
-      webSessionToken,
-      getWebSessionRefreshGraceSeconds()
-    );
+    // Accept exactly what a refresh accepts: a token just past its expiry
+    // (within the refresh grace), from a session that has not reached its
+    // maximum age and whose record is still live (not revoked or expired).
+    const graceSeconds = getWebSessionRefreshGraceSeconds();
+    const claims = this.webSessions.verifyToken(webSessionToken, graceSeconds);
     if (!claims) {
       throw new UnauthorizedException(
         'The web session token is not valid or has expired'
       );
+    }
+    if (claims.maxExp <= Math.floor(now.getTime() / 1000)) {
+      throw new UnauthorizedException('Web session has reached its maximum age');
+    }
+    const record = await this.database.getWebSession(claims.sid);
+    if (
+      !record ||
+      record.expiresAt.getTime() < now.getTime() - graceSeconds * 1000
+    ) {
+      throw new UnauthorizedException('Web session is no longer active');
     }
     let result;
     try {
@@ -86,6 +97,7 @@ export class CreditsService {
         webSessionId: claims.sid,
         ownerSub,
         sessionAccountId: sessionAccountId(claims.sid),
+        sessionExpiresAt: sessionBalanceExpiresAt(now),
         ownerAccount: userAccount(ownerSub, now),
       });
     } catch (error) {

@@ -273,7 +273,13 @@ export type CreateWebSessionJobResult =
   | { outcome: 'created'; job: VoiceJob }
   | { outcome: 'active-limit' }
   | { outcome: 'hourly-limit' }
-  | { outcome: 'insufficient-credits'; balances: CreditBalance[] };
+  | { outcome: 'insufficient-credits'; balances: CreditBalance[] }
+  /**
+   * A balance in the reservation (an anonymous session's) was claimed by an
+   * account, so it takes no new reservations; nothing was created. The
+   * caller retries against `claimedBy`'s own balance (#115).
+   */
+  | { outcome: 'session-claimed'; claimedBy: string };
 
 /** Move an anonymous session's clones and spent credits to an account (#115). */
 export interface ClaimWebSessionInput {
@@ -281,6 +287,12 @@ export interface ClaimWebSessionInput {
   ownerSub: string;
   /** The session's balance (`session:<sid>`). */
   sessionAccountId: string;
+  /**
+   * TTL for the session balance if it has none yet (it never cloned). It
+   * must outlive the web session, so `claimedBy` is not lost while the tab
+   * can still use it.
+   */
+  sessionExpiresAt: Date;
   /** The account's balance for today, which the session's usage is added to. */
   ownerAccount: CreditAccount;
 }
@@ -483,6 +495,14 @@ export interface JobStore {
    * Give an anonymous session's jobs to an account and add the seconds the
    * session spent to the account's balance (#115). The transfer happens at
    * most once per session; repeating the call only picks up stragglers.
+   *
+   * Every open reservation charged to the session's balance is re-pointed
+   * to the account in the same atomic write as the transfer, found from the
+   * session balance itself (never from an eventually consistent index), so
+   * a clone that later fails refunds the account it was charged to. Once
+   * claimed, the session balance refuses new reservations
+   * (`session-claimed`), so an anonymous submit racing the claim cannot
+   * leave seconds on it.
    */
   claimWebSession(input: ClaimWebSessionInput): Promise<ClaimWebSessionResult>;
   /**

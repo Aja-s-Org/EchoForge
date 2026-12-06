@@ -868,6 +868,12 @@ export class DynamoDBJobStore implements JobStore {
         const balances = await this.getCreditBalances(
           reservation.accounts.map((account) => account.id)
         );
+        // A claimed session balance is closed. Each reserve below is also
+        // conditional on it, for a claim that lands after this read.
+        const claimed = balances.find((balance) => balance.claimedBy);
+        if (claimed?.claimedBy) {
+          return { outcome: 'session-claimed', claimedBy: claimed.claimedBy };
+        }
         if (creditShortfall(reservation, balances).length > 0) {
           return { outcome: 'insufficient-credits', balances };
         }
@@ -908,7 +914,7 @@ export class DynamoDBJobStore implements JobStore {
                 ? [
                     this.holdPut(job.id, reservation.seconds, reservation.accounts),
                     ...reservation.accounts.map((account) =>
-                      this.creditReserve(account, reservation.seconds)
+                      this.creditReserve(account, reservation.seconds, job.id)
                     ),
                   ]
                 : []),
@@ -1428,9 +1434,11 @@ export class DynamoDBJobStore implements JobStore {
   /**
    * Step one moves the session's spent seconds to the account exactly once:
    * the session balance gains `claimedBy` on the condition that it had none
-   * and its `used` is unchanged since it was read, in the same transaction
-   * as the account's `ADD` and the re-pointing of any still-running clone's
-   * hold. Step two gives the session's unowned jobs the owner; it is
+   * and its `used` and open holds are unchanged since it was read, in the
+   * same transaction as the account's `ADD` and the re-pointing of every
+   * hold still charged to the session. A reserve racing this either commits
+   * first (and fails the claim's condition, which retries) or fails its own
+   * `attribute_not_exists(claimedBy)` condition. Step two gives the session's unowned jobs the owner; it is
    * idempotent, so a repeated claim only picks up jobs it missed.
    */
   async claimWebSession(
@@ -1458,54 +1466,65 @@ export class DynamoDBJobStore implements JobStore {
       }
 
       const used = this.numberValue(session?.['used']);
-      const jobs = this.liveJobs(await this.queryWebSessionJobs(input.webSessionId));
-      const holds = (
-        await Promise.all(jobs.map((job) => this.getHold(job.id)))
-      ).filter(
-        (hold): hold is HoldRecord =>
-          hold !== null &&
-          hold.accounts.some((account) => account.id === input.sessionAccountId)
+      // Every open reservation on the session, from the strongly read
+      // balance item itself: a reserve adds its job ID in the same write as
+      // its seconds, and a settlement removes it. The job index is
+      // eventually consistent and would miss a clone submitted just now.
+      const holdIds = this.stringSet(session?.['holds']);
+      const found = await Promise.all(holdIds.map((jobId) => this.getHold(jobId)));
+      if (found.some((hold) => hold === null)) {
+        // Settled since the balance was read: read both again.
+        await this.waitBeforeRetry(attempt);
+        continue;
+      }
+      const holds = (found as HoldRecord[]).filter((hold) =>
+        hold.accounts.some((account) => account.id === input.sessionAccountId)
       );
+      const owner: HoldAccount = {
+        id: input.ownerAccount.id,
+        expiresAt: this.toEpochSeconds(input.ownerAccount.expiresAt),
+      };
       const seconds = Math.max(0, used ?? 0);
+      const unchanged = [
+        'attribute_not_exists(#claimed)',
+        used === undefined ? 'attribute_not_exists(#used)' : '#used = :used',
+        holdIds.length === 0
+          ? 'attribute_not_exists(#holds)'
+          : 'size(#holds) = :holdCount',
+      ].join(' AND ');
       const items: TransactItem[] = [
         {
           Update: {
             TableName: this.tableName,
             Key: { id: this.creditId(input.sessionAccountId) },
+            // The session keeps `used`, so its anonymous allowance stays
+            // spent; its holds now belong to the account.
             UpdateExpression:
-              'SET #claimed = :owner, #expiresAt = if_not_exists(#expiresAt, :expiresAt)',
-            ConditionExpression:
-              used === undefined
-                ? 'attribute_not_exists(#claimed) AND attribute_not_exists(#used)'
-                : 'attribute_not_exists(#claimed) AND #used = :used',
+              'SET #claimed = :owner, #expiresAt = if_not_exists(#expiresAt, :expiresAt) REMOVE #holds',
+            ConditionExpression: unchanged,
             ExpressionAttributeNames: {
               '#claimed': 'claimedBy',
               '#expiresAt': 'expiresAt',
               '#used': 'used',
+              '#holds': 'holds',
             },
             ExpressionAttributeValues: {
               ':owner': input.ownerSub,
-              ':expiresAt': this.toEpochSeconds(input.ownerAccount.expiresAt),
+              ':expiresAt': this.toEpochSeconds(input.sessionExpiresAt),
               ...(used === undefined ? {} : { ':used': used }),
+              ...(holdIds.length === 0 ? {} : { ':holdCount': holdIds.length }),
             },
           },
         },
-        ...(seconds > 0
+        ...(seconds > 0 || holds.length > 0
           ? [
-              this.creditAdd(
-                {
-                  id: input.ownerAccount.id,
-                  expiresAt: this.toEpochSeconds(input.ownerAccount.expiresAt),
-                },
-                seconds
-              ),
+              this.creditAdd(owner, seconds, {
+                add: holds.map((hold) => hold.jobId),
+              }),
             ]
           : []),
         ...holds.map((hold) =>
-          this.holdRepoint(hold, input.sessionAccountId, {
-            id: input.ownerAccount.id,
-            expiresAt: this.toEpochSeconds(input.ownerAccount.expiresAt),
-          })
+          this.holdRepoint(hold, input.sessionAccountId, owner)
         ),
       ];
       try {
@@ -1856,21 +1875,36 @@ export class DynamoDBJobStore implements JobStore {
     };
   }
 
-  /** Reserve `seconds`, refusing if the balance no longer has room for them. */
-  private creditReserve(account: CreditAccount, seconds: number): TransactItem {
+  /**
+   * Reserve `seconds` for `jobId`, refusing if the balance no longer has
+   * room for them or was claimed by an account. The job ID joins the
+   * balance's `holds` set in the same write, so a claim can find every open
+   * reservation with one strongly consistent read.
+   */
+  private creditReserve(
+    account: CreditAccount,
+    seconds: number,
+    jobId: string
+  ): TransactItem {
     const limited = account.allowanceSeconds !== undefined;
     return {
       Update: {
         TableName: this.tableName,
         Key: { id: this.creditId(account.id) },
         UpdateExpression:
-          'SET #expiresAt = if_not_exists(#expiresAt, :expiresAt) ADD #used :seconds',
-        ...(limited
-          ? { ConditionExpression: 'attribute_not_exists(#used) OR #used <= :max' }
-          : {}),
-        ExpressionAttributeNames: { '#used': 'used', '#expiresAt': 'expiresAt' },
+          'SET #expiresAt = if_not_exists(#expiresAt, :expiresAt) ADD #used :seconds, #holds :hold',
+        ConditionExpression: limited
+          ? 'attribute_not_exists(#claimed) AND (attribute_not_exists(#used) OR #used <= :max)'
+          : 'attribute_not_exists(#claimed)',
+        ExpressionAttributeNames: {
+          '#used': 'used',
+          '#expiresAt': 'expiresAt',
+          '#holds': 'holds',
+          '#claimed': 'claimedBy',
+        },
         ExpressionAttributeValues: {
           ':seconds': seconds,
+          ':hold': new Set([jobId]),
           ':expiresAt': this.toEpochSeconds(account.expiresAt),
           ...(limited
             ? { ':max': (account.allowanceSeconds ?? 0) - seconds }
@@ -1880,30 +1914,56 @@ export class DynamoDBJobStore implements JobStore {
     };
   }
 
-  /** Unconditional adjustment: settlements, refunds and claim transfers. */
-  private creditAdd(account: HoldAccount, seconds: number): TransactItem {
+  /**
+   * Unconditional adjustment: settlements, refunds and claim transfers.
+   * `holds` adds or removes job IDs from the balance's open-hold set.
+   */
+  private creditAdd(
+    account: HoldAccount,
+    seconds: number,
+    holds: { add?: string[]; remove?: string[] } = {}
+  ): TransactItem {
+    const add = [
+      ...(seconds !== 0 ? ['#used :seconds'] : []),
+      ...(holds.add?.length ? ['#holds :add'] : []),
+    ];
+    const remove = holds.remove?.length ? ' DELETE #holds :remove' : '';
+    const usesHolds = Boolean(holds.add?.length || holds.remove?.length);
     return {
       Update: {
         TableName: this.tableName,
         Key: { id: this.creditId(account.id) },
         UpdateExpression:
-          'SET #expiresAt = if_not_exists(#expiresAt, :expiresAt) ADD #used :seconds',
-        ExpressionAttributeNames: { '#used': 'used', '#expiresAt': 'expiresAt' },
+          'SET #expiresAt = if_not_exists(#expiresAt, :expiresAt)' +
+          (add.length ? ` ADD ${add.join(', ')}` : '') +
+          remove,
+        ExpressionAttributeNames: {
+          '#expiresAt': 'expiresAt',
+          ...(seconds !== 0 ? { '#used': 'used' } : {}),
+          ...(usesHolds ? { '#holds': 'holds' } : {}),
+        },
         ExpressionAttributeValues: {
-          ':seconds': seconds,
           ':expiresAt': account.expiresAt,
+          ...(seconds !== 0 ? { ':seconds': seconds } : {}),
+          ...(holds.add?.length ? { ':add': new Set(holds.add) } : {}),
+          ...(holds.remove?.length ? { ':remove': new Set(holds.remove) } : {}),
         },
       },
     };
   }
 
+  /**
+   * Delete the hold and adjust every balance it was charged to. Each
+   * balance is written even when the charge equals the reservation, to
+   * drop the job from its open-hold set.
+   */
   private settlementItems(hold: HoldRecord, charged: number): TransactItem[] {
     const delta = charged - hold.seconds;
     return [
       this.holdDelete(hold),
-      ...(delta === 0
-        ? []
-        : hold.accounts.map((account) => this.creditAdd(account, delta))),
+      ...hold.accounts.map((account) =>
+        this.creditAdd(account, delta, { remove: [hold.jobId] })
+      ),
     ];
   }
 
@@ -2619,6 +2679,14 @@ export class DynamoDBJobStore implements JobStore {
 
   private stringValue(value: unknown): string | undefined {
     return typeof value === 'string' && value.length > 0 ? value : undefined;
+  }
+
+  /** A DynamoDB string set (unmarshalled as a JS Set) as a list. */
+  private stringSet(value: unknown): string[] {
+    if (!(value instanceof Set)) return [];
+    return [...(value as Set<unknown>)].filter(
+      (entry): entry is string => typeof entry === 'string' && entry.length > 0
+    );
   }
 
   private limitExpiresAt(): number {

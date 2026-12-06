@@ -8,34 +8,73 @@ import {
   remainingCreditSeconds,
   settledCreditSeconds,
   SPEECH_SECONDS_PER_CHARACTER,
+  SYLLABIC_CHARACTER_WEIGHT,
 } from './credit-math';
 
 describe('credit math (#115)', () => {
   describe('estimateCreditSeconds', () => {
+    const latin = (n: number) => 'a'.repeat(n);
+
     it('uses about 0.094 s of speech per character, rounded up', () => {
       expect(SPEECH_SECONDS_PER_CHARACTER).toBe(0.094);
-      expect(estimateCreditSeconds(100)).toBe(10); // 9.4 s
-      expect(estimateCreditSeconds(1000)).toBe(94);
-      expect(estimateCreditSeconds(5000)).toBe(470);
+      expect(estimateCreditSeconds(latin(100))).toBe(10); // 9.4 s
+      expect(estimateCreditSeconds(latin(1000))).toBe(94);
+      expect(estimateCreditSeconds(latin(5000))).toBe(470);
     });
 
     it('makes about 640 characters a minute without floating-point drift', () => {
       // 640 * 0.094 is 60.160000000000004 in floating point.
-      expect(estimateCreditSeconds(640)).toBe(61);
+      expect(estimateCreditSeconds(latin(640))).toBe(61);
       // 500 * 0.094 is exactly 47 and must not round up to 48.
-      expect(estimateCreditSeconds(500)).toBe(47);
+      expect(estimateCreditSeconds(latin(500))).toBe(47);
+    });
+
+    it('counts Cyrillic and accented Latin like plain Latin', () => {
+      expect(estimateCreditSeconds('я'.repeat(1000))).toBe(94);
+      expect(estimateCreditSeconds('é'.repeat(1000))).toBe(94);
+    });
+
+    it('counts CJK, kana and hangul at three times the Latin rate, as F5-TTS sizes them', () => {
+      expect(SYLLABIC_CHARACTER_WEIGHT).toBe(3);
+      expect(estimateCreditSeconds('你'.repeat(1000))).toBe(282);
+      expect(estimateCreditSeconds('か'.repeat(1000))).toBe(282);
+      expect(estimateCreditSeconds('カ'.repeat(1000))).toBe(282);
+      expect(estimateCreditSeconds('한'.repeat(1000))).toBe(282);
+      // An ideograph outside the BMP is one character, not two.
+      expect(estimateCreditSeconds('𠀀'.repeat(1000))).toBe(282);
+      // ~3,000 CJK characters no longer fit an anonymous 5-minute allowance.
+      expect(estimateCreditSeconds('你'.repeat(3000))).toBe(846);
+      // Mixed text: 500 Latin + 500 CJK.
+      expect(estimateCreditSeconds(latin(500) + '你'.repeat(500))).toBe(188);
+    });
+
+    it('counts the untrimmed text it is given', () => {
+      expect(estimateCreditSeconds(`  ${latin(998)}  `)).toBe(
+        estimateCreditSeconds(latin(1002))
+      );
     });
 
     it('scales with speed: faster speech is shorter', () => {
-      expect(estimateCreditSeconds(1000, 2)).toBe(47);
-      expect(estimateCreditSeconds(1000, 0.5)).toBe(188);
+      expect(estimateCreditSeconds(latin(1000), 2)).toBe(47);
+      expect(estimateCreditSeconds(latin(1000), 0.5)).toBe(188);
+    });
+
+    it('clamps speed to the accepted range so it can never undercut the audio', () => {
+      expect(estimateCreditSeconds(latin(1000), 10)).toBe(47);
+      expect(estimateCreditSeconds(latin(1000), 0.1)).toBe(188);
+    });
+
+    it('allows for F5-TTS slowing a text under 10 bytes', () => {
+      // 9 bytes at 0.3 x speed: 9 * 0.094 / 0.3 = 2.82 s.
+      expect(estimateCreditSeconds('Hello you')).toBe(3);
+      expect(estimateCreditSeconds('Hello you!')).toBe(1);
     });
 
     it('ignores a nonsensical speed and never reserves less than a second', () => {
-      expect(estimateCreditSeconds(1000, 0)).toBe(94);
-      expect(estimateCreditSeconds(1000, Number.NaN)).toBe(94);
-      expect(estimateCreditSeconds(1)).toBe(1);
-      expect(estimateCreditSeconds(0)).toBe(1);
+      expect(estimateCreditSeconds(latin(1000), 0)).toBe(94);
+      expect(estimateCreditSeconds(latin(1000), Number.NaN)).toBe(94);
+      expect(estimateCreditSeconds('a')).toBe(1);
+      expect(estimateCreditSeconds('')).toBe(1);
     });
   });
 

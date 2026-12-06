@@ -200,6 +200,48 @@ describe('VoiceService web sessions', () => {
       ).resolves.toMatchObject({ status: 'queued' });
     });
 
+    it('counts IPv6 visitors per /64, so a new address in it does not reset the cap', async () => {
+      vi.stubEnv('VOICE_CREDITS_ANONYMOUS_MINUTES', '0.25');
+      await service.cloneVoice(request(SID_A), '2001:db8:1:2::a', SID_A);
+
+      await expect(
+        service.cloneVoice(request(SID_B), '2001:db8:1:2::b', SID_B),
+      ).rejects.toMatchObject({ status: 402 });
+      expect(await balances(`ip:2001:db8:1:2::/64:${day()}`)).toEqual([10]);
+    });
+
+    it('refuses a CJK script whose audio would exceed the anonymous allowance', async () => {
+      // 3,000 characters at 0.282 s each is ~14 minutes, not ~4.7.
+      await expect(
+        service.cloneVoice(request(SID_A, '你'.repeat(3000)), IP, SID_A),
+      ).rejects.toMatchObject({ status: 402 });
+      expect(await balances(`session:${SID_A}`)).toEqual([0]);
+    });
+
+    it('charges the claiming account for a submit that lands after the tab was claimed', async () => {
+      await store.claimWebSession({
+        webSessionId: SID_A,
+        ownerSub: 'sub-ada',
+        sessionAccountId: `session:${SID_A}`,
+        sessionExpiresAt: new Date(Date.now() + 86_400_000),
+        ownerAccount: {
+          id: `user:sub-ada:${day()}`,
+          allowanceSeconds: 900,
+          expiresAt: new Date(Date.now() + 86_400_000),
+        },
+      });
+
+      // The request was authenticated as anonymous before the login.
+      const result = await service.cloneVoice(request(SID_A), IP, SID_A);
+
+      const job = await store.get(result.jobId);
+      expect(job?.ownerSub).toBe('sub-ada');
+      expect(job?.credits).toEqual({ reservedSeconds: 10 });
+      expect(
+        await balances(`user:sub-ada:${day()}`, `session:${SID_A}`, `ip:${IP}:${day()}`),
+      ).toEqual([10, 0, 0]);
+    });
+
     it('leaves API-key clients without credits', async () => {
       const result = await service.cloneVoice(
         { voiceSampleFile: 'uploads/1234567890-audio.wav', transcription: text },

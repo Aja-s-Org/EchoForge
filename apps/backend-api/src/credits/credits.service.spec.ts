@@ -19,14 +19,28 @@ describe('CreditsService (#115)', () => {
   let verifyToken: ReturnType<typeof vi.fn>;
   let credits: CreditsService;
 
-  beforeEach(() => {
+  const NOW_S = Math.floor(NOW.getTime() / 1000);
+
+  beforeEach(async () => {
     store = new InMemoryJobStore();
     verifyToken = vi.fn((token: string) =>
-      token === 'tab-token' ? { sid: SID } : null
+      token === 'tab-token'
+        ? { sid: SID, iat: NOW_S - 60, exp: NOW_S + 3600, maxExp: NOW_S + 86_400 }
+        : token === 'old-token'
+          ? { sid: SID, iat: NOW_S - 90_000, exp: NOW_S - 60, maxExp: NOW_S - 1 }
+          : null
     );
     credits = new CreditsService(new DatabaseService(store), {
       verifyToken,
     } as unknown as WebSessionService);
+    await store.createWebSession({
+      sessionId: SID,
+      clientIp: '1.2.3.4',
+      createdAt: new Date(NOW.getTime() - 60_000),
+      expiresAt: new Date(NOW.getTime() + 3_600_000),
+      rateLimitSince: new Date(0),
+      maxPerIp: 100,
+    });
   });
 
   afterEach(() => {
@@ -118,6 +132,26 @@ describe('CreditsService (#115)', () => {
       vi.stubEnv('WEB_SESSION_REFRESH_GRACE_SECONDS', '600');
       await credits.claim('sub-a', 'tab-token', NOW);
       expect(verifyToken).toHaveBeenCalledWith('tab-token', expect.any(Number));
+    });
+
+    it('refuses a session that reached its maximum age, as a refresh does', async () => {
+      await expect(
+        credits.claim('sub-a', 'old-token', NOW)
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+    });
+
+    it('refuses a revoked session whose token still verifies', async () => {
+      await store.deleteWebSession(SID);
+      await expect(
+        credits.claim('sub-a', 'tab-token', NOW)
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+    });
+
+    it('refuses a session whose record expired beyond the refresh grace', async () => {
+      vi.stubEnv('WEB_SESSION_REFRESH_GRACE_SECONDS', '60');
+      await expect(
+        credits.claim('sub-a', 'tab-token', new Date(NOW.getTime() + 3_700_000))
+      ).rejects.toBeInstanceOf(UnauthorizedException);
     });
 
     it('refuses a bad web-session token with 401', async () => {

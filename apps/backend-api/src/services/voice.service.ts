@@ -2,6 +2,7 @@ import {
   Inject,
   Optional,
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   GoneException,
   Injectable,
@@ -298,25 +299,42 @@ export class VoiceService {
     identity: { ownerSub?: string; clientIp?: string },
   ): Promise<VoiceJob> {
     const now = new Date();
-    const plan = creditPlanFor({ webSessionId, ...identity }, now);
+    // The exact submitted text, untrimmed, as the web app estimates it.
     const estimateSeconds = estimateCreditSeconds(
-      input.transcription.length,
+      input.transcription,
       input.speed ?? 1,
     );
+    let job = input;
+    let plan = creditPlanFor({ webSessionId, ...identity }, now);
     let result;
-    try {
-      result = await this.databaseService.createWebSessionJob({
-        ...input,
-        webSessionId,
-        maxActiveJobs: getWebSessionMaxActiveJobs(),
-        maxClonesPerHour: getWebSessionMaxClonesPerHour(),
-        clonesSince: new Date(now.getTime() - 60 * 60 * 1000),
-        ...(plan
-          ? { creditReservation: { seconds: estimateSeconds, accounts: plan.accounts } }
-          : {}),
-      });
-    } catch (error) {
-      throw translateCreditsError(error);
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        result = await this.databaseService.createWebSessionJob({
+          ...job,
+          webSessionId,
+          maxActiveJobs: getWebSessionMaxActiveJobs(),
+          maxClonesPerHour: getWebSessionMaxClonesPerHour(),
+          clonesSince: new Date(now.getTime() - 60 * 60 * 1000),
+          ...(plan
+            ? { creditReservation: { seconds: estimateSeconds, accounts: plan.accounts } }
+            : {}),
+        });
+      } catch (error) {
+        throw translateCreditsError(error);
+      }
+      if (result.outcome !== 'session-claimed' || attempt > 0) break;
+      // The tab's session was claimed by an account (a login in this or
+      // another tab) after this request was authenticated. Its anonymous
+      // balance is closed: charge the account that claimed it, and give it
+      // the clone, as the claim would have.
+      job = { ...input, ownerSub: result.claimedBy };
+      plan = creditPlanFor({ webSessionId, ownerSub: result.claimedBy }, now);
+    }
+
+    if (result.outcome === 'session-claimed') {
+      throw new ConflictException(
+        'This tab’s clones were just moved to an account. Try again.',
+      );
     }
 
     if (result.outcome === 'insufficient-credits') {

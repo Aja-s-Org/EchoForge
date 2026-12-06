@@ -8,6 +8,8 @@ import {
   CreditBalance,
   CreditsUnsupportedError,
 } from '../jobs/job-store';
+import { ipLimitKey } from '../config/ip-limit-key';
+import { getWebSessionMaxAgeSeconds } from '../config/web-session.config';
 import {
   creditBalanceExpiresAt,
   creditDay,
@@ -81,6 +83,26 @@ export function sessionAccountId(webSessionId: string): string {
   return `session:${webSessionId}`;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * TTL for a session balance first written at `now`: a day past the longest
+ * a web session can live from then (WEB_SESSION_MAX_AGE_SECONDS). The store
+ * sets it only when the item is created, which is never before the session
+ * was, so the tab's allowance never resets and `claimedBy` is never lost
+ * while the session can still be used.
+ */
+export function sessionBalanceExpiresAt(now: Date = new Date()): Date {
+  return new Date(
+    now.getTime() + getWebSessionMaxAgeSeconds() * 1000 + DAY_MS
+  );
+}
+
+/** An anonymous visitor's balance for today, keyed by IP (IPv6: its /64). */
+export function ipAccountId(clientIp: string, day: string): string {
+  return `ip:${ipLimitKey(clientIp)}:${day}`;
+}
+
 /** A signed-in user's balance for today. */
 export function userAccount(
   ownerSub: string,
@@ -116,22 +138,21 @@ export function creditPlanFor(
   }
   const day = creditDay(now);
   const allowanceSeconds = anonymousAllowanceSeconds(env);
-  const expiresAt = creditBalanceExpiresAt(day);
   return {
     scope: 'anonymous',
     accounts: [
       {
         id: sessionAccountId(identity.webSessionId),
         allowanceSeconds,
-        expiresAt,
+        expiresAt: sessionBalanceExpiresAt(now),
       },
       // A new tab is a new session, but not a new IP: this keeps the cap.
       ...(identity.clientIp
         ? [
             {
-              id: `ip:${identity.clientIp}:${day}`,
+              id: ipAccountId(identity.clientIp, day),
               allowanceSeconds,
-              expiresAt,
+              expiresAt: creditBalanceExpiresAt(day),
             },
           ]
         : []),

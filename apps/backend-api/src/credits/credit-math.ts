@@ -4,25 +4,15 @@
  * stay exact integers in the store.
  */
 
-/** Measured speech rate: about 0.094 s of audio per character (~640 a minute). */
-export const SPEECH_SECONDS_PER_CHARACTER = 0.094;
+export {
+  estimateCreditSeconds,
+  SPEECH_SECONDS_PER_CHARACTER,
+  SYLLABIC_CHARACTER_WEIGHT,
+} from './credit-estimate';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Balance items outlive their day by a few days, then DynamoDB TTL removes them. */
 export const CREDIT_BALANCE_TTL_DAYS = 3;
-
-/**
- * Seconds to reserve for a clone of `characters` characters at `speed`.
- * Faster speech is shorter, so the estimate scales with 1 / speed. Never less
- * than one second, so every accepted clone holds something.
- */
-export function estimateCreditSeconds(characters: number, speed = 1): number {
-  const safeSpeed = Number.isFinite(speed) && speed > 0 ? speed : 1;
-  const seconds =
-    (Math.max(0, characters) * SPEECH_SECONDS_PER_CHARACTER) / safeSpeed;
-  // Round away floating-point noise first (640 * 0.094 is 60.160000000000004).
-  return Math.max(1, Math.ceil(Number(seconds.toFixed(6))));
-}
 
 /** The real output duration, rounded up to whole seconds. */
 export function settledCreditSeconds(durationMs: number): number {

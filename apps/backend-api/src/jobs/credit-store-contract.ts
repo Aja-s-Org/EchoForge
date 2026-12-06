@@ -316,6 +316,7 @@ export function creditStoreContract(makeStore: () => JobStore): void {
         webSessionId: sid,
         ownerSub: 'sub-h',
         sessionAccountId: sessionId,
+        sessionExpiresAt: EXPIRES,
         ownerAccount: account('user:sub-h:d', 900),
       });
 
@@ -326,9 +327,14 @@ export function creditStoreContract(makeStore: () => JobStore): void {
     });
     const owned = await store.get(job.id);
     expect(owned?.ownerSub).toBe('sub-h');
-    expect(owned!.expiresAt.getTime() - owned!.createdAt.getTime()).toBe(
-      OWNED_VOICE_JOB_TTL_MS
-    );
+    // DynamoDB keeps `expiresAt` in whole epoch seconds: allow one second.
+    expect(
+      Math.abs(
+        owned!.expiresAt.getTime() -
+          owned!.createdAt.getTime() -
+          OWNED_VOICE_JOB_TTL_MS
+      )
+    ).toBeLessThanOrEqual(1000);
     expect(await used(store, 'user:sub-h:d')).toEqual([50]);
 
     // Repeating it is harmless; another account cannot take the same session.
@@ -343,6 +349,7 @@ export function creditStoreContract(makeStore: () => JobStore): void {
         webSessionId: sid,
         ownerSub: 'sub-other',
         sessionAccountId: sessionId,
+        sessionExpiresAt: EXPIRES,
         ownerAccount: account('user:sub-other:d', 900),
       })
     ).resolves.toEqual({ outcome: 'claimed-by-other' });
@@ -371,6 +378,7 @@ export function creditStoreContract(makeStore: () => JobStore): void {
       webSessionId: sid,
       ownerSub: 'sub-i',
       sessionAccountId: sessionId,
+      sessionExpiresAt: EXPIRES,
       ownerAccount: account('user:sub-i:d', 900),
     });
     expect(await used(store, 'user:sub-i:d')).toEqual([60]);
@@ -390,9 +398,112 @@ export function creditStoreContract(makeStore: () => JobStore): void {
         webSessionId: sid,
         ownerSub: 'sub-j',
         sessionAccountId: `session:${sid}`,
+        sessionExpiresAt: EXPIRES,
         ownerAccount: account('user:sub-j:d', 900),
       })
     ).resolves.toEqual({ outcome: 'claimed', jobs: 0, transferredSeconds: 0 });
     expect(await used(store, 'user:sub-j:d')).toEqual([0]);
+  });
+
+  it('re-points every hold charged to the session, even one the job index has not caught up with', async () => {
+    // The clone's job lives under another tab ID, so a claim that looked
+    // holds up through the session's jobs (an eventually consistent index
+    // in DynamoDB) would miss it, as it misses a clone submitted just now.
+    const store = makeStore();
+    const sid = newSid();
+    const sessionId = `session:${sid}`;
+    const unseen = await created(
+      reserve(store, newSid(), 60, [
+        account(sessionId, 300),
+        account('ip:7.7.7.7:d', 300),
+      ])
+    );
+    const seen = await created(
+      reserve(store, sid, 30, [
+        account(sessionId, 300),
+        account('ip:7.7.7.7:d', 300),
+      ])
+    );
+    await running(store, unseen.id);
+    await running(store, seen.id);
+
+    await expect(
+      store.claimWebSession({
+        webSessionId: sid,
+        ownerSub: 'sub-k',
+        sessionAccountId: sessionId,
+        sessionExpiresAt: EXPIRES,
+        ownerAccount: account('user:sub-k:d', 900),
+      })
+    ).resolves.toMatchObject({ outcome: 'claimed', transferredSeconds: 90 });
+    expect(await used(store, 'user:sub-k:d', sessionId)).toEqual([90, 90]);
+
+    // Both settle against the account: a failure refunds it, not the session.
+    await store.applyEvent(event(unseen.id, 1, 'failed'));
+    await store.applyEvent(
+      event(seen.id, 1, 'completed', { durationMs: 20_000 })
+    );
+    expect(
+      await used(store, 'user:sub-k:d', sessionId, 'ip:7.7.7.7:d')
+    ).toEqual([20, 90, 20]);
+  });
+
+  it('refuses a new reservation on a claimed session and names the account', async () => {
+    const store = makeStore();
+    const sid = newSid();
+    const sessionId = `session:${sid}`;
+    await store.claimWebSession({
+      webSessionId: sid,
+      ownerSub: 'sub-l',
+      sessionAccountId: sessionId,
+      sessionExpiresAt: EXPIRES,
+      ownerAccount: account('user:sub-l:d', 900),
+    });
+
+    // An anonymous submit authenticated before the login lands after it.
+    const late = await reserve(store, sid, 60, [
+      account(sessionId, 300),
+      account('ip:8.8.8.8:d', 300),
+    ]);
+
+    expect(late).toEqual({ outcome: 'session-claimed', claimedBy: 'sub-l' });
+    expect(await store.countWebSessionClones(sid, new Date(0))).toBe(0);
+    expect(await used(store, sessionId, 'ip:8.8.8.8:d')).toEqual([0, 0]);
+  });
+
+  it('never strands seconds on the session when a submit races the claim', async () => {
+    for (let round = 0; round < 5; round += 1) {
+      const store = makeStore();
+      const sid = newSid();
+      const sessionId = `session:${sid}`;
+      const owner = `user:sub-m${round}:d`;
+      const [submitted, claim] = await Promise.all([
+        reserve(store, sid, 60, [account(sessionId, 300)]),
+        store.claimWebSession({
+          webSessionId: sid,
+          ownerSub: `sub-m${round}`,
+          sessionAccountId: sessionId,
+          sessionExpiresAt: EXPIRES,
+          ownerAccount: account(owner, 900),
+        }),
+      ]);
+      expect(claim.outcome).toBe('claimed');
+      if (submitted.outcome === 'created') {
+        // It won: the claim moved its reservation to the account, so its
+        // failure refunds the account.
+        await store.update(submitted.job.id, {
+          status: 'failed',
+          error: 'boom',
+        });
+        expect(claim).toMatchObject({ transferredSeconds: 60 });
+        expect(await used(store, owner)).toEqual([0]);
+      } else {
+        expect(submitted).toEqual({
+          outcome: 'session-claimed',
+          claimedBy: `sub-m${round}`,
+        });
+        expect(await used(store, owner, sessionId)).toEqual([0, 0]);
+      }
+    }
   });
 }

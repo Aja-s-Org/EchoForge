@@ -294,6 +294,11 @@ export class InMemoryJobStore implements JobStore {
       const balances = this.readBalances(
         reservation.accounts.map((account) => account.id)
       );
+      // A claimed session balance is closed to new reservations.
+      const claimed = balances.find((balance) => balance.claimedBy);
+      if (claimed?.claimedBy) {
+        return { outcome: 'session-claimed', claimedBy: claimed.claimedBy };
+      }
       if (creditShortfall(reservation, balances).length > 0) {
         return { outcome: 'insufficient-credits', balances };
       }
@@ -348,10 +353,9 @@ export class InMemoryJobStore implements JobStore {
         claimedBy: input.ownerSub,
       });
       this.addUsage(input.ownerAccount.id, transferredSeconds);
-      // Clones still running settle against the account from now on.
-      for (const job of sessionJobs) {
-        const hold = this.holds.get(job.id);
-        if (!hold) continue;
+      // Every reservation still charged to the session settles against the
+      // account from now on, whichever job it belongs to.
+      for (const hold of this.holds.values()) {
         hold.accountIds = hold.accountIds.map((id) =>
           id === input.sessionAccountId ? input.ownerAccount.id : id
         );
