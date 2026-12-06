@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { JobStatusResponse } from '../api/types';
-import { describeJob, downloadableStatus, failureReason } from './jobView';
+import { describeJob, downloadableStatus, failureReason, stageOf, timeLeft } from './jobView';
+import { stepsFor } from '../components/JobDetail';
 
 const base: JobStatusResponse = {
   jobId: 'a'.repeat(32),
@@ -8,76 +9,112 @@ const base: JobStatusResponse = {
   createdAt: '2026-12-01T10:00:00.000Z',
 };
 
-describe('describeJob', () => {
-  it('shows a queued job as waiting for a worker', () => {
-    expect(describeJob(base)).toMatchObject({ tone: 'waiting', group: 'active', label: 'Starting a worker' });
+const STARTED = '2026-12-01T10:00:00.000Z';
+const at = (minutes: number) => Date.parse(STARTED) + minutes * 60_000;
+
+describe('describeJob (#132)', () => {
+  it('shows a queued job as queued with a typical wait', () => {
+    expect(describeJob(base)).toMatchObject({
+      tone: 'waiting',
+      group: 'active',
+      label: 'Queued',
+      hint: 'usually 3–5 min to start',
+    });
   });
 
-  it('counts chunks and time left for a single-part clone', () => {
-    const view = describeJob(
-      { ...base, status: 'generating', startedAt: '2026-12-01T10:00:00.000Z', progress: { stage: 'generating', current: 2, total: 8 } },
-      { estimatedTime: 600, now: Date.parse('2026-12-01T10:02:00.000Z') },
+  it('uses plain stages: Queued, Starting, Generating, Saving, Ready, Failed', () => {
+    const stages = (['queued', 'dispatched', 'running', 'transcribing', 'generating', 'uploading', 'completed', 'failed'] as const).map(
+      (status) => stageOf(status),
     );
-    expect(view.label).toBe('Generating · 2 of 8 chunks');
+    expect(stages).toEqual(['Queued', 'Starting', 'Starting', 'Starting', 'Generating', 'Saving', 'Ready', 'Failed']);
+    expect(stageOf('provisioning')).toBe('Starting');
+  });
+
+  it('shows one bar from the API’s progress, with the percentage while generating', () => {
+    const view = describeJob(
+      { ...base, status: 'generating', startedAt: STARTED, progress: 42 },
+      { estimatedTime: 600, now: at(2) },
+    );
+    expect(view.label).toBe('Generating · 42%');
+    expect(view.bars).toEqual([{ fraction: 0.42, label: 'Progress' }]);
     expect(view.hint).toBe('about 8 min left');
-    expect(view.bars).toEqual([{ fraction: 0.25, label: 'Generating' }]);
+
+    const saving = describeJob({ ...base, status: 'uploading', startedAt: STARTED, progress: 90 });
+    expect(saving).toMatchObject({ label: 'Saving', bars: [{ fraction: 0.9 }] });
   });
 
-  it('prefers a newer server estimate after a GPU job falls back to CPU', () => {
-    const view = describeJob(
-      {
-        ...base,
-        status: 'generating',
-        startedAt: '2026-12-01T10:00:00.000Z',
-        estimatedTime: 1200,
-      },
-      { estimatedTime: 600, now: Date.parse('2026-12-01T10:02:00.000Z') },
-    );
-    expect(view.hint).toBe('about 18 min left');
+  it('never mentions parts, chunks or joining, for split and single clones alike', () => {
+    const statuses: JobStatusResponse[] = [
+      { ...base, status: 'dispatched' },
+      { ...base, status: 'running', startedAt: STARTED, progress: 4 },
+      { ...base, status: 'generating', startedAt: STARTED, progress: 55 },
+      { ...base, status: 'uploading', startedAt: STARTED, progress: 90 },
+      { ...base, status: 'failed', error: 'Something went wrong generating your audio. Please try again.' },
+    ];
+    for (const status of statuses) {
+      const view = describeJob(status, { estimatedTime: 600, now: at(3) });
+      const text = [view.label, view.hint, view.reason, ...view.bars.map((bar) => bar.label)].join(' ');
+      expect(text).not.toMatch(/part|chunk|join|parallel|split/i);
+    }
+    const steps = stepsFor({ ...base, status: 'generating', startedAt: STARTED }).map((step) => step.label);
+    expect(steps).toEqual(['Queued', 'Starting', 'Generating', 'Saving', 'Ready']);
   });
 
-  it('shows one bar per part for a split clone', () => {
-    const view = describeJob({
-      ...base,
-      status: 'generating',
-      progress: { stage: 'generating', current: 1, total: 3 },
-      parts: [
-        { part: 0, stage: 'partCompleted', current: 8, total: 8 },
-        { part: 1, stage: 'generating', current: 3, total: 6 },
-        { part: 2, stage: 'queued' },
-      ],
-    });
-    expect(view).toMatchObject({ isSplit: true, partsDone: 1, partCount: 3, label: 'Generating · 1 of 3 parts done' });
-    expect(view.bars.map((bar) => bar.fraction)).toEqual([1, 0.5, 0]);
-  });
-
-  it('says it is joining once every part is done', () => {
-    const view = describeJob({
-      ...base,
-      status: 'uploading',
-      parts: [
-        { part: 0, stage: 'partCompleted' },
-        { part: 1, stage: 'partCompleted' },
-      ],
-    });
-    expect(view.label).toBe('Joining parts');
+  it('shows a moving stripe until the API reports progress', () => {
+    const view = describeJob({ ...base, status: 'running', startedAt: STARTED });
+    expect(view.bars).toEqual([{ fraction: undefined, label: 'Progress' }]);
   });
 
   it('marks completed, failed and missing jobs', () => {
-    expect(describeJob({ ...base, status: 'completed' })).toMatchObject({ tone: 'ready', group: 'ready' });
-    expect(describeJob({ ...base, status: 'failed', error: 'ValueError: Reference audio is too short' })).toMatchObject({
+    expect(describeJob({ ...base, status: 'completed', progress: 100 })).toMatchObject({ tone: 'ready', group: 'ready', bars: [] });
+    expect(
+      describeJob({ ...base, status: 'failed', error: 'Something went wrong generating your audio. Please try again.' }),
+    ).toMatchObject({
       tone: 'failed',
-      reason: 'Reference audio is too short',
+      label: 'Failed',
+      bars: [],
+      reason: 'Something went wrong generating your audio. Please try again.',
     });
     expect(describeJob(undefined, { missing: true })).toMatchObject({ tone: 'unknown', group: 'other' });
   });
 });
 
+describe('timeLeft (#132)', () => {
+  const generating = (progress: number): JobStatusResponse => ({
+    ...base,
+    status: 'generating',
+    startedAt: STARTED,
+    progress,
+  });
+
+  it('counts down from the estimate while the clone keeps up', () => {
+    expect(timeLeft(generating(20), 600, at(2))).toBe('about 8 min left');
+  });
+
+  it('prefers a newer server estimate after a GPU job falls back to CPU', () => {
+    expect(timeLeft({ ...generating(10), estimatedTime: 1200 }, 600, at(2))).toBe('about 18 min left');
+  });
+
+  it('does not hit zero and stay there when the clone runs past its estimate', () => {
+    // 12 minutes into a 10-minute estimate, half done: half the estimate is left.
+    expect(timeLeft(generating(50), 600, at(12))).toBe('about 5 min left');
+    expect(timeLeft(generating(95), 600, at(30))).toBe('less than a minute left');
+  });
+
+  it('has nothing to say before the clone starts or without an estimate', () => {
+    expect(timeLeft({ ...base, status: 'dispatched' }, 600, at(1))).toBeUndefined();
+    expect(timeLeft(generating(50), undefined, at(1))).toBeUndefined();
+  });
+});
+
 describe('failureReason', () => {
-  it('explains timeouts and hides unreadable errors', () => {
+  it('shows a short friendly message, explaining only timeouts further', () => {
     expect(failureReason('TimeoutError: deadline')).toMatch(/ran out of time/);
-    expect(failureReason(undefined)).toMatch(/Something went wrong/);
-    expect(failureReason(`RuntimeError: ${'x'.repeat(300)}`)).toMatch(/Something went wrong/);
+    expect(failureReason(undefined)).toBe('Something went wrong generating your audio. Please try again.');
+    // An older API's raw worker error is not shown.
+    expect(failureReason('ValueError: Reference audio is too short')).toBe(
+      'Something went wrong generating your audio. Please try again.',
+    );
   });
 });
 

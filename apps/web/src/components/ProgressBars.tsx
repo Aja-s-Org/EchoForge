@@ -1,6 +1,6 @@
 import type { Bar, Tone } from '../lib/jobView';
 
-/** One bar per part (or a single bar); an unknown amount shows as a moving stripe. */
+/** The clone's progress bar; an unknown amount shows as a moving stripe. */
 export function ProgressBars({ bars, tone }: { bars: Bar[]; tone: Tone }) {
   if (bars.length === 0) return null;
   return (

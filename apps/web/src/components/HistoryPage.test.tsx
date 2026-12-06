@@ -99,7 +99,7 @@ describe('history page (#118)', () => {
                 jobId: 'c'.repeat(32),
                 firstLine: 'Broken one',
                 status: 'failed',
-                error: 'ValueError: The voice sample is silent',
+                error: 'Something went wrong generating your audio. Please try again.',
               }),
               entry({ jobId: 'd'.repeat(32), firstLine: 'Busy one', status: 'generating' }),
             ],
@@ -124,7 +124,7 @@ describe('history page (#118)', () => {
     expect(row(1).getByText('Audio expired')).toBeTruthy();
     expect(row(1).queryByRole('link', { name: /Download/ })).toBeNull();
     expect(row(2).getByText('Failed')).toBeTruthy();
-    expect(row(2).getByText('The voice sample is silent')).toBeTruthy();
+    expect(row(2).getByText('Something went wrong generating your audio. Please try again.')).toBeTruthy();
     expect(row(3).getByText('In progress')).toBeTruthy();
     // A running clone cannot be deleted yet.
     expect(row(3).queryByRole('button', { name: /Delete/ })).toBeNull();

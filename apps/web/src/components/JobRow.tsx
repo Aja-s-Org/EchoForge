@@ -23,13 +23,7 @@ export function JobRow({
   onForget: (job: StoredJob) => void;
 }) {
   const [actionError, setActionError] = useState<string>();
-  const meta = [
-    `Voice: ${job.voice}`,
-    `${formatCount(job.script.length)} characters`,
-    view.partCount ? `split into ${view.partCount} parts` : undefined,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const meta = `Voice: ${job.voice} · ${formatCount(job.script.length)} characters`;
 
   return (
     <li className="job-row">
@@ -75,9 +69,7 @@ export function JobRow({
           <button type="button" className="btn btn-outline" onClick={() => onForget(job)}>
             Remove
           </button>
-        ) : view.tone === 'ready' ? null : view.isSplit ? (
-          <a className="details-link" href={jobHref(job.jobId)}>Details →</a>
-        ) : (
+        ) : view.tone === 'ready' ? null : (
           <CopyButton value={job.jobId} label="Copy job ID" />
         )}
       </div>

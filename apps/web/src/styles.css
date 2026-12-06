@@ -590,12 +590,6 @@ button {
   display: flex;
   justify-content: flex-end;
 }
-.details-link {
-  color: var(--muted);
-  font-size: 14px;
-  text-decoration: none;
-  padding: 12px 0;
-}
 
 .status-icon {
   width: 44px;
@@ -782,20 +776,6 @@ button {
 .step-label { font-weight: 600; font-size: 14px; }
 .step.is-next .step-label { color: var(--muted); }
 .step-detail { color: var(--subtle); }
-
-.parts-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 12px;
-}
-.part-card {
-  padding: 16px;
-  border-radius: var(--radius-md);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.part-name { font-weight: 600; }
 
 .detail-columns {
   display: grid;
