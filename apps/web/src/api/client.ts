@@ -1,9 +1,12 @@
 import { ApiError, apiErrorFrom } from './errors';
 import type {
+  ClaimResult,
   CloneAccepted,
   CloneRequest,
+  CreditSummary,
   JobStatusResponse,
   ResultDownload,
+  ResultPlayback,
   UploadTicket,
   WebSession,
 } from './types';
@@ -24,8 +27,10 @@ export interface ApiClientOptions {
   turnstileToken?: () => Promise<string | undefined>;
   /**
    * The logged-in user's Cognito ID token, if any (#118). Sent with clones
-   * as `X-Account-Token` so they land in the account's history; the tab's
-   * web session stays in `Authorization` and keeps its limits.
+   * as `X-Account-Token` so they land in the account's history and draw on
+   * the account's minutes, and with status, result and credit reads so the
+   * owner can download (#115). The tab's web session stays in
+   * `Authorization` and keeps its limits.
    */
   accountToken?: () => Promise<string | undefined>;
   /**
@@ -36,10 +41,14 @@ export interface ApiClientOptions {
   refreshAccountToken?: (refused: string) => Promise<string>;
 }
 
-/** Header carrying the account's ID token on POST /voice/clone (#118). */
+/** Header carrying the account's ID token beside the web session (#118). */
 export const ACCOUNT_TOKEN_HEADER = 'X-Account-Token';
 /** The API's error code when it refuses that token. */
 export const ACCOUNT_TOKEN_INVALID = 'AccountTokenInvalid';
+/** 402: the clone's estimate is more than the minutes left (#115). */
+export const INSUFFICIENT_CREDITS = 'InsufficientCredits';
+/** 403: an anonymous visitor asked for a download (#115). */
+export const SIGN_UP_TO_DOWNLOAD = 'SignUpToDownload';
 
 /**
  * Talks to the EchoForge API with this tab's web-session token (#58). The
@@ -79,16 +88,75 @@ export class ApiClient {
    * anonymously.
    */
   async clone(request: CloneRequest): Promise<CloneAccepted> {
-    const send = (idToken: string | undefined) =>
+    // The guard refuses the token before a job exists, so retrying cannot
+    // start the clone twice.
+    return this.withAccount((headers) =>
       this.authed<CloneAccepted>('/voice/clone', {
         method: 'POST',
         body: JSON.stringify(request),
-        ...(idToken ? { headers: { [ACCOUNT_TOKEN_HEADER]: idToken } } : {}),
-      });
+        ...headers,
+      }),
+    );
+  }
 
+  /**
+   * A job's status. With the account's token, the API knows whether the
+   * result may be downloaded or, for an anonymous visitor, only played (#115).
+   */
+  jobStatus(jobId: string): Promise<JobStatusResponse> {
+    return this.withAccount((headers) =>
+      this.authed<JobStatusResponse>(`/voice/jobs/${encodeURIComponent(jobId)}`, headers),
+    );
+  }
+
+  /** A download link; refused (403 SignUpToDownload) for anonymous visitors. */
+  result(jobId: string): Promise<ResultDownload> {
+    return this.withAccount((headers) =>
+      this.authed<ResultDownload>(`/voice/results/${encodeURIComponent(jobId)}`, headers),
+    );
+  }
+
+  /** A short-lived link that plays the result in the page (#115). */
+  playback(jobId: string): Promise<ResultPlayback> {
+    return this.authed<ResultPlayback>(
+      `/voice/results/${encodeURIComponent(jobId)}/playback`,
+    );
+  }
+
+  /** Minutes of audio left: the account's for today, or this visitor's (#115). */
+  credits(): Promise<CreditSummary> {
+    return this.withAccount((headers) => this.authed<CreditSummary>('/voice/credits', headers));
+  }
+
+  /**
+   * After logging in: move this tab's anonymous clones, and the minutes they
+   * used, to the account (#115). Nothing to do without a login or a tab
+   * session; repeating it is harmless.
+   */
+  async claimSession(): Promise<ClaimResult | undefined> {
+    const idToken = await this.accountToken?.();
+    if (!idToken || !this.session) return undefined;
+    // A token past its grace period can't prove the tab: renew it first.
+    const webSessionToken = await this.token();
+    return this.json<ClaimResult>('/voice/history/claim', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${idToken}` },
+      body: JSON.stringify({ webSessionToken }),
+    });
+  }
+
+  /**
+   * Sends a request with the logged-in user's ID token, if any. If the API
+   * refuses the token (`AccountTokenInvalid`), the login is refreshed once
+   * and the request retried once. When the login can't be renewed the
+   * request fails with that error instead of going ahead anonymously.
+   */
+  private async withAccount<T>(send: (init: RequestInit) => Promise<T>): Promise<T> {
+    const headersFor = (idToken: string | undefined): RequestInit =>
+      idToken ? { headers: { [ACCOUNT_TOKEN_HEADER]: idToken } } : {};
     const idToken = await this.accountToken?.();
     try {
-      return await send(idToken);
+      return await send(headersFor(idToken));
     } catch (error) {
       if (
         !idToken ||
@@ -99,18 +167,8 @@ export class ApiClient {
       ) {
         throw error;
       }
-      // The guard refuses the token before a job exists, so retrying cannot
-      // start the clone twice.
-      return send(await this.refreshAccountToken(idToken));
+      return send(headersFor(await this.refreshAccountToken(idToken)));
     }
-  }
-
-  jobStatus(jobId: string): Promise<JobStatusResponse> {
-    return this.authed<JobStatusResponse>(`/voice/jobs/${encodeURIComponent(jobId)}`);
-  }
-
-  result(jobId: string): Promise<ResultDownload> {
-    return this.authed<ResultDownload>(`/voice/results/${encodeURIComponent(jobId)}`);
   }
 
   /**
@@ -136,6 +194,11 @@ export class ApiClient {
     if (!response.ok) {
       throw new ApiError(response.status, `The upload to storage failed (${response.status}).`);
     }
+  }
+
+  /** Whether this tab has a web session yet (it is opened on first use). */
+  hasSession(): boolean {
+    return this.session !== undefined;
   }
 
   /** The current token, creating or refreshing the tab session as needed. */

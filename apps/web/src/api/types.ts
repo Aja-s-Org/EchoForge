@@ -60,6 +60,14 @@ export interface JobStatusResponse {
   parts?: JobPart[];
   downloadUrl?: string;
   expiresAt?: string;
+  /** Listen-only link for an anonymous visitor's finished clone (#115). */
+  playbackUrl?: string;
+  playbackExpiresAt?: string;
+  /**
+   * False for an anonymous visitor: the result plays in the page, and signing
+   * up unlocks the download (#115). Older APIs leave it out (downloadable).
+   */
+  downloadable?: boolean;
   error?: string;
   createdAt: string;
   startedAt?: string;
@@ -69,4 +77,27 @@ export interface JobStatusResponse {
 export interface ResultDownload {
   downloadUrl: string;
   expiresAt: string;
+}
+
+/** A short-lived `inline` link for the in-page player (#115). */
+export interface ResultPlayback {
+  playbackUrl: string;
+  expiresAt: string;
+}
+
+/** GET /voice/credits (#115). One credit is one minute of generated audio. */
+export interface CreditSummary {
+  scope: 'account' | 'anonymous' | 'service';
+  unlimited: boolean;
+  allowanceSeconds?: number;
+  usedSeconds?: number;
+  remainingSeconds?: number;
+  /** ISO time of the next 00:00 UTC, when daily minutes reset. */
+  resetsAt?: string;
+}
+
+/** POST /voice/history/claim (#115). */
+export interface ClaimResult {
+  claimedJobs: number;
+  transferredSeconds: number;
 }

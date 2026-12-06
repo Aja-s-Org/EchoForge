@@ -83,7 +83,14 @@ export function JobList({
       ) : (
         <ul className="panel job-list">
           {shown.map(({ job, view }) => (
-            <JobRow key={job.jobId} job={job} view={view} onRetry={onRetry} onForget={onForget} />
+            <JobRow
+              key={job.jobId}
+              job={job}
+              view={view}
+              downloadable={statuses[job.jobId]?.status?.downloadable !== false}
+              onRetry={onRetry}
+              onForget={onForget}
+            />
           ))}
         </ul>
       )}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AccountPages } from './components/AccountPages';
 import { Header } from './components/Header';
 import { HistoryPage } from './components/HistoryPage';
@@ -7,6 +7,7 @@ import { JobList } from './components/JobList';
 import { UploadPanel, type Draft } from './components/UploadPanel';
 import { useServices } from './state/AppContext';
 import type { StoredJob } from './state/jobStore';
+import { useCredits } from './state/useCredits';
 import { useJobStatuses } from './state/useJobStatuses';
 import { useRoute } from './state/useRoute';
 
@@ -21,13 +22,55 @@ function useNow(intervalMs = 15_000): number {
 }
 
 export function App() {
-  const { api, jobs } = useServices();
+  const { api, jobs, accounts } = useServices();
   const list = useSyncExternalStore(jobs.subscribe, jobs.getSnapshot);
   const ids = useMemo(() => list.map((job) => job.jobId), [list]);
-  const { statuses } = useJobStatuses(api, ids);
+  const { statuses, refreshAll } = useJobStatuses(api, ids);
+  const { credits, refresh: refreshCredits } = useCredits(api);
+  const account = useSyncExternalStore(accounts.subscribe, accounts.getSnapshot);
+  const accountSub = account?.user.sub;
   const route = useRoute();
   const now = useNow();
   const [draft, setDraft] = useState<Draft>();
+
+  // Logging in (here or in another tab) claims this tab's anonymous clones
+  // for the account, which unlocks their downloads and moves the minutes they
+  // used to today's allowance (#115). Then re-read statuses and the balance.
+  // Logging out locks the downloads again. Opening the page logged out changes
+  // nothing, so it skips the extra round of status reads.
+  const previousSub = useRef(accountSub);
+  useEffect(() => {
+    const changed = previousSub.current !== accountSub;
+    previousSub.current = accountSub;
+    if (!accountSub) {
+      if (changed) {
+        void refreshAll();
+        void refreshCredits();
+      }
+      return;
+    }
+    let current = true;
+    void api
+      .claimSession()
+      .catch(() => undefined)
+      .finally(() => {
+        if (!current) return;
+        void refreshAll();
+        void refreshCredits();
+      });
+    return () => {
+      current = false;
+    };
+  }, [accountSub, api, refreshAll, refreshCredits]);
+
+  // A finished clone settles its minutes to the real length of the audio.
+  const finished = list.filter((job) => {
+    const status = statuses[job.jobId]?.status?.status;
+    return status === 'completed' || status === 'failed';
+  }).length;
+  useEffect(() => {
+    void refreshCredits();
+  }, [finished, list.length, refreshCredits]);
 
   const retry = useCallback((job: StoredJob) => {
     setDraft({ script: job.script, language: job.language, nonce: Date.now() });
@@ -56,6 +99,9 @@ export function App() {
           <>
             <UploadPanel
               draft={draft}
+              credits={credits}
+              signedIn={Boolean(accountSub)}
+              onCreditsChanged={() => void refreshCredits()}
               onStarted={() =>
                 document.getElementById('files-title')?.scrollIntoView?.({ behavior: 'smooth' })
               }

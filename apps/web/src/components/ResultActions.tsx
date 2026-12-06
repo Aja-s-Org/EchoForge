@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatClock } from '../lib/format';
 import { useServices } from '../state/AppContext';
+import { accountHref } from '../state/useRoute';
 import { DownloadIcon, PauseIcon, PlayIcon } from './icons';
 
 /** Fixed bar heights for the decorative waveform: [top, bottom] in a 32-high box. */
@@ -33,16 +34,21 @@ function Waveform({ played }: { played: number }) {
 
 /**
  * Play and download for a finished clone. Signed links expire, so each
- * action asks /voice/results/:id for a fresh one instead of reusing the
- * status response's link.
+ * action asks the API for a fresh one instead of reusing the status
+ * response's link: an inline playback link to listen, a download link to
+ * save. Anonymous visitors only listen (#115): instead of the download
+ * button they get a sign-up link, which unlocks downloads of their clones.
  */
 export function ResultActions({
   jobId,
   compact = false,
+  downloadable = true,
   onError,
 }: {
   jobId: string;
   compact?: boolean;
+  /** False for an anonymous visitor's clone (from the job status). */
+  downloadable?: boolean;
   onError?: (message: string) => void;
 }) {
   const { api } = useServices();
@@ -57,8 +63,6 @@ export function ResultActions({
     return () => element?.pause();
   }, []);
 
-  const freshLink = async () => (await api.result(jobId)).downloadUrl;
-
   const togglePlay = async () => {
     const element = audio.current;
     if (!element) return;
@@ -69,12 +73,16 @@ export function ResultActions({
     try {
       if (!element.src) {
         setLoading('play');
-        element.src = await freshLink();
+        element.src = (await api.playback(jobId)).playbackUrl;
       }
       await element.play();
     } catch {
       element.removeAttribute('src');
-      onError?.('Could not play the result. Try again, or download it.');
+      onError?.(
+        downloadable
+          ? 'Could not play the result. Try again, or download it.'
+          : 'Could not play the result. Try again in a moment.'
+      );
     } finally {
       setLoading(undefined);
     }
@@ -86,7 +94,7 @@ export function ResultActions({
       const link = document.createElement('a');
       // The link is signed with Content-Disposition: attachment, so the
       // browser saves the file instead of leaving the page.
-      link.href = await freshLink();
+      link.href = (await api.result(jobId)).downloadUrl;
       link.rel = 'noopener';
       document.body.append(link);
       link.click();
@@ -134,15 +142,25 @@ export function ResultActions({
           }}
         />
       </div>
-      <button
-        type="button"
-        className="btn btn-primary"
-        onClick={() => void download()}
-        disabled={loading === 'download'}
-      >
-        {loading === 'download' ? <span className="spinner" aria-hidden="true" /> : <DownloadIcon size={16} />}
-        WAV
-      </button>
+      {downloadable ? (
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => void download()}
+          disabled={loading === 'download'}
+        >
+          {loading === 'download' ? <span className="spinner" aria-hidden="true" /> : <DownloadIcon size={16} />}
+          WAV
+        </button>
+      ) : (
+        <a
+          className="btn btn-outline"
+          href={accountHref('sign-up')}
+          title="Sign up or log in to download your clones"
+        >
+          Sign up to download
+        </a>
+      )}
     </div>
   );
 }

@@ -101,14 +101,48 @@ describe('ApiClient', () => {
       expect(accountOf(init)).toBe('id.token.sig');
     });
 
-    it('sends no account header when nobody is logged in, or on other routes', async () => {
+    it('sends no account header when nobody is logged in, or on unrelated routes', async () => {
       window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
       const fetch = stubFetch(() => reply(200, { jobId: 'a'.repeat(32), status: 'queued' }));
 
       await new ApiClient({ fetch, accountToken: async () => undefined }).clone(request);
-      await new ApiClient({ fetch, accountToken: async () => 'id.token.sig' }).jobStatus('a'.repeat(32));
+      await new ApiClient({ fetch, accountToken: async () => undefined }).jobStatus('a'.repeat(32));
+      await new ApiClient({ fetch, accountToken: async () => 'id.token.sig' }).playback('a'.repeat(32));
 
       for (const [, init] of fetch.mock.calls) expect(accountOf(init ?? {})).toBeNull();
+    });
+
+    it('sends the account token on status, result and credit reads, which unlock downloads (#115)', async () => {
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+      const fetch = stubFetch(() => reply(200, { jobId: 'a'.repeat(32), status: 'completed' }));
+      const api = new ApiClient({ fetch, accountToken: async () => 'id.token.sig' });
+
+      await api.jobStatus('a'.repeat(32));
+      await api.result('a'.repeat(32));
+      await api.credits();
+
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+        `/api/voice/jobs/${'a'.repeat(32)}`,
+        `/api/voice/results/${'a'.repeat(32)}`,
+        '/api/voice/credits',
+      ]);
+      for (const [, init] of fetch.mock.calls) expect(accountOf(init ?? {})).toBe('id.token.sig');
+    });
+
+    it('claims the tab session for the logged-in account, and skips it when logged out (#115)', async () => {
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: TOKEN_A, expiresAt: later(3_600_000) }));
+      const fetch = stubFetch(() => reply(200, { claimedJobs: 2, transferredSeconds: 90 }));
+
+      expect(await new ApiClient({ fetch, accountToken: async () => undefined }).claimSession()).toBeUndefined();
+      expect(fetch).not.toHaveBeenCalled();
+
+      const result = await new ApiClient({ fetch, accountToken: async () => 'id.token.sig' }).claimSession();
+      expect(result).toEqual({ claimedJobs: 2, transferredSeconds: 90 });
+      const [url, init] = fetch.mock.calls[0] ?? [];
+      expect(String(url)).toBe('/api/voice/history/claim');
+      expect(init?.method).toBe('POST');
+      expect(authOf(init ?? {})).toBe('Bearer id.token.sig');
+      expect(JSON.parse(String(init?.body))).toEqual({ webSessionToken: TOKEN_A });
     });
 
     it('does not renew the tab session when the API refuses the account token', async () => {

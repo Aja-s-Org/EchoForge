@@ -115,7 +115,11 @@ export function JobDetail({
         </p>
 
         {view.tone === 'ready' ? (
-          <ResultActions jobId={job.jobId} onError={setActionError} />
+          <ResultActions
+            jobId={job.jobId}
+            downloadable={status?.downloadable !== false}
+            onError={setActionError}
+          />
         ) : view.tone === 'failed' || view.tone === 'unknown' ? (
           <div className="detail-failure">
             <p className={`state-label tone-${view.tone}`}>{view.reason}</p>
