@@ -39,22 +39,13 @@ Response, `201 Created`:
 - The URL expires five minutes after the request.
 - `fileName` is the object key to pass to the next step unchanged. With a web token it is `uploads/<sid>/<timestamp>-<name>`; with an API key, `uploads/<timestamp>-<name>`.
 - `uploadHeaders` are the **exact** headers to send. Don't add, remove or change any of them.
-- On Google Cloud Storage the upload is a `PUT` with a signed `x-goog-content-length-range`, so an empty body or one over `VOICE_SAMPLE_MAX_BYTES` is refused.
 - On AWS S3 a presigned `PUT` can't enforce a size range, so the response has `method: "POST"` and `uploadFields` for a multipart form with a `content-length-range` policy.
+- On Google Cloud Storage (the shelved Google Cloud deployment) the upload is a `PUT` with a signed `x-goog-content-length-range`, so an empty body or one over `VOICE_SAMPLE_MAX_BYTES` is refused.
 - `fileName` values with `..` or null bytes are rejected.
 
 ## 2. Upload the sample
 
 ::: code-group
-
-```js [Google Cloud (PUT)]
-const upload = await fetch(uploadUrl, {
-  method: 'PUT',
-  headers: uploadHeaders,
-  body: audioFile,
-});
-if (!upload.ok) throw new Error(`Upload failed: ${upload.status}`);
-```
 
 ```js [AWS (POST form)]
 const form = new FormData();
@@ -62,6 +53,15 @@ for (const [key, value] of Object.entries(uploadFields))
   form.append(key, value);
 form.append('file', audioFile);
 const upload = await fetch(uploadUrl, { method: 'POST', body: form });
+if (!upload.ok) throw new Error(`Upload failed: ${upload.status}`);
+```
+
+```js [Google Cloud, shelved (PUT)]
+const upload = await fetch(uploadUrl, {
+  method: 'PUT',
+  headers: uploadHeaders,
+  body: audioFile,
+});
 if (!upload.ok) throw new Error(`Upload failed: ${upload.status}`);
 ```
 
@@ -100,7 +100,7 @@ Before queuing, the API checks the text and the stored object:
 | Stored content type not allowed                                                                    | `422`  |
 | With a web token, a sample uploaded by another session                                             | `404`  |
 
-On Google Cloud the text limit comes from the measured generation rate and `VOICE_JOB_DEADLINE_SECONDS`. It is lower without a `sampleTranscript`, because Whisper then transcribes the sample first. Local runs have no deadline, so only the 5000-character limit applies.
+When `VOICE_JOB_DEADLINE_SECONDS` is set, as on the shelved Google Cloud deployment, the text limit comes from the measured generation rate and that deadline. It is lower without a `sampleTranscript`, because Whisper then transcribes the sample first. Local runs have no deadline, and AWS Terraform doesn't set one, so only the 5000-character limit applies there.
 
 Response, `202 Accepted`:
 
@@ -141,7 +141,7 @@ Poll every few seconds. A finished job carries a signed download link:
 
 Status moves through `queued`, `dispatched`, `running`, `transcribing`, `generating` and `uploading`, and ends at `completed` or `failed`.
 
-- A failed job has an `error`. One that ran out of time starts with `TimeoutError:`: the worker stops itself at `VOICE_JOB_DEADLINE_SECONDS`, a few minutes before the Cloud Run task timeout, instead of being killed.
+- A failed job has an `error`. One that ran out of time starts with `TimeoutError:`: the worker stops itself at `VOICE_JOB_DEADLINE_SECONDS`, a few minutes before the task timeout (Cloud Run, on the shelved Google Cloud deployment), instead of being killed.
 - If signing is briefly unavailable, the response leaves out `downloadUrl` and `expiresAt`. Poll again or call the results route.
 - With a web token, another session's job returns `404`, the same as a missing one.
 

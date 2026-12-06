@@ -1,5 +1,9 @@
 # Teardown
 
+::: warning Shelved
+The Google Cloud deployment is shelved as of 2026-12-06. It isn't maintained or tested, and may fall behind AWS: accounts, credits and the Chatterbox model will be AWS-only. AWS is the supported deploy target; see [AWS](/deploy/aws/).
+:::
+
 Everything in the configuration can be destroyed except the Terraform state bucket, the random suffix in its name and the GitHub Workload Identity pool. Those stay so a later `terraform apply` recreates the deployment with the same backend and sign-in. A deleted pool keeps its ID for 30 days, so destroying it would block bringing the deployment back for a month; pools are free.
 
 1. **Stop releases to Google Cloud first**, so a merge can't release into a half-deleted project. If AWS is taking over, `gh variable set DEPLOY_TARGET --body aws` is enough ([Deploy target](/contributing/ci-cd#deploy-target)). Otherwise turn CI/CD off:
@@ -50,6 +54,7 @@ Everything in the configuration can be destroyed except the Terraform state buck
    ```
 
    Then set `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_RELEASE_SERVICE_ACCOUNT` as in [One-time setup](./setup), step 2.
+
 3. Point releases here: `gh variable set DEPLOY_TARGET --body gcp`.
 4. Turn CI/CD back on: `gh variable delete CI_ENABLED` and `gh variable delete RELEASE_ENABLED`. See [CI/CD switches](/contributing/ci-cd).
 5. Release. The first deploy stages the models again.

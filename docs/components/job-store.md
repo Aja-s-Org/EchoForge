@@ -2,13 +2,13 @@
 
 The API keeps voice jobs behind the `JobStore` interface in `apps/backend-api/src/jobs/job-store.ts`.
 
-| `JOB_STORE` | Implementation | Use |
-|---|---|---|
-| `memory` (default) | `InMemoryJobStore` | Local runs and tests |
-| `firestore` | `FirestoreJobStore` | Google Cloud |
-| `dynamodb` | `DynamoDBJobStore` | AWS |
+| `JOB_STORE`        | Implementation      | Use                    |
+| ------------------ | ------------------- | ---------------------- |
+| `memory` (default) | `InMemoryJobStore`  | Local runs and tests   |
+| `dynamodb`         | `DynamoDBJobStore`  | AWS                    |
+| `firestore`        | `FirestoreJobStore` | Google Cloud (shelved) |
 
-On Google Cloud, jobs live in the native Firestore `voice-jobs` collection. On AWS, they live in the DynamoDB `echoforge-voice-jobs` table, and browser-tab sessions live in `echoforge-web-sessions`; both table names can be overridden with `DYNAMODB_TABLE` and `DYNAMODB_WEB_SESSIONS_TABLE`. In every implementation there is one record per job ID. The record is defined by [`docs/job-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-schema.json), which both the TypeScript tests and the Python worker validate against.
+On AWS, jobs live in the DynamoDB `echoforge-voice-jobs` table, and browser-tab sessions live in `echoforge-web-sessions`; both table names can be overridden with `DYNAMODB_TABLE` and `DYNAMODB_WEB_SESSIONS_TABLE`. On the shelved Google Cloud deployment, jobs live in the native Firestore `voice-jobs` collection. In every implementation there is one record per job ID. The record is defined by [`docs/job-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-schema.json), which both the TypeScript tests and the Python worker validate against.
 
 ## Lifecycle
 
@@ -16,13 +16,13 @@ On Google Cloud, jobs live in the native Firestore `voice-jobs` collection. On A
 queued → dispatched → running → transcribing / generating / uploading → completed | failed
 ```
 
-- **queued:** the API accepted the clone and published it to the `clone-jobs` topic.
-- **dispatched:** `/internal/clone-jobs` started a Cloud Run job execution and took a concurrency slot with a lease.
+- **queued:** the API accepted the clone and published it to the clone queue (SQS on AWS, the `clone-jobs` Pub/Sub topic on the shelved Google Cloud deployment).
+- **dispatched:** the dispatcher started a worker (an ECS task on AWS, a Cloud Run job execution through `/internal/clone-jobs` on Google Cloud) and took a concurrency slot with a lease.
 - **running:** the worker claimed the job.
 
 `claim(jobId, ownerId)` is atomic and only moves a claimable job to `running`. Two callers racing for the same job produce exactly one winner, so a rolling deploy can't process a job twice. Finished jobs can't be claimed. DynamoDB implements this with a conditional update on the job's internal version. Both the API and worker retry a lost version conflict, then reread: a losing claim sees that another execution owns the job, and a losing split-task write sees the other task's field update.
 
-After the claim, progress arrives as ordered events on the `job-events` topic, which `/internal/job-events` applies. Events are applied with the same version guard, so a late or duplicate event cannot move a job backwards or resurrect a completed one. The worker writes only its claim, a heartbeat every 30 seconds, and a fallback result if it can't publish its final event. If that fallback marks a job terminal, it releases the per-tab active count in the same DynamoDB transaction. The Cloud Scheduler sweep (`/internal/sweep`) fails jobs whose lease ran out or whose heartbeat went stale, and frees their slots. On DynamoDB, the sweep uses status/range indexes on heartbeat, lease and queued-publish time.
+After the claim, progress arrives as ordered events: on the FIFO job-events queue on AWS, or on the `job-events` topic, which `/internal/job-events` applies, on Google Cloud. Events are applied with the same version guard, so a late or duplicate event cannot move a job backwards or resurrect a completed one. The worker writes only its claim, a heartbeat every 30 seconds, and a fallback result if it can't publish its final event. If that fallback marks a job terminal, it releases the per-tab active count in the same DynamoDB transaction. The every-minute sweep (EventBridge Scheduler on AWS, Cloud Scheduler calling `/internal/sweep` on Google Cloud) fails jobs whose lease ran out or whose heartbeat went stale, and frees their slots. On DynamoDB, the sweep uses status/range indexes on heartbeat, lease and queued-publish time.
 
 ## Web-session limits
 
@@ -40,7 +40,7 @@ The in-memory tests and schema checks run with the normal command:
 npx nx test backend-api
 ```
 
-The Firestore tests need the emulator:
+The Firestore tests (for the shelved Google Cloud store) need the emulator:
 
 ```bash
 gcloud emulators firestore start --host-port=127.0.0.1:8080

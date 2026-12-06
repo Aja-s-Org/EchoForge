@@ -1,6 +1,6 @@
 # Backend API
 
-`apps/backend-api` is the NestJS service behind `/api`. It signs uploads and downloads, checks samples, queues clone jobs and reports their progress. It never runs the model itself: on Google Cloud each clone is a [Cloud Run job execution](./voice-inference#cloud-run-job), started through Pub/Sub. The routes are documented in the [API reference](/api/reference).
+`apps/backend-api` is the NestJS service behind `/api`. It signs uploads and downloads, checks samples, queues clone jobs and reports their progress. It never runs the model itself: on AWS each clone is an [ECS worker task](./voice-inference#worker), started from an SQS message (on the shelved Google Cloud deployment, a Cloud Run job execution started through Pub/Sub). The routes are documented in the [API reference](/api/reference).
 
 ## Run it
 

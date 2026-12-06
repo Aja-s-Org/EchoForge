@@ -1,5 +1,9 @@
 # Web sessions on Google Cloud
 
+::: warning Shelved
+The Google Cloud deployment is shelved as of 2026-12-06. It isn't maintained or tested, and may fall behind AWS: accounts, credits and the Chatterbox model will be AWS-only. AWS is the supported deploy target; see [AWS](/deploy/aws/).
+:::
+
 A browser tab gets a short-lived token from `POST /api/web/session` instead of holding the API key; the flow is on [API › Web sessions](/api/web-sessions). This page covers where the secrets and limits come from in the deployment.
 
 The API reads the secrets and limits as ordinary environment variables. Cloud Run resolves the secrets through the API service account's `roles/secretmanager.secretAccessor` grant, so the container needs no cloud SDK.
@@ -47,6 +51,7 @@ Terraform owns the secret but never its value, so a release can't drop it. To tu
      ```
 
      A running API picks the value up within five minutes.
+
    - GCP:
 
      ```bash
@@ -54,6 +59,7 @@ Terraform owns the secret but never its value, so a release can't drop it. To tu
      ```
 
      Then set `turnstile_enabled = true` and remove any `web_session_require_turnstile = false` line.
+
 3. Set the public site key as a repository variable, so release builds of the web app render the widget: `gh variable set TURNSTILE_SITE_KEY --body <site-key>`. The next release picks it up. Without it the web app sends no token, and the deployed API refuses every new web session.
 
 For local development, put `VITE_TURNSTILE_SITE_KEY=<site-key>` in `apps/web/.env.local`, or leave it unset when the local API doesn't require Turnstile.

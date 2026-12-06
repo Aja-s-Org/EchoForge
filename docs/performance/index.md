@@ -2,6 +2,8 @@
 
 Measurements from the Google Cloud deployment, and the limits and defaults derived from them. All runs used the clone job as configured on `main` at the time: 4 vCPU / 16 GiB, `TORCH_NUM_THREADS=4`, one F5-TTS chunk at a time.
 
+The Google Cloud deployment is now [shelved](/deploy/gcp), but its CPU numbers stay the baseline until the AWS CPU task is benchmarked.
+
 ## Clone time by text length
 
 Measured on 2026-11-30 (#35) through the deployed API (`request-upload` → `clone` → `jobs/:id`), one clone at a time, with models copied at startup. Every clone used the same 5.3-second mono 24 kHz reference with a `sampleTranscript`, so Whisper didn't run.

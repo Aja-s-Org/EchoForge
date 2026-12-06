@@ -15,7 +15,7 @@ Port 4200 is the origin the samples bucket's CORS rule allows by default (`cors_
 
 ## How it works
 
-- **Only relative `/api` paths.** The dev server proxies them. In production the static host forwards them to the API: a [Firebase Hosting rewrite](/deploy/hosting) on Google Cloud, or a CloudFront `/api/*` behaviour on AWS. The browser never holds an API key.
+- **Only relative `/api` paths.** The dev server proxies them. In production the static host forwards them to the API: a CloudFront [`/api/*` behaviour](/deploy/aws/hosting) on AWS, or a [Firebase Hosting rewrite](/deploy/hosting) on the shelved Google Cloud deployment. The browser never holds an API key.
 - **A session per tab.** The first API call creates a [web session](/api/web-sessions). The token is kept in sessionStorage under `echoforge.session`, refreshed a minute before it expires, and refreshed once more if a call returns `401`. If the refresh is refused, a new session starts, and jobs from the old one show as "No longer available".
 - **A job list per tab.** Jobs this tab started are kept in sessionStorage under `echoforge.jobs`: ID, title, voice file name, script, language and estimate. A reload keeps them, closing the tab clears them, and a new tab starts empty.
 - **Upload.** `POST /voice/request-upload`, then a direct `PUT` (GCS) or multipart `POST` (S3) to storage with exactly the signed headers or fields, then `POST /voice/clone`. Files are checked first against the API's rules: WAV, MP3, FLAC or OGG, at most 50 MB.

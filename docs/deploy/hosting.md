@@ -1,5 +1,9 @@
 # Web hosting
 
+::: warning Shelved
+The Google Cloud deployment is shelved as of 2026-12-06, so this page's Google Cloud sections aren't maintained or tested, and may fall behind AWS: accounts, credits and the Chatterbox model will be AWS-only. AWS is the supported deploy target; see [AWS](/deploy/aws/).
+:::
+
 The [web app](/components/web-app) is static files. Both deployments serve the
 same `dist/apps/web` build and forward `/api/**` to the API on the same origin,
 so the page and the API share one origin and browser API calls need no CORS.
