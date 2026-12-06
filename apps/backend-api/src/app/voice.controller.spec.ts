@@ -13,6 +13,7 @@ import { UploadAndCloneSchema } from './dto/voice-cloning.schemas';
 import { InMemoryJobStore } from '../jobs/in-memory-job-store';
 import { CreditsService } from '../credits/credits.service';
 import { AdminAccessService } from '../auth/admin-access.service';
+import { VOICE_CONSENT_VERSION } from '../config/voice-consent';
 
 describe('VoiceController', () => {
   let voiceController: VoiceController;
@@ -188,6 +189,7 @@ describe('VoiceController', () => {
         transcription: 'Hello',
         language: 'en',
         speed: 1.0,
+        voiceConsent: { accepted: true, version: VOICE_CONSENT_VERSION },
       };
       const base = { ip: '127.0.0.1', headers: {}, connection: { remoteAddress: '127.0.0.1' } };
 
@@ -200,6 +202,13 @@ describe('VoiceController', () => {
         '127.0.0.1',
         'a'.repeat(32),
         'sub-ada',
+        {
+          voiceConsent: expect.objectContaining({
+            version: VOICE_CONSENT_VERSION,
+            ownerSub: 'sub-ada',
+            webSessionId: 'a'.repeat(32),
+          }),
+        },
       );
 
       await voiceController.cloneVoice(body, {
@@ -210,6 +219,8 @@ describe('VoiceController', () => {
         expect.anything(),
         '127.0.0.1',
         'a'.repeat(32),
+        undefined,
+        { voiceConsent: expect.objectContaining({ webSessionId: 'a'.repeat(32) }) },
       );
     });
 
