@@ -52,6 +52,8 @@ const ADMIN_CLAIMS: AccountClaims = {
   groups: ['admin'],
 };
 const CONSENT = { accepted: true, version: VOICE_CONSENT_VERSION };
+/** Leaves voiceConsent out of the body (null is sent as a literal null). */
+const OMIT = Symbol('omit');
 
 /**
  * POST /voice/clone over real HTTP (#118): WebApiKeyGuard, then
@@ -152,12 +154,16 @@ describe('POST /voice/clone with an account token (HTTP, #118)', () => {
     verifier.verify.mockClear();
   });
 
+  let sessionCount = 0;
+
   async function clone(
     accountToken?: string,
     voiceConsent: unknown = CONSENT,
     forwardedFor = '203.0.113.9',
   ) {
-    const { token } = await sessions.createSession(undefined, '10.0.0.1');
+    // A fresh address per session keeps the per-IP session limit out of the way.
+    sessionCount += 1;
+    const { token } = await sessions.createSession(undefined, `10.0.1.${sessionCount}`);
     const sid = sessions.verifyToken(token)?.sid;
     const response = await fetch(`${baseUrl}/voice/clone`, {
       method: 'POST',
@@ -173,8 +179,8 @@ describe('POST /voice/clone with an account token (HTTP, #118)', () => {
       body: JSON.stringify({
         voiceSampleFile: `uploads/${sid}/1234567890-audio.wav`,
         transcription: 'Hello, this is a test.',
-        // null leaves the field out (undefined would pick the default).
-        ...(voiceConsent === null ? {} : { voiceConsent }),
+        // OMIT leaves the field out (undefined would pick the default).
+        ...(voiceConsent === OMIT ? {} : { voiceConsent }),
       }),
     });
     return {
@@ -231,7 +237,7 @@ describe('POST /voice/clone with an account token (HTTP, #118)', () => {
 
   describe('voice consent (#119)', () => {
     it.each([
-      ['missing', null, VOICE_CONSENT_REQUIRED_CODE],
+      ['missing', OMIT, VOICE_CONSENT_REQUIRED_CODE],
       [
         'not accepted',
         { accepted: false, version: VOICE_CONSENT_VERSION },
@@ -240,6 +246,22 @@ describe('POST /voice/clone with an account token (HTTP, #118)', () => {
       [
         'with an old version',
         { accepted: true, version: 'consent-v0' },
+        VOICE_CONSENT_OUTDATED_CODE,
+      ],
+      // Malformed shapes get the consent codes too, not the pipe's generic 400.
+      [
+        'with accepted as a string',
+        { accepted: 'true', version: VOICE_CONSENT_VERSION },
+        VOICE_CONSENT_REQUIRED_CODE,
+      ],
+      ['as a bare true', true, VOICE_CONSENT_REQUIRED_CODE],
+      ['as null', null, VOICE_CONSENT_REQUIRED_CODE],
+      ['as a string', 'yes', VOICE_CONSENT_REQUIRED_CODE],
+      ['without a version', { accepted: true }, VOICE_CONSENT_OUTDATED_CODE],
+      ['with a numeric version', { accepted: true, version: 1 }, VOICE_CONSENT_OUTDATED_CODE],
+      [
+        'with an overlong version',
+        { accepted: true, version: 'v'.repeat(500) },
         VOICE_CONSENT_OUTDATED_CODE,
       ],
     ])('refuses an anonymous clone with consent %s with 400', async (_label, consent, code) => {
@@ -252,7 +274,7 @@ describe('POST /voice/clone with an account token (HTTP, #118)', () => {
     });
 
     it('refuses a signed-in clone without consent or with an old version', async () => {
-      const missing = await clone(VALID_ID_TOKEN, null);
+      const missing = await clone(VALID_ID_TOKEN, OMIT);
       expect(missing.response.status).toBe(400);
       expect(missing.body).toMatchObject({ code: VOICE_CONSENT_REQUIRED_CODE });
 
@@ -278,6 +300,7 @@ describe('POST /voice/clone with an account token (HTTP, #118)', () => {
       });
       expect(job?.voiceConsent?.ipHash).toMatch(/^[a-f0-9]{64}$/);
       expect(JSON.stringify(job)).not.toContain('203.0.113.9');
+      expect(job?.voiceConsentExempt).toBeUndefined();
     });
 
     it('records the signed-in user who accepted it', async () => {
@@ -291,16 +314,54 @@ describe('POST /voice/clone with an account token (HTTP, #118)', () => {
       });
     });
 
-    it('accepts an admin clone without consent and records none', async () => {
-      const { response, body } = await clone(ADMIN_ID_TOKEN, null);
+    it('accepts an admin clone without consent and marks it exempt', async () => {
+      const { response, body } = await clone(ADMIN_ID_TOKEN, OMIT);
 
       expect(response.status).toBe(202);
       const job = await store.get(String(body['jobId']));
       expect(job?.ownerSub).toBe('sub-root');
       expect(job?.voiceConsent).toBeUndefined();
+      expect(job?.voiceConsentExempt).toBe('admin');
     });
 
-    it('accepts an API-key clone without consent and records none', async () => {
+    it.each([
+      ['a string accepted', { accepted: 'true', version: 'x' }],
+      ['a bare true', true],
+      ['null', null],
+      ['a numeric version', { accepted: true, version: 1 }],
+    ])('accepts an admin clone whose voiceConsent is %s and marks it exempt', async (_l, junk) => {
+      const { response, body } = await clone(ADMIN_ID_TOKEN, junk);
+
+      expect(response.status).toBe(202);
+      const job = await store.get(String(body['jobId']));
+      expect(job?.voiceConsent).toBeUndefined();
+      expect(job?.voiceConsentExempt).toBe('admin');
+    });
+
+    it.each([
+      ['a string accepted', { accepted: 'true', version: 'x' }],
+      ['a bare true', true],
+      ['null', null],
+      ['an old version', { accepted: true, version: 'consent-v0' }],
+    ])('accepts an API-key clone whose voiceConsent is %s and marks it exempt', async (_l, junk) => {
+      const response = await fetch(`${baseUrl}/voice/clone`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-API-Key': API_KEY },
+        body: JSON.stringify({
+          voiceSampleFile: 'uploads/1234567890-audio.wav',
+          transcription: 'Hello, this is a test.',
+          voiceConsent: junk,
+        }),
+      });
+      const body = (await response.json()) as Record<string, unknown>;
+
+      expect(response.status).toBe(202);
+      const job = await store.get(String(body['jobId']));
+      expect(job?.voiceConsent).toBeUndefined();
+      expect(job?.voiceConsentExempt).toBe('api-key');
+    });
+
+    it('accepts an API-key clone without consent and marks it exempt', async () => {
       const response = await fetch(`${baseUrl}/voice/clone`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-API-Key': API_KEY },
@@ -312,7 +373,9 @@ describe('POST /voice/clone with an account token (HTTP, #118)', () => {
       const body = (await response.json()) as Record<string, unknown>;
 
       expect(response.status).toBe(202);
-      expect((await store.get(String(body['jobId'])))?.voiceConsent).toBeUndefined();
+      const job = await store.get(String(body['jobId']));
+      expect(job?.voiceConsent).toBeUndefined();
+      expect(job?.voiceConsentExempt).toBe('api-key');
     });
   });
 });

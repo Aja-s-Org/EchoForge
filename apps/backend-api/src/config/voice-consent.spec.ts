@@ -31,6 +31,26 @@ describe('voice consent (#119)', () => {
     expect(voiceConsentProblem({ accepted: true })?.code).toBe(VOICE_CONSENT_OUTDATED_CODE);
   });
 
+  it.each([
+    ['a bare true', true],
+    ['null', null],
+    ['a string', 'yes'],
+    ['an array', [true, VOICE_CONSENT_VERSION]],
+    ['accepted as a string', { accepted: 'true', version: VOICE_CONSENT_VERSION }],
+    ['accepted as 1', { accepted: 1, version: VOICE_CONSENT_VERSION }],
+  ])('classifies %s as VoiceConsentRequired', (_label, consent) => {
+    expect(voiceConsentProblem(consent)?.code).toBe(VOICE_CONSENT_REQUIRED_CODE);
+  });
+
+  it.each([
+    ['a missing version', { accepted: true }],
+    ['a numeric version', { accepted: true, version: 1 }],
+    ['a null version', { accepted: true, version: null }],
+    ['an array version', { accepted: true, version: [VOICE_CONSENT_VERSION] }],
+  ])('classifies %s as VoiceConsentOutdated', (_label, consent) => {
+    expect(voiceConsentProblem(consent)?.code).toBe(VOICE_CONSENT_OUTDATED_CODE);
+  });
+
   it('uses VOICE_CONSENT_IP_SALT, or a salt derived from the signing key', () => {
     expect(voiceConsentIpSalt({ VOICE_CONSENT_IP_SALT: ' pepper ' })).toBe('pepper');
     const derived = voiceConsentIpSalt({ WEB_SESSION_SIGNING_KEY: 'k'.repeat(64) });

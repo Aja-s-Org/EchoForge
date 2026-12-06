@@ -98,14 +98,14 @@ Cloning someone's voice without their permission is the main way this product ca
 
 > I am the person in this recording, or I have their permission to clone their voice.
 
-The wording and its version, `consent-v1`, live in one constant: `apps/backend-api/src/config/voice-consent.ts`, with a copy in the web app that a test keeps in sync. Changing the wording means bumping the version; from then on the API refuses clones that send the old version, so a page still showing the old text must reload and the user must tick the new one.
+The wording and its version, `consent-v1`, live in one constant: `apps/backend-api/src/config/voice-consent.ts`, with a copy in the web app that a test keeps in sync. Changing the wording means bumping the version; from then on the API refuses clones that send the old version, so a page still showing the old text must reload and the user must tick the new one. A bump has a short window during a deploy, between the Terraform apply (new API) and the web upload plus CloudFront invalidation, when a reload still serves the old wording.
 
-| Caller                                     | `voiceConsent`              |
-| ------------------------------------------ | --------------------------- |
-| Anonymous web session                      | Required                    |
-| Signed-in user (web token + account token) | Required                    |
-| Admin (signed in, in the `admin` group)    | Not needed; ignored if sent |
-| API key (`sk_`, `ek_`, `vc_`)              | Not needed; ignored if sent |
+| Caller                                     | `voiceConsent`                   |
+| ------------------------------------------ | -------------------------------- |
+| Anonymous web session                      | Required                         |
+| Signed-in user (web token + account token) | Required                         |
+| Admin (signed in, in the `admin` group)    | Not needed; ignored in any shape |
+| API key (`sk_`, `ek_`, `vc_`)              | Not needed; ignored in any shape |
 
 ::: warning API-key clients are responsible for consent
 Service API-key clients are exempt from the attestation. Whoever holds the key is responsible for having the speaker's permission before cloning their voice, and nothing about consent is recorded on their jobs.
@@ -115,10 +115,10 @@ Refusals, before any job is created:
 
 | `code`                 | Status | When                                                            |
 | ---------------------- | ------ | --------------------------------------------------------------- |
-| `VoiceConsentRequired` | `400`  | `voiceConsent` is missing, or `accepted` isn't `true`           |
-| `VoiceConsentOutdated` | `400`  | `version` isn't the current one. Reload to show the new wording |
+| `VoiceConsentRequired` | `400`  | `voiceConsent` is missing or not an object, or `accepted` isn't the boolean `true` (`"true"` doesn't count) |
+| `VoiceConsentOutdated` | `400`  | `version` is missing, not a string, or not the current one. Reload to show the new wording |
 
-Both bodies carry `currentVersion`, for example `{ "statusCode": 400, "code": "VoiceConsentOutdated", "message": "…", "currentVersion": "consent-v1" }`.
+A malformed `voiceConsent` gets one of these codes too, never a generic validation error. Both bodies carry `currentVersion`, for example `{ "statusCode": 400, "code": "VoiceConsentOutdated", "message": "…", "currentVersion": "consent-v1" }`.
 
 Each accepted web clone stores the record on its job as `voiceConsent`:
 
@@ -131,6 +131,8 @@ Each accepted web clone stores the record on its job as `voiceConsent`:
 | `ipHash`       | Hex HMAC-SHA256 of the client IP under a server-side salt (see [Configuration](./configuration)). Never the IP |
 
 The client IP is the one the web-session limits use: the address left of the trusted proxy hops in `X-Forwarded-For` (`TRUST_PROXY_HOPS`). The record appears in the user's [history](./history) (version and time) and in the [admin clone detail](./admin) (all of it).
+
+An admin or API-key clone stores no record but `voiceConsentExempt: "admin"` or `"api-key"` instead, so a clone made before consent was required (neither field) can be told apart from an exempt one.
 
 Before queuing, the API checks the text and the stored object:
 

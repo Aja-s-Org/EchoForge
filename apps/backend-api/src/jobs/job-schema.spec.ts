@@ -177,6 +177,25 @@ describe('shared job schema', () => {
     expect(validate(schema, json).join()).toMatch(/clientIp/);
   });
 
+  it('accepts the voice-consent exemption markers and nothing else (#119)', async () => {
+    const store = new InMemoryJobStore();
+    for (const voiceConsentExempt of ['admin', 'api-key'] as const) {
+      const job = await store.create({
+        voiceSampleFile: 'uploads/123-audio.wav',
+        transcription: 'Hello, this is a test.',
+        voiceConsentExempt,
+      });
+      expect(validate(schema, toJsonJob(job))).toEqual([]);
+    }
+    const job = await store.create({
+      voiceSampleFile: 'uploads/123-audio.wav',
+      transcription: 'Hello, this is a test.',
+    });
+    const json = toJsonJob(job);
+    json['voiceConsentExempt'] = 'anyone';
+    expect(validate(schema, json)).not.toEqual([]);
+  });
+
   it('rejects a job without an expiry', async () => {
     const store = new InMemoryJobStore();
     const job = await store.create({

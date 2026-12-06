@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { DatabaseService } from '../services/database.service';
-import type { VoiceConsentRecord } from '../config/voice-consent';
+import type { VoiceConsentExemption, VoiceConsentRecord } from '../config/voice-consent';
 import { AdminUserRecord, AdminUsersService } from './admin-users.service';
 import {
   creditDay,
@@ -51,6 +51,11 @@ export interface AdminClone {
    * clones, which are exempt, and on clones made before #119.
    */
   voiceConsent?: VoiceConsentRecord;
+  /**
+   * Why the clone needed no consent: `admin` or `api-key`. Absent with
+   * `voiceConsent` too on a clone made before consent was recorded.
+   */
+  voiceConsentExempt?: VoiceConsentExemption;
 }
 
 /** A user's balance for today, as an admin sees it (#117). */
@@ -335,5 +340,6 @@ export function toAdminClone(job: VoiceJob): AdminClone {
     ...(job.estimatedTime !== undefined ? { estimatedTime: job.estimatedTime } : {}),
     ...(job.error ? { error: job.error } : {}),
     ...(job.voiceConsent ? { voiceConsent: { ...job.voiceConsent } } : {}),
+    ...(job.voiceConsentExempt ? { voiceConsentExempt: job.voiceConsentExempt } : {}),
   };
 }

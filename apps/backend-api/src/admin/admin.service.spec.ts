@@ -299,6 +299,29 @@ describe('AdminService (#117)', () => {
     const exempt = await ownedClone(ROOT);
 
     await expect(service.clone(consented.id)).resolves.toMatchObject({ voiceConsent });
+    expect((await service.clone(consented.id)).voiceConsentExempt).toBeUndefined();
     expect((await service.clone(exempt.id)).voiceConsent).toBeUndefined();
+  });
+
+  it('says why a clone was exempt from voice consent, and nothing for older clones (#119)', async () => {
+    const admin = await store.create({
+      voiceSampleFile: `uploads/${SID}/a.wav`,
+      transcription: 'Hello there.',
+      webSessionId: SID,
+      ownerSub: ROOT,
+      voiceConsentExempt: 'admin',
+    });
+    const apiKeyClone = await store.create({
+      voiceSampleFile: 'uploads/1-a.wav',
+      transcription: 'Hello there.',
+      voiceConsentExempt: 'api-key',
+    });
+    const before = await ownedClone(ADA);
+
+    expect((await service.clone(admin.id)).voiceConsentExempt).toBe('admin');
+    expect((await service.clone(apiKeyClone.id)).voiceConsentExempt).toBe('api-key');
+    const older = await service.clone(before.id);
+    expect(older.voiceConsent).toBeUndefined();
+    expect(older.voiceConsentExempt).toBeUndefined();
   });
 });

@@ -100,12 +100,17 @@ export class VoiceController {
       const ownerSub = req.user?.account?.sub;
       // API-key (service) clients are exempt from the voice-consent
       // attestation (#119): whoever holds the key is responsible.
-      if (!sessionId) return await this.voiceService.cloneVoice(request, clientIp);
+      if (!sessionId) {
+        return await this.voiceService.cloneVoice(request, clientIp, undefined, undefined, {
+          voiceConsentExempt: 'api-key',
+        });
+      }
       // Admins (#117) clone without credit or per-tab limits, and without
       // the attestation (#119).
       if (ownerSub && isAdmin(req.user?.account)) {
         return await this.voiceService.cloneVoice(request, clientIp, sessionId, ownerSub, {
           admin: true,
+          voiceConsentExempt: 'admin',
         });
       }
       const voiceConsent = this.acceptedVoiceConsent(body, {
@@ -321,7 +326,10 @@ export class VoiceController {
       // Get client IP for rate limiting
       const clientIp = clientIpFromRequest(req);
 
-      return await this.voiceService.cloneVoice(request, clientIp);
+      // API key only, so exempt from the voice-consent attestation (#119).
+      return await this.voiceService.cloneVoice(request, clientIp, undefined, undefined, {
+        voiceConsentExempt: 'api-key',
+      });
     } catch (error) {
       if (error instanceof HttpException) {
         throw error;

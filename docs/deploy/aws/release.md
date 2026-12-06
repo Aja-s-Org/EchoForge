@@ -32,6 +32,10 @@ Use Actions › **Deploy (AWS)** › **Run workflow**, and select the older rele
 
 If the plan would destroy or replace resources, the run fails unless **allow_destroy** is explicitly selected. Use that only when the destruction/replacement is intended.
 
+::: warning Rolling back past voice consent (#119)
+Don't roll back to a release older than the one that added voice consent while jobs carrying `voiceConsent` or `voiceConsentExempt` are still queued or running. Older workers validate each job against a `job-schema.json` with `additionalProperties: false` that has neither field, so those jobs would fail. Wait for the queue to drain first.
+:::
+
 ## New model files
 
 Model files live under `s3://<models bucket>/<bucketPrefix>`, with `bucketPrefix` in `apps/voice-inference/models.json`. When pinned model files change, change `bucketPrefix` too.

@@ -8,7 +8,7 @@ An admin:
 
 - has no daily allowance: [credits](./credits) are never refused, and the minutes used are still recorded;
 - is not held to the per-tab limits on web clones or the per-IP limit on new [web sessions](./web-sessions). The global concurrency caps still apply to everyone;
-- clones without the [voice-consent attestation](./clone-a-voice#voice-consent) (#119): the web form hides the checkbox and the API accepts the clone without `voiceConsent`, so no consent record is stored on the job;
+- clones without the [voice-consent attestation](./clone-a-voice#voice-consent) (#119): the web form hides the checkbox and the API accepts the clone without `voiceConsent`, so no consent record is stored on the job, only `voiceConsentExempt: "admin"`;
 - can use the system routes below and the account tools in the next section, with `Authorization: Bearer <ID token>`.
 
 `GET /auth/me` and the login responses report `admin: true` for these accounts; the web app shows its **Admin** page only then. The page is a convenience: every route checks the claim again on the server.
@@ -99,7 +99,7 @@ An admin's own balance has `unlimited: true` and no `allowanceSeconds` or `remai
 
 **Clones** lists jobs from the status index, newest first; `limit` is 1 to 100. A clone has `jobId`, `status`, `backend`, `scope` (`account`, `anonymous` or `service`), `ownerSub` for an account's clone, the timestamps, `textLength`, `parts`, `reservedSeconds`, `chargedSeconds` and `error`. The transcript is never returned.
 
-A clone a user started with the [voice-consent attestation](./clone-a-voice#voice-consent) (#119) also has `voiceConsent`: `version`, `acceptedAt`, the `ownerSub` of a signed-in user, the `webSessionId`, and `ipHash`, a salted SHA-256 (HMAC) of the client IP. The raw IP is never stored, so it can't be shown; to check whether a known address made a clone, hash it the same way with the deployment's salt. Admin and API-key clones are exempt and have no `voiceConsent`; the admin clone page says so.
+A clone a user started with the [voice-consent attestation](./clone-a-voice#voice-consent) (#119) also has `voiceConsent`: `version`, `acceptedAt`, the `ownerSub` of a signed-in user, the `webSessionId`, and `ipHash`, a salted SHA-256 (HMAC) of the client IP. The raw IP is never stored, so it can't be shown; to check whether a known address made a clone, hash it the same way with the deployment's salt. Admin and API-key clones are exempt: they have no `voiceConsent` but `voiceConsentExempt`, `admin` or `api-key`. The admin clone page shows "Not required (admin clone)", "Not required (API key client)", or, for a clone with neither field, "None recorded (before consent was required)".
 
 ```json
 "voiceConsent": {

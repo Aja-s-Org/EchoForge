@@ -1,7 +1,7 @@
 import { randomBytes } from 'crypto';
 import { JobEvent } from './job-event';
 import { settledCreditSeconds } from '../credits/credit-math';
-import type { VoiceConsentRecord } from '../config/voice-consent';
+import type { VoiceConsentExemption, VoiceConsentRecord } from '../config/voice-consent';
 
 /**
  * Lifecycle of a voice job.
@@ -147,6 +147,12 @@ export interface VoiceJob {
    * anonymous and signed-in users carry it; admin and API-key clones don't.
    */
   voiceConsent?: VoiceConsentRecord;
+  /**
+   * Set instead of `voiceConsent` when the API skipped the attestation: an
+   * admin's clone or an API-key client's (#119). A job with neither was made
+   * before consent was recorded.
+   */
+  voiceConsentExempt?: VoiceConsentExemption;
   /** Length of the finished audio, reported by the worker on `completed`. */
   audioDurationMs?: number;
   outputFile?: string;
@@ -186,6 +192,7 @@ export type NewVoiceJob = Pick<VoiceJob, 'voiceSampleFile' | 'transcription'> &
       | 'ownerSub'
       | 'credits'
       | 'voiceConsent'
+      | 'voiceConsentExempt'
       | 'executionName'
       | 'leaseUntil'
       | 'dispatchedAt'
@@ -955,6 +962,7 @@ export function makeVoiceJob(
     ...(input.ownerSub ? { ownerSub: input.ownerSub } : {}),
     ...(input.credits ? { credits: { ...input.credits } } : {}),
     ...(input.voiceConsent ? { voiceConsent: { ...input.voiceConsent } } : {}),
+    ...(input.voiceConsentExempt ? { voiceConsentExempt: input.voiceConsentExempt } : {}),
     executionName: input.executionName,
     leaseUntil: input.leaseUntil ? new Date(input.leaseUntil) : undefined,
     dispatchedAt: input.dispatchedAt ? new Date(input.dispatchedAt) : undefined,
