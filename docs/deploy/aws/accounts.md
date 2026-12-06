@@ -38,6 +38,34 @@ The [settings](/api/accounts#settings) routes add one custom attribute to the us
 - The per-account limits on those routes (`ACCOUNT_EMAIL_CHANGES_PER_HOUR`, default 3, and `ACCOUNT_PASSWORD_FAILURES_PER_HOUR`, default 5) are counter items in the web-sessions table, which the API role can already update and which already has TTL on `expiresAt`. Set the variables on the Lambda only to change the defaults.
 - Deleting an account deletes the user's result files, which needs `s3:DeleteObject` on the samples bucket for the API role, as for [clone history](/api/history) deletes.
 
+## Admins {#admins}
+
+[Admins](/api/admin#who-is-an-admin) (#117) are the members of the pool's `admin` group (`aws_cognito_user_group.admin` in `infrastructure/aws/admin.tf`). The API reads the group from the `cognito:groups` claim of the ID token, so no table or extra setting is needed.
+
+### The first admin
+
+Set the `ADMIN_EMAILS` repository secret (or, if the addresses needn't be hidden, a repository variable of the same name) to a comma-separated list, such as `you@example.com,ops@example.com`. The deploy workflow passes it to Terraform as `admin_emails`; with neither set, the list is empty and nothing changes. The workflow masks each address in the logs. Locally, set `admin_emails = ["you@example.com"]` in `terraform.tfvars` (which is not committed).
+
+A small post-confirmation Lambda, `<app_name>-admin-bootstrap`, then adds an account to the group when it confirms one of those addresses: at sign-up, or when it resets its password. Removing an address from the list does not remove anyone from the group.
+
+An account that confirmed before its address was listed is added by hand, once:
+
+```bash
+aws cognito-idp admin-add-user-to-group --region us-west-2 \
+  --user-pool-id "$(terraform -chdir=infrastructure/aws output -raw cognito_user_pool_id)" \
+  --username you@example.com --group-name admin
+```
+
+`--username` takes the email or the `sub`. Remove an admin with `admin-remove-user-from-group` and the same arguments. The change reaches the account at its next login or token refresh, within `cognito_id_token_validity_minutes` (15 by default); log out and in again to see the **Admin** link at once.
+
+### What it changes in AWS
+
+- **The pool is not replaced.** The trigger is the pool's `lambda_config.post_confirmation`, which Terraform sets in place with `UpdateUserPool`: the plan shows `aws_cognito_user_pool.accounts` as **update in-place**, and the accounts, the app client and its secret stay. If a plan ever says `must be replaced`, stop.
+- New resources: the `admin` group, the bootstrap Lambda (Node.js 22, arm64, 128 MB, 5 s), its role (with the deploy permissions boundary), log group (14 days) and a permission for Cognito to invoke it. The Lambda's only AWS permission is `cognito-idp:AdminAddUserToGroup` on this pool. It runs once per confirmation, so it costs nothing in practice.
+- The API role gains `cognito-idp:ListUsers`, `AdminGetUser`, `AdminListGroupsForUser`, `AdminDisableUser`, `AdminEnableUser` and `AdminUserGlobalSignOut`, on this pool only, for the [admin tools](/api/admin#account-tools).
+- The Lambda is zipped by Terraform's `archive` provider (added to `versions.tf`); `terraform init` downloads it, and the zip is written to the git-ignored `infrastructure/aws/build/`.
+- The usage figures are one small DynamoDB item per day in the jobs table, written in the transaction that settles a clone; the admin page reads 30 of them. No new table, index or schedule.
+
 ## Checking a deploy
 
 After a release, on the deployed site:
@@ -50,5 +78,6 @@ After a release, on the deployed site:
 6. In **Settings**, change the display name (the header shows it) and the theme, then log in on another browser: the theme follows.
 7. Change the email: before entering the code the old email still logs in and the new one does not; after it, the reverse.
 8. Delete a test account: you are logged out, its clones are gone from S3 and DynamoDB, and the same email can sign up again.
+9. Log in as an admin: the header shows **Admin**. Find a test user, grant them a few minutes, disable them (they can't log in) and enable them again. The **Usage** tab shows today's minutes, and a normal account opening `#/admin` sees "Admins only".
 
 Users can be listed, disabled or deleted in the Cognito console, or with `aws cognito-idp admin-*` commands.

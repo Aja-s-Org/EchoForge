@@ -27,9 +27,9 @@ All bodies are JSON. The account routes fail closed: with no Turnstile secret th
 | `POST /api/auth/forgot-password` | `email`, `turnstileToken`                                       | `200 { destination }`                                         |
 | `POST /api/auth/reset-password`  | `email`, `code`, `password`                                     | `204`                                                         |
 | `POST /api/auth/log-out`         | `refreshToken`                                                  | `204`, always                                                 |
-| `GET /api/auth/me`               | header `Authorization: Bearer <ID token>`                       | `200 { sub, email, name, theme }`                             |
+| `GET /api/auth/me`               | header `Authorization: Bearer <ID token>`                       | `200 { sub, email, name, theme, admin }`                      |
 
-`user` carries `sub`, `username`, `email`, `name` and `theme` (the saved [theme](#settings), when there is one). `accessToken` lasts as long as the ID token and is only sent to the [settings](#settings) routes.
+`user` carries `sub`, `username`, `email`, `name` and `theme` (the saved [theme](#settings), when there is one), and `admin: true` for a member of the `admin` group ([admins](./admin#who-is-an-admin), #117). `/auth/me` always returns `admin`, `true` or `false`. `accessToken` lasts as long as the ID token and is only sent to the [settings](#settings) routes.
 
 Errors use the usual `{ statusCode, message }` body, with a message that can be shown as it is:
 

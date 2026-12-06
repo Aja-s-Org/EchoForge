@@ -9,6 +9,8 @@ Clones from the web app are paid for in minutes of audio. One credit is one minu
 | API key                                                           | No credits                                            |                                                                        |
 | Admin ([#117](https://github.com/Aja-s-Org/EchoForge/issues/117)) | Unlimited: usage is recorded but never refused        |                                                                        |
 
+An admin's clones still reserve and settle like anyone else's, so their minutes show in the usage figures, but the reservation has no limit. An admin can also [grant](./admin#account-tools) a user extra minutes for today, with an optional note. Grants add to that day's allowance and end at the reset.
+
 An anonymous visitor can listen to their clones in the page but can't download them. After signing up or logging in, the tab's clones move to the account, appear in [clone history](./history) and can be downloaded.
 
 ## How a clone is charged
@@ -73,12 +75,13 @@ X-Account-Token: <Cognito ID token>
 }
 ```
 
-| Field                                                 | Notes                                                                                                               |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `scope`                                               | `account`, `anonymous` or `service`                                                                                 |
-| `unlimited`                                           | `true` for API keys and unlimited accounts. An unlimited account still reports `usedSeconds`                        |
-| `allowanceSeconds`, `usedSeconds`, `remainingSeconds` | For an anonymous visitor, these come from whichever is tighter: the tab's own 5 minutes or its IP's share for today |
-| `resetsAt`                                            | The next 00:00 UTC                                                                                                  |
+| Field                                                 | Notes                                                                                                                                                                           |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scope`                                               | `account`, `anonymous` or `service`                                                                                                                                             |
+| `unlimited`                                           | `true` for API keys and unlimited accounts. An unlimited account still reports `usedSeconds`                                                                                    |
+| `allowanceSeconds`, `usedSeconds`, `remainingSeconds` | For an anonymous visitor, these come from whichever is tighter: the tab's own 5 minutes or its IP's share for today. For an account, `allowanceSeconds` includes today's grants |
+| `grantedSeconds`                                      | Only when an admin granted extra minutes today (#117): the part of `allowanceSeconds` that came from grants                                                                     |
+| `resetsAt`                                            | The next 00:00 UTC                                                                                                                                                              |
 
 | Status | When                                                                                 |
 | ------ | ------------------------------------------------------------------------------------ |
@@ -126,26 +129,29 @@ A session can be claimed by one account only. Claiming it again for the same acc
 
 The minutes and reservations move first, in one transaction. The clones are then given the account one at a time. If one can't be moved right now (a running clone keeps writing its progress, or a write fails), the claim still succeeds with `"complete": false` instead of failing. The web app then claims again after 3, 10 and 30 seconds until it's complete. It also claims once more a few seconds after a login, because a clone submitted just before logging in may not be listed for the claim yet. Any clone still missed is picked up the next time the page loads.
 
-| Status | When                                                         |
-| ------ | ------------------------------------------------------------ |
-| `200`  | Claimed, or nothing to claim                                 |
-| `400`  | Missing `webSessionToken`                                    |
+| Status | When                                                                                  |
+| ------ | ------------------------------------------------------------------------------------- |
+| `200`  | Claimed, or nothing to claim                                                          |
+| `400`  | Missing `webSessionToken`                                                             |
 | `401`  | No valid ID token, or a web token that is invalid, too old, or from a revoked session |
-| `409`  | Another account already claimed this session                 |
-| `501`  | Credits are off, or this deployment can't keep them (GCP)    |
+| `409`  | Another account already claimed this session                                          |
+| `501`  | Credits are off, or this deployment can't keep them (GCP)                             |
 
 ## How it is stored
 
 Balances live in the DynamoDB jobs table as internal items, which never appear in job lists:
 
-| Item                                | Holds                                                                  |
-| ----------------------------------- | ---------------------------------------------------------------------- |
-| `__credits:user:<sub>:<YYYY-MM-DD>` | An account's seconds used that UTC day                                 |
-| `__credits:session:<sid>`           | A tab's seconds used, plus `claimedBy` once claimed                    |
-| `__credits:ip:<ip>:<YYYY-MM-DD>`    | Seconds used that day by every anonymous tab on the IP (IPv6: per /64) |
-| `__hold:<jobId>`                    | An open reservation: the seconds and the balances they were taken from |
+| Item                                | Holds                                                                     |
+| ----------------------------------- | ------------------------------------------------------------------------- |
+| `__credits:user:<sub>:<YYYY-MM-DD>` | An account's seconds used that UTC day                                    |
+| `__credits:session:<sid>`           | A tab's seconds used, plus `claimedBy` once claimed                       |
+| `__credits:ip:<ip>:<YYYY-MM-DD>`    | Seconds used that day by every anonymous tab on the IP (IPv6: per /64)    |
+| `__hold:<jobId>`                    | An open reservation: the seconds and the balances they were taken from    |
+| `__usage:<YYYY-MM-DD>`              | Seconds charged that day, signed in and anonymous, and per account (#117) |
 
-A clone's reservation is checked with a condition on each balance (`used <= allowance - estimate`) in the job's create transaction, so parallel clones from many tabs can't spend more than the allowance. Settling deletes the hold, conditioned on its version, in the same transaction that ends the job. The holds carry a status that the existing status index covers, so the sweep finds unsettled holds with a `Query` instead of a scan. Each balance also keeps a `holds` string set of the jobs with open reservations on it, written in the same update as the seconds, so a claim finds them without the eventually consistent job index. Day balances expire through the table's TTL a few days after their day ends. A session's balance expires a day after the longest the session could live (`WEB_SESSION_MAX_AGE_SECONDS`), so a tab's 5 minutes never reset and `claimedBy` is kept while the tab can still use the session.
+An account's day balance also keeps `granted` (the seconds admins added) and `grants` (each with the seconds, note, admin and time). The usage item is updated in the transaction that settles a clone and expires 35 days after its day, so the admin usage chart reads 30 small items instead of scanning jobs.
+
+A clone's reservation is checked with a condition on each balance (`used <= allowance + granted - estimate`) in the job's create transaction, so parallel clones from many tabs can't spend more than the allowance. Settling deletes the hold, conditioned on its version, in the same transaction that ends the job. The holds carry a status that the existing status index covers, so the sweep finds unsettled holds with a `Query` instead of a scan. Each balance also keeps a `holds` string set of the jobs with open reservations on it, written in the same update as the seconds, so a claim finds them without the eventually consistent job index. Day balances expire through the table's TTL a few days after their day ends. A session's balance expires a day after the longest the session could live (`WEB_SESSION_MAX_AGE_SECONDS`), so a tab's 5 minutes never reset and `claimedBy` is kept while the tab can still use the session.
 
 IP balances are keyed by the IPv4 address, or by the /64 prefix of an IPv6 address (one subscriber usually holds a whole /64). An IPv4-mapped IPv6 address counts as its IPv4 address. The per-IP limit on creating web sessions uses the same key. No new table, index or scheduled job is needed.
 

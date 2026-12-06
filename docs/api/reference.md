@@ -21,8 +21,10 @@ Every public route, grouped by what it's for. Paths are relative to `/api`. For 
 | [`POST /account/email`](./accounts#settings) | Account ID and access tokens |
 | [`POST /account/email/verify`](./accounts#settings) | Account ID and access tokens |
 | [`DELETE /account`](./accounts#delete-account) | Account ID and access tokens |
+| [`/voice/admin/users`, `/usage`, `/clones`](./admin#account-tools) | Admin account's ID token |
+| [`/voice/admin/metrics`, `/queue-stats`, `/alerts`](./admin#admin-routes) | `sk_` service key or admin account's ID token |
 
-Admin and internal routes are on [their own page](./admin). The account routes (`/auth/*`) are described in [Accounts](./accounts).
+Admin and internal routes are on [their own page](./admin), with what an admin account may do (#117). The account routes (`/auth/*`) are described in [Accounts](./accounts).
 
 ## Web sessions
 
@@ -38,7 +40,7 @@ Creates a browser session. [Details](./web-sessions#_1-create-a-session).
 |---|---|
 | `201` | `{ "token", "expiresAt" }` |
 | `403` | Turnstile rejected the token |
-| `429` | More than `WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR` sessions from this IP |
+| `429` | More than `WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR` sessions from this IP. An admin's ID token in `X-Account-Token` lifts this limit (#117) |
 | `503` | No signing key, or Turnstile required but not configured |
 
 ### POST /web/session/refresh
