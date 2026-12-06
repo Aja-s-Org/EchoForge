@@ -42,7 +42,7 @@ function Waveform({ played }: { played: number }) {
 export function ResultActions({
   jobId,
   compact = false,
-  downloadable = true,
+  downloadable = false,
   onError,
 }: {
   jobId: string;

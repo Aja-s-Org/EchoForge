@@ -1,5 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACCOUNT_KEY, AccountService } from '../api/accounts';
 import { ApiClient } from '../api/client';
@@ -47,14 +49,42 @@ function balanceText() {
 
 describe('credit balance (#115)', () => {
   it('estimates the audio a script makes the way the API reserves it', () => {
-    expect(estimateSeconds(0)).toBe(0);
-    expect(estimateSeconds(1)).toBe(1);
-    expect(estimateSeconds(1000)).toBe(94);
+    expect(estimateSeconds('')).toBe(0);
+    expect(estimateSeconds('Hello there, friend')).toBe(2);
+    expect(estimateSeconds('x'.repeat(1000))).toBe(94);
+    // CJK, kana and hangul count three times a Latin letter.
+    expect(estimateSeconds('你'.repeat(1000))).toBe(282);
+    expect(estimateSeconds('한'.repeat(1000))).toBe(282);
+  });
+
+  it('uses the API’s estimate, byte for byte', () => {
+    // The API reserves with credit-estimate.ts; the web app has a copy so
+    // its cost preview matches. This fails if they drift apart.
+    const read = (path: string) =>
+      readFileSync(resolve(__dirname, path), 'utf8').replace(/\r\n/g, '\n');
+    expect(read('../lib/creditEstimate.ts')).toBe(
+      read('../../../backend-api/src/credits/credit-estimate.ts')
+    );
+  });
+
+  it('warns about a CJK script that needs more audio than is left', () => {
+    // 400 characters ≈ 113 s, more than the 90 s left (Latin would be 38 s).
+    render(
+      <CreditBalance
+        credits={ANONYMOUS}
+        signedIn={false}
+        script={'你'.repeat(400)}
+        now={NOW}
+      />
+    );
+    expect(screen.getByText(/This script makes about/).textContent).toMatch(
+      /more than you have left/
+    );
   });
 
   it('shows the minutes left today and when they reset for an account', () => {
     render(
-      <CreditBalance credits={ACCOUNT} signedIn scriptLength={0} now={NOW} />
+      <CreditBalance credits={ACCOUNT} signedIn script="" now={NOW} />
     );
 
     expect(balanceText()).toMatch(
@@ -68,7 +98,7 @@ describe('credit balance (#115)', () => {
       <CreditBalance
         credits={ANONYMOUS}
         signedIn={false}
-        scriptLength={0}
+        script=""
         now={NOW}
       />
     );
@@ -83,11 +113,11 @@ describe('credit balance (#115)', () => {
 
   it('shows the plain allowance before the tab has a balance to read', () => {
     const { rerender } = render(
-      <CreditBalance signedIn={false} scriptLength={0} />
+      <CreditBalance signedIn={false} script="" />
     );
     expect(balanceText()).toMatch(/5 free minutes of audio/);
 
-    rerender(<CreditBalance signedIn scriptLength={0} />);
+    rerender(<CreditBalance signedIn script="" />);
     expect(balanceText()).toMatch(/15 free minutes of audio a day/);
   });
 
@@ -96,7 +126,7 @@ describe('credit balance (#115)', () => {
       <CreditBalance
         credits={ANONYMOUS}
         signedIn={false}
-        scriptLength={500}
+        script={'x'.repeat(500)}
         now={NOW}
       />
     );
@@ -109,7 +139,7 @@ describe('credit balance (#115)', () => {
       <CreditBalance
         credits={ANONYMOUS}
         signedIn={false}
-        scriptLength={1000}
+        script={'x'.repeat(1000)}
         now={NOW}
       />
     );
@@ -123,7 +153,7 @@ describe('credit balance (#115)', () => {
       <CreditBalance
         credits={{ scope: 'account', unlimited: true }}
         signedIn
-        scriptLength={100}
+        script={'x'.repeat(100)}
       />
     );
     expect(container.textContent).toBe('');
@@ -206,7 +236,7 @@ describe('listen-only player (#115)', () => {
 });
 
 describe('credits in the app (#115)', () => {
-  function setup(options: { loggedIn: boolean }) {
+  function setup(options: { loggedIn: boolean; claimStatus?: number }) {
     window.sessionStorage.setItem(
       SESSION_KEY,
       JSON.stringify({
@@ -250,6 +280,11 @@ describe('credits in the app (#115)', () => {
         const url = String(input);
         calls.push(`${init.method ?? 'GET'} ${url}`);
         if (url === '/api/voice/history/claim') {
+          if (options.claimStatus === 409) {
+            return json(409, {
+              message: 'These clones already belong to another account',
+            });
+          }
           claimed = true;
           return json(200, { claimedJobs: 1, transferredSeconds: 42 });
         }
@@ -305,5 +340,17 @@ describe('credits in the app (#115)', () => {
     await waitFor(() =>
       expect(balanceText()).toMatch(/^9\.5 min of 15 min of audio left today/)
     );
+  });
+
+  it('says so when another account already claimed the tab’s clones', async () => {
+    setup({ loggedIn: true, claimStatus: 409 });
+
+    expect((await screen.findByRole('alert')).textContent).toMatch(
+      /already belong to another account/
+    );
+    expect(
+      await screen.findByRole('link', { name: 'Sign up to download' })
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'WAV' })).toBeNull();
   });
 });

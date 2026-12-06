@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { ApiError } from './api/errors';
 import { AccountPages } from './components/AccountPages';
 import { Header } from './components/Header';
 import { HistoryPage } from './components/HistoryPage';
@@ -32,6 +33,7 @@ export function App() {
   const route = useRoute();
   const now = useNow();
   const [draft, setDraft] = useState<Draft>();
+  const [claimError, setClaimError] = useState<string>();
 
   // Logging in (here or in another tab) claims this tab's anonymous clones
   // for the account, which unlocks their downloads and moves the minutes they
@@ -42,6 +44,7 @@ export function App() {
   useEffect(() => {
     const changed = previousSub.current !== accountSub;
     previousSub.current = accountSub;
+    if (changed) setClaimError(undefined);
     if (!accountSub) {
       if (changed) {
         void refreshAll();
@@ -52,7 +55,17 @@ export function App() {
     let current = true;
     void api
       .claimSession()
-      .catch(() => undefined)
+      .catch((error: unknown) => {
+        // 409: another account claimed this tab's clones first. Say so,
+        // instead of leaving only "Sign up to download" on them. Other
+        // failures are retried on the next load.
+        if (current && error instanceof ApiError && error.status === 409) {
+          setClaimError(
+            'This tab’s clones already belong to another account, so they ' +
+              'stay listen-only here. Log in with that account to download them.'
+          );
+        }
+      })
       .finally(() => {
         if (!current) return;
         void refreshAll();
@@ -106,6 +119,11 @@ export function App() {
                 document.getElementById('files-title')?.scrollIntoView?.({ behavior: 'smooth' })
               }
             />
+            {claimError && (
+              <p className="form-status is-error" role="alert">
+                {claimError}
+              </p>
+            )}
             <JobList jobs={list} statuses={statuses} now={now} onRetry={retry} onForget={forget} />
           </>
         )}

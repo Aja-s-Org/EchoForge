@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { describeJob, type FilterGroup } from '../lib/jobView';
+import { describeJob, downloadableStatus, type FilterGroup } from '../lib/jobView';
 import type { StoredJob } from '../state/jobStore';
 import type { StatusMap } from '../state/useJobStatuses';
 import { InfoIcon } from './icons';
@@ -87,7 +87,7 @@ export function JobList({
               key={job.jobId}
               job={job}
               view={view}
-              downloadable={statuses[job.jobId]?.status?.downloadable !== false}
+              downloadable={downloadableStatus(statuses[job.jobId]?.status)}
               onRetry={onRetry}
               onForget={onForget}
             />

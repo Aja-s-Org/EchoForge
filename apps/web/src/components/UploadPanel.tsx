@@ -356,7 +356,7 @@ export function UploadPanel({
           <CreditBalance
             credits={credits}
             signedIn={signedIn}
-            scriptLength={trimmed.length}
+            script={trimmed}
           />
           <div className="row-between submit-row">
             <p

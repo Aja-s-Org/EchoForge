@@ -11,7 +11,7 @@ import { StatusIcon } from './StatusIcon';
 export function JobRow({
   job,
   view,
-  downloadable = true,
+  downloadable = false,
   onRetry,
   onForget,
 }: {

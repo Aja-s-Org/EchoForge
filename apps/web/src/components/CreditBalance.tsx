@@ -1,20 +1,19 @@
 import type { CreditSummary } from '../api/types';
+import { estimateCreditSeconds } from '../lib/creditEstimate';
 import { formatMinutes, formatUntil } from '../lib/format';
 import { accountHref } from '../state/useRoute';
 
-/** The API's estimate: about 0.094 s of speech per character (#115). */
-export const SPEECH_SECONDS_PER_CHARACTER = 0.094;
 /** Shown before the first clone, when the tab has no balance to read yet. */
 export const ANONYMOUS_MINUTES = 5;
 export const ACCOUNT_DAILY_MINUTES = 15;
 
-/** Seconds of audio a script will roughly use, as the API reserves them. */
-export function estimateSeconds(characters: number): number {
-  if (characters <= 0) return 0;
-  return Math.max(
-    1,
-    Math.ceil(Number((characters * SPEECH_SECONDS_PER_CHARACTER).toFixed(6)))
-  );
+/**
+ * Seconds of audio a script will roughly use, exactly as the API reserves
+ * them (the same function), for the text as it will be sent. The form
+ * sends no speed, so the API uses 1.0.
+ */
+export function estimateSeconds(script: string): number {
+  return script.length === 0 ? 0 : estimateCreditSeconds(script);
 }
 
 /**
@@ -24,17 +23,18 @@ export function estimateSeconds(characters: number): number {
 export function CreditBalance({
   credits,
   signedIn,
-  scriptLength,
+  script,
   now = Date.now(),
 }: {
   credits?: CreditSummary;
   signedIn: boolean;
-  scriptLength: number;
+  /** The script exactly as it will be submitted. */
+  script: string;
   now?: number;
 }) {
   if (credits?.unlimited) return null;
 
-  const estimate = estimateSeconds(scriptLength);
+  const estimate = estimateSeconds(script);
   const remaining = credits?.remainingSeconds;
   const anonymous = credits ? credits.scope === 'anonymous' : !signedIn;
   const signUp = (
