@@ -78,6 +78,10 @@ function HistoryRow({
     entry.minutesCharged !== undefined
       ? `${formatCount(entry.minutesCharged)} min charged`
       : undefined,
+    // The attestation the user ticked for this clone (#119).
+    entry.voiceConsent
+      ? `Consent ${entry.voiceConsent.version} given ${formatWhen(entry.voiceConsent.acceptedAt)}`
+      : undefined,
   ]
     .filter(Boolean)
     .join(' · ');

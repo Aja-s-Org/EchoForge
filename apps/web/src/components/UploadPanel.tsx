@@ -17,6 +17,12 @@ import {
   sampleProblem,
 } from '../lib/audio';
 import { formatClock, formatCount } from '../lib/format';
+import {
+  VOICE_CONSENT_OUTDATED,
+  VOICE_CONSENT_OUTDATED_MESSAGE,
+  VOICE_CONSENT_TEXT,
+  VOICE_CONSENT_VERSION,
+} from '../lib/voiceConsent';
 import { useServices } from '../state/AppContext';
 import { titleFromScript } from '../state/jobStore';
 import { AlertIcon, ClockIcon, CloseIcon, NoteIcon, UploadIcon } from './icons';
@@ -66,6 +72,8 @@ export function submitError(error: unknown): string {
       : '';
     return `${error.message}${wait}`;
   }
+  // The API has a newer consent wording than this page (#119).
+  if (error.code === VOICE_CONSENT_OUTDATED) return VOICE_CONSENT_OUTDATED_MESSAGE;
   if (error.status === 503)
     return 'Cloning is unavailable right now. Try again in a few minutes.';
   if (error.status >= 500)
@@ -78,6 +86,7 @@ export function UploadPanel({
   onStarted,
   credits,
   signedIn = false,
+  admin = false,
   onCreditsChanged,
 }: {
   draft?: Draft;
@@ -85,6 +94,8 @@ export function UploadPanel({
   /** Minutes of audio left (#115); undefined until the tab has a session. */
   credits?: CreditSummary;
   signedIn?: boolean;
+  /** Admins (#117) are exempt from the voice-consent box (#119). */
+  admin?: boolean;
   /** Re-read the balance, e.g. after the API refused a clone for it. */
   onCreditsChanged?: () => void;
 }) {
@@ -94,6 +105,7 @@ export function UploadPanel({
     lang: useId(),
     file: useId(),
     status: useId(),
+    consent: useId(),
   };
   const fileInput = useRef<HTMLInputElement>(null);
   const [chosen, setChosen] = useState<ChosenFile>();
@@ -103,6 +115,8 @@ export function UploadPanel({
   const [dragging, setDragging] = useState(false);
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState<string>();
+  // Unticked by default, and again after each clone starts (#119).
+  const [consented, setConsented] = useState(false);
 
   useEffect(() => {
     if (!draft) return;
@@ -140,7 +154,13 @@ export function UploadPanel({
   const trimmed = script.trim();
   const tooLong = script.length > MAX_SCRIPT_CHARS;
   const busy = phase !== 'idle';
-  const ready = Boolean(chosen) && trimmed.length > 0 && !tooLong && !busy;
+  const needsConsent = !admin;
+  const ready =
+    Boolean(chosen) &&
+    trimmed.length > 0 &&
+    !tooLong &&
+    !busy &&
+    (consented || !needsConsent);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -157,6 +177,9 @@ export function UploadPanel({
         voiceSampleFile: ticket.fileName,
         transcription: trimmed,
         language,
+        ...(needsConsent
+          ? { voiceConsent: { accepted: true, version: VOICE_CONSENT_VERSION } }
+          : {}),
       });
       jobs.add({
         jobId: accepted.jobId,
@@ -169,6 +192,7 @@ export function UploadPanel({
       });
       setChosen(undefined);
       setScript('');
+      setConsented(false);
       if (fileInput.current) fileInput.current.value = '';
       onStarted(accepted.jobId);
     } catch (caught) {
@@ -358,6 +382,19 @@ export function UploadPanel({
             signedIn={signedIn}
             script={trimmed}
           />
+          {needsConsent && (
+            <label htmlFor={ids.consent} className="consent-check">
+              <input
+                id={ids.consent}
+                type="checkbox"
+                required
+                checked={consented}
+                disabled={busy}
+                onChange={(event) => setConsented(event.target.checked)}
+              />
+              <span>{VOICE_CONSENT_TEXT}</span>
+            </label>
+          )}
           <div className="row-between submit-row">
             <p
               id={ids.status}
@@ -374,7 +411,9 @@ export function UploadPanel({
                   <ClockIcon size={16} />
                   {ready || busy
                     ? 'You’ll get a time estimate once it starts'
-                    : 'Add a recording and a script to start'}
+                    : chosen && trimmed.length > 0 && !tooLong && needsConsent && !consented
+                      ? 'Tick the consent box to start'
+                      : 'Add a recording and a script to start'}
                 </>
               )}
             </p>

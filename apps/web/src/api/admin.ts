@@ -50,6 +50,15 @@ export interface AdminClone {
   audioDurationMs?: number;
   estimatedTime?: number;
   error?: string;
+  /** The voice-consent record (#119); absent on admin and API-key clones. */
+  voiceConsent?: {
+    version: string;
+    acceptedAt: string;
+    ownerSub?: string;
+    webSessionId?: string;
+    /** Salted SHA-256 (HMAC) of the client IP; the IP itself is never stored. */
+    ipHash?: string;
+  };
 }
 
 export interface AdminUserDetail {

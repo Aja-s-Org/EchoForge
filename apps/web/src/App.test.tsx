@@ -7,6 +7,7 @@ import { App } from './App';
 import { AppContext } from './state/AppContext';
 import { JobStore } from './state/jobStore';
 import { JOBS_KEY } from './state/storage';
+import { VOICE_CONSENT_TEXT } from './lib/voiceConsent';
 
 const JOB_ID = '414620dcabed6c687c360e54940dd1f4';
 
@@ -66,6 +67,7 @@ describe('App', () => {
       new File(['RIFF....WAVE'], 'voice.wav', { type: 'audio/wav' }),
     );
     await user.type(screen.getByLabelText('What should it say?'), 'Hello from the forge.');
+    await user.click(screen.getByRole('checkbox', { name: VOICE_CONSENT_TEXT }));
     await user.click(screen.getByRole('button', { name: 'Start cloning' }));
 
     const list = await screen.findByRole('list');
