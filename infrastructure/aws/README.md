@@ -39,6 +39,8 @@ The old starter configuration (default VPC, one always-on ECS service, port
 | `aws_lambda_function_url.api`                                              | HTTPS API origin; direct HTTP requests are rejected, use `web_url` (#79)                                                   |
 | `aws_secretsmanager_secret.*`                                              | Web-session signing key, API keys, Turnstile secret (#78)                                                                  |
 | `aws_iam_role.api_lambda`                                                  | API Lambda execution role with least-privilege storage/queue/DynamoDB/ECS/secrets access (#78)                             |
+| `aws_cognito_user_pool.accounts`                                           | Lite-tier user pool for email/password accounts, codes sent by Cognito's built-in email (#114)                             |
+| `aws_cognito_user_pool_client.web`                                         | App client with a secret only the API Lambda holds, so account calls go through the API (#114)                             |
 | `aws_s3_bucket.web`                                                        | Private bucket for `dist/apps/web`, readable only by CloudFront through OAC ([Web app](#web-app))                          |
 | `aws_cloudfront_distribution.web`                                          | Serves the site, forwards `/api/*` to the Function URL, SPA fallback and security headers (#79)                            |
 | `aws_cloudfront_function.web_spa`                                          | Rewrites client-side routes without a file extension to `index.html` (#79)                                                 |
