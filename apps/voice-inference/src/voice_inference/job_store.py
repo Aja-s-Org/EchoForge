@@ -155,6 +155,23 @@ def record_part_transition(
     return patch, elected
 
 
+def part_heartbeat_transition(
+    job: Mapping[str, Any], part: int, now: datetime | None = None
+) -> tuple[JobDocument | None, JobDocument]:
+    """One part's heartbeat (#132); return (patch, the job after it).
+
+    Writes ``partHeartbeats.<part>`` and the job's ``heartbeatAt``. A finished
+    job is left alone, and is returned as it is so the caller sees ``failed``.
+    """
+    if job.get("status") in TERMINAL_STATUSES:
+        return None, dict(job)
+    moment = iso_timestamp(now)
+    beats = dict(job.get("partHeartbeats") or {})
+    beats[str(part)] = moment
+    patch: JobDocument = {"partHeartbeats": beats, "heartbeatAt": moment}
+    return patch, {**job, **patch}
+
+
 class JobStore(Protocol):
     """Minimal contract used by the worker; SNS-style stores can come later."""
 
@@ -169,6 +186,8 @@ class JobStore(Protocol):
     def claim_part(self, job_id: str, owner_id: str, part: int) -> bool: ...
 
     def record_part_output(self, job_id: str, part: int, output_file: str) -> bool: ...
+
+    def record_part_heartbeat(self, job_id: str, part: int) -> JobDocument | None: ...
 
 
 class InMemoryJobStore:
@@ -254,6 +273,9 @@ class InMemoryJobStore:
         return bool(
             self._modify(job_id, lambda job: record_part_transition(job, part, output_file))
         )
+
+    def record_part_heartbeat(self, job_id: str, part: int) -> JobDocument | None:
+        return self._modify(job_id, lambda job: part_heartbeat_transition(job, part))
 
 
 class FirestoreJobStore:
@@ -370,6 +392,9 @@ class FirestoreJobStore:
         return bool(
             self._modify(job_id, lambda job: record_part_transition(job, part, output_file))
         )
+
+    def record_part_heartbeat(self, job_id: str, part: int) -> JobDocument | None:
+        return self._modify(job_id, lambda job: part_heartbeat_transition(job, part))
 
     @property
     def _collection(self) -> Any:
@@ -1011,6 +1036,26 @@ class DynamoDBJobStore:
                 return elected
             self._wait_before_retry(attempt)
         return False
+
+    def record_part_heartbeat(
+        self, job_id: str, part: int
+    ) -> JobDocument | None:
+        """Write this part's heartbeat (#132) with the same version guard as a
+        claim, so parallel parts merge their keys instead of overwriting."""
+        for attempt in range(self._MAX_RETRIES):
+            read = self._read_item(job_id)
+            if read is None:
+                return None
+            current, version = read
+            patch, updated = part_heartbeat_transition(current, part)
+            if patch is None:
+                return updated
+            if self._update(
+                job_id, patch, expected_version=version, current=current
+            ):
+                return updated
+            self._wait_before_retry(attempt)
+        return None
 
     @staticmethod
     def _to_dynamo_value(value: Any) -> Any:

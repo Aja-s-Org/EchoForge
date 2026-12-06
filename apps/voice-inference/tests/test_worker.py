@@ -964,3 +964,109 @@ def test_a_failed_part_fails_the_job_and_names_the_part(
     failed = fake_publisher.events[-1]
     assert failed["type"] == "failed" and failed["part"] == 1
     assert "words follow." not in failed["error"]
+
+
+def test_a_part_stops_between_chunks_once_another_part_failed(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#132: the API failed the job; this part must not run its other chunks."""
+    job = split_job(fake_store, worker_job)
+    samples = PartStorage(wav_bytes())
+    chunks_run: list[int] = []
+
+    def infer_while_part_1_fails(self: FakeF5TTS, **kwargs: Any):
+        for chunk in kwargs["progress"].tqdm(range(3)):
+            chunks_run.append(chunk)
+            if chunk == 0:
+                # Part 1 fails while this part works on its first chunk.
+                fake_store.update(job["id"], {"status": "failed", "error": "part 1 failed"})
+        raise AssertionError("the part should have stopped between chunks")
+
+    monkeypatch.setattr(FakeF5TTS, "infer", infer_while_part_1_fails)
+
+    assert run(
+        fake_store,
+        fake_publisher,
+        samples,
+        worker_settings,
+        engine_factory(worker_settings),
+        task_index=0,
+        status_check_seconds=0.0,
+    ) == 0
+
+    assert chunks_run == [0]
+    # No failed event of its own, no part file, no partCompleted.
+    types = [event["type"] for event in fake_publisher.events]
+    assert "failed" not in types and "partCompleted" not in types
+    assert samples.uploads == []
+    document = fake_store.get(job["id"])
+    assert document["error"] == "part 1 failed"
+    assert "partOutputs" not in document
+
+
+def test_a_part_does_not_start_generating_for_a_job_that_failed_while_it_loaded(
+    fake_store: FakeStore,
+    fake_publisher: FakePublisher,
+    fake_samples: FakeSampleStorage,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+) -> None:
+    job = split_job(fake_store, worker_job)
+
+    def load_while_the_job_fails() -> Any:
+        fake_store.update(job["id"], {"status": "failed", "error": "part 0 failed"})
+        return FakeEngine()
+
+    assert run(
+        fake_store, fake_publisher, fake_samples, worker_settings, load_while_the_job_fails,
+        task_index=1,
+    ) == 0
+    assert [event["type"] for event in fake_publisher.events] == ["running"]
+    assert fake_samples.uploads == []
+
+
+def test_split_parts_write_their_own_heartbeat(
+    fake_store: FakeStore,
+    worker_settings: Settings,
+    worker_job: dict[str, Any],
+    fake_f5_tts: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = split_job(fake_store, worker_job)
+    beats = []
+    original = FakeStore.record_part_heartbeat
+
+    def record(self: FakeStore, job_id: str, part: int):
+        beats.append(part)
+        return original(self, job_id, part)
+
+    monkeypatch.setattr(FakeStore, "record_part_heartbeat", record, raising=False)
+    original_infer = FakeF5TTS.infer
+
+    def wait_for_a_beat(self: FakeF5TTS, **kwargs: Any):
+        for _ in range(500):
+            if beats:
+                break
+            import time
+
+            time.sleep(0.01)
+        return original_infer(self, **kwargs)
+
+    monkeypatch.setattr(FakeF5TTS, "infer", wait_for_a_beat)
+
+    assert run(
+        fake_store,
+        FakePublisher(),
+        PartStorage(wav_bytes()),
+        worker_settings,
+        engine_factory(worker_settings),
+        task_index=1,
+        heartbeat_interval_seconds=0.01,
+    ) == 0
+    assert beats and set(beats) == {1}
+    assert set(fake_store.get(job["id"])["partHeartbeats"]) == {"1"}

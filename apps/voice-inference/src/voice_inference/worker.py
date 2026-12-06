@@ -28,6 +28,7 @@ from .engine import CloneRequest, Engine, F5Engine, transcript_for_reference
 from .events import EventEmitter, JobEvent, JobEventPublisher, create_event_publisher
 from .gpu_client import GpuClient, GpuSettings
 from .heartbeat import Heartbeat
+from .job_watch import JobCancelledError, JobWatch
 from .job_store import TERMINAL_STATUSES, JobStore, create_job_store
 from .model_store import sync_models
 from .sample_store import SampleStorage, sample_storage_from_env
@@ -284,7 +285,9 @@ def _execute_claimed_job(
     exit_process: Callable[[int], None] = _exit_process,
     gpu_client: GpuClient | None = None,
     part: int | None = None,
+    status_check_seconds: float = 10.0,
 ) -> int:
+    watch = JobWatch(store, job_id, min_interval_seconds=status_check_seconds)
     emitter = EventEmitter(
         publisher,
         job_id,
@@ -317,7 +320,15 @@ def _execute_claimed_job(
         if deadline_seconds:
             deadline = Deadline(deadline_seconds, on_deadline)
             deadline.start()
-        heartbeat = Heartbeat(store, job_id, heartbeat_interval_seconds)
+        # A part beats under its own key (#132); every beat also tells the
+        # watch whether the job failed elsewhere.
+        heartbeat = Heartbeat(
+            store,
+            job_id,
+            heartbeat_interval_seconds,
+            part=part,
+            on_status=watch.note_status,
+        )
         heartbeat.start()
         try:
             current = store.get(job_id) or {}
@@ -350,6 +361,8 @@ def _execute_claimed_job(
             return 0
 
         engine = engine_factory()
+        # Loading the model takes minutes; don't start on a job that failed.
+        watch.check(force=True)
 
         with tempfile.TemporaryDirectory(prefix="voice-job-") as work_dir:
             sample_key = current.get("voiceSampleFile")
@@ -379,19 +392,27 @@ def _execute_claimed_job(
                 secrets.append(reference_text)
 
             progress = ProgressReporter(emitter, progress_interval_seconds)
+
+            def on_chunk(current_chunk: int, total_chunks: int) -> None:
+                # Between chunks: stop here if the job failed elsewhere (#132).
+                watch.check()
+                progress.report(current_chunk, total_chunks)
+
             result = engine.clone(
                 CloneRequest(
                     sample_path=reference_path,
                     text=text,
                     sample_transcript=reference_text,
                     speed=float(current.get("speed") or 1.0),
-                    progress=progress.report,
+                    progress=on_chunk,
                 )
             )
             if guard.owner is not None:
                 # The deadline has reported the timeout; don't upload a result.
                 guard.timed_out_done.wait()
                 return 1
+            # Don't upload a part or result for a job that failed meanwhile.
+            watch.check(force=True)
             progress.finish()
 
             if part is not None:
@@ -426,6 +447,18 @@ def _execute_claimed_job(
                 audio_duration_ms(result.audio, result.sample_rate),
             )
             exit_code = 0
+    except JobCancelledError:
+        # Another part or the sweep already failed the job, and the API is
+        # cleaning up: publish nothing and exit quietly.
+        if not guard.take("worker"):
+            guard.timed_out_done.wait()
+            return 1
+        logger.info(
+            "Voice job %s%s stopped: the job failed elsewhere",
+            job_id,
+            f" part {part}" if part is not None else "",
+        )
+        exit_code = 0
     except Exception as error:
         if not guard.take("worker"):
             guard.timed_out_done.wait()
@@ -602,6 +635,7 @@ def main(argv: list[str] | None = None) -> int:
         deadline_seconds=deadline_seconds,
         gpu_client=gpu_client,
         task_index=_task_index(env),
+        status_check_seconds=_positive_float(env, "VOICE_JOB_STATUS_CHECK_SECONDS", 10.0),
     )
 
 

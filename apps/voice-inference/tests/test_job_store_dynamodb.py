@@ -215,6 +215,41 @@ def test_part_claim_and_output(store):
     assert doc['assembledBy'] == 1
 
 
+def test_parallel_part_heartbeats_keep_every_key_and_stop_once_failed(store):
+    """#132: each part writes partHeartbeats.<i>; racing parts must merge."""
+    created = store.create(job(partTexts=['one', 'two', 'three']))
+    jid = created['id']
+    for part in range(3):
+        assert store.claim_part(jid, 'exec-1', part) is True
+
+    barrier = threading.Barrier(3)
+    results = []
+
+    def beat(part):
+        barrier.wait()
+        results.append(store.record_part_heartbeat(jid, part))
+
+    threads = [threading.Thread(target=beat, args=(part,)) for part in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert all(result and result['status'] == 'running' for result in results)
+    doc = store.get(jid)
+    validate_job(doc)
+    assert set(doc['partHeartbeats']) == {'0', '1', '2'}
+    # The sweep index follows the newest heartbeat.
+    item = _client().get_item(TableName=TABLE, Key={'id': {'S': jid}})['Item']
+    assert int(item['_heartbeatAtEpoch']['N']) == int(
+        _parse_timestamp(doc['heartbeatAt']).timestamp()
+    )
+
+    store.update(jid, {'status': 'failed', 'error': 'part 1 failed'})
+    assert store.record_part_heartbeat(jid, 0)['status'] == 'failed'
+    assert store.get(jid)['partHeartbeats'] == doc['partHeartbeats']
+
+
 def test_concurrent_split_tasks_keep_every_part(store):
     created = store.create(job(partTexts=['one', 'two', 'three']))
     jid = created['id']

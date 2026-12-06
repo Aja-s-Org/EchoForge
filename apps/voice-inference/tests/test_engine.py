@@ -182,6 +182,37 @@ def test_load_bounds_torch_and_f5_tts_chunk_threads(model_settings, fake_f5_tts,
     pool.shutdown()
 
 
+def test_chunk_pool_drops_unstarted_chunks_when_the_job_is_cancelled():
+    """#132: stopping between chunks must not run the queued chunks anyway."""
+    import threading
+
+    from voice_inference.engine import SerialChunkPool
+
+    started: list[int] = []
+    gate = threading.Event()
+
+    def chunk(index: int) -> int:
+        started.append(index)
+        if index > 0:
+            # Later chunks are slow, so they are still queued at the cancel.
+            gate.wait(timeout=5)
+        return index
+
+    timer = threading.Timer(0.2, gate.set)
+    with pytest.raises(RuntimeError, match="cancelled"):
+        with SerialChunkPool() as pool:
+            futures = [pool.submit(chunk, index) for index in range(4)]
+            futures[0].result()
+            timer.start()
+            raise RuntimeError("cancelled between chunks")
+    timer.join()
+
+    # The chunk that was running finishes; the queued ones never start.
+    assert started[0] == 0
+    assert len(started) <= 2
+    assert all(future.done() for future in futures)
+
+
 class TestCpuLimit:
     @pytest.fixture(autouse=True)
     def many_cores(self, monkeypatch):
