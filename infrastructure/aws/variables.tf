@@ -408,3 +408,31 @@ variable "web_session_max_creates_per_ip_per_hour" {
   default     = 20
   description = "Web sessions that may be created per IP per hour"
 }
+
+variable "cognito_deletion_protection" {
+  type        = bool
+  default     = true
+  description = "Protect the accounts user pool from deletion (#114). Deleting the pool deletes every account"
+}
+
+variable "cognito_id_token_validity_minutes" {
+  type        = number
+  default     = 60
+  description = "Lifetime of Cognito ID and access tokens. The API checks tokens statelessly, so this is how long a token keeps working after logout"
+
+  validation {
+    condition     = var.cognito_id_token_validity_minutes >= 5 && var.cognito_id_token_validity_minutes <= 1440
+    error_message = "cognito_id_token_validity_minutes must be between 5 and 1440."
+  }
+}
+
+variable "cognito_refresh_token_validity_days" {
+  type        = number
+  default     = 30
+  description = "How long a login lasts before the user must enter their password again"
+
+  validation {
+    condition     = var.cognito_refresh_token_validity_days >= 1 && var.cognito_refresh_token_validity_days <= 3650
+    error_message = "cognito_refresh_token_validity_days must be between 1 and 3650."
+  }
+}

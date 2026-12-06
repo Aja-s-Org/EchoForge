@@ -1,0 +1,103 @@
+# User accounts (#114): email + password sign-in with a Cognito user pool.
+#
+# The Lite tier is free up to 10,000 monthly active users, and the pool is
+# billed per active user only, so it adds no always-on cost. Emails (sign-up
+# codes and password resets) use Cognito's built-in sender, which allows about
+# 50 messages a day; moving to SES is a later issue.
+#
+# The browser never calls Cognito directly. The app client has a secret, so
+# Cognito refuses SignUp, InitiateAuth, ForgotPassword and the other public
+# calls unless they carry a SECRET_HASH only the API can compute. The API checks
+# Turnstile first (apps/backend-api/src/app/account.controller.ts).
+resource "aws_cognito_user_pool" "accounts" {
+  name           = "${var.app_name}-accounts"
+  user_pool_tier = "LITE"
+
+  # Accounts are keyed by email; Cognito generates a UUID username (the sub).
+  username_attributes      = ["email"]
+  auto_verified_attributes = ["email"]
+
+  username_configuration {
+    case_sensitive = false
+  }
+
+  # Deleting the pool deletes every account. Turn this off by hand first if
+  # the pool ever really has to go.
+  deletion_protection = var.cognito_deletion_protection ? "ACTIVE" : "INACTIVE"
+
+  mfa_configuration = "OFF"
+
+  password_policy {
+    minimum_length                   = 8
+    require_lowercase                = true
+    require_uppercase                = true
+    require_numbers                  = true
+    require_symbols                  = false
+    temporary_password_validity_days = 7
+  }
+
+  account_recovery_setting {
+    recovery_mechanism {
+      name     = "verified_email"
+      priority = 1
+    }
+  }
+
+  email_configuration {
+    email_sending_account = "COGNITO_DEFAULT"
+  }
+
+  verification_message_template {
+    default_email_option = "CONFIRM_WITH_CODE"
+    email_subject        = "Your EchoForge code"
+    email_message        = "Your EchoForge code is {####}. It expires in 24 hours. If you didn't ask for it, you can ignore this email."
+  }
+
+  # Changing the email keeps the old one until the new one is confirmed.
+  user_attribute_update_settings {
+    attributes_require_verification_before_update = ["email"]
+  }
+
+  admin_create_user_config {
+    allow_admin_create_user_only = false
+  }
+
+  tags = { Name = "${var.app_name}-accounts" }
+}
+
+resource "aws_cognito_user_pool_client" "web" {
+  name         = "${var.app_name}-web"
+  user_pool_id = aws_cognito_user_pool.accounts.id
+
+  # Confidential client: only the API knows the secret (see above).
+  generate_secret = true
+
+  # USER_PASSWORD_AUTH: the API forwards the password to Cognito over TLS.
+  explicit_auth_flows = [
+    "ALLOW_USER_PASSWORD_AUTH",
+    "ALLOW_REFRESH_TOKEN_AUTH",
+  ]
+
+  # No hosted UI or OAuth flows yet; Google sign-in comes later.
+  supported_identity_providers = ["COGNITO"]
+
+  # Unknown emails fail like a wrong password at log-in and password reset.
+  prevent_user_existence_errors = "ENABLED"
+  enable_token_revocation       = true
+
+  # The API checks ID tokens statelessly, so a token stays valid until it
+  # expires even after logout. Keep it short; the browser refreshes it.
+  id_token_validity      = var.cognito_id_token_validity_minutes
+  access_token_validity  = var.cognito_id_token_validity_minutes
+  refresh_token_validity = var.cognito_refresh_token_validity_days
+  auth_session_validity  = 3
+
+  token_validity_units {
+    id_token      = "minutes"
+    access_token  = "minutes"
+    refresh_token = "days"
+  }
+
+  read_attributes  = ["email", "email_verified", "name"]
+  write_attributes = ["email", "name"]
+}
