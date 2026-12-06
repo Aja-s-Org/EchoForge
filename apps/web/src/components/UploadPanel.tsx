@@ -20,6 +20,8 @@ import { formatClock, formatCount } from '../lib/format';
 import {
   VOICE_CONSENT_OUTDATED,
   VOICE_CONSENT_OUTDATED_MESSAGE,
+  VOICE_CONSENT_REQUIRED,
+  VOICE_CONSENT_REQUIRED_MESSAGE,
   VOICE_CONSENT_TEXT,
   VOICE_CONSENT_VERSION,
 } from '../lib/voiceConsent';
@@ -74,6 +76,9 @@ export function submitError(error: unknown): string {
   }
   // The API has a newer consent wording than this page (#119).
   if (error.code === VOICE_CONSENT_OUTDATED) return VOICE_CONSENT_OUTDATED_MESSAGE;
+  // The API wanted consent the form didn't send: the login lost admin
+  // mid-session, so the refreshed token dropped the group.
+  if (error.code === VOICE_CONSENT_REQUIRED) return VOICE_CONSENT_REQUIRED_MESSAGE;
   if (error.status === 503)
     return 'Cloning is unavailable right now. Try again in a few minutes.';
   if (error.status >= 500)
@@ -115,7 +120,8 @@ export function UploadPanel({
   const [dragging, setDragging] = useState(false);
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState<string>();
-  // Unticked by default, and again after each clone starts (#119).
+  // Unticked by default, again after each clone starts, and whenever the
+  // recording changes, since the wording says "this recording" (#119).
   const [consented, setConsented] = useState(false);
 
   useEffect(() => {
@@ -132,6 +138,7 @@ export function UploadPanel({
     if (!file) return;
     const problem = sampleProblem(file);
     setError(undefined);
+    setConsented(false);
     if (problem) {
       setFileError(problem);
       setChosen(undefined);
@@ -299,6 +306,7 @@ export function UploadPanel({
                     disabled={busy}
                     onClick={() => {
                       setChosen(undefined);
+                      setConsented(false);
                       if (fileInput.current) fileInput.current.value = '';
                     }}
                   >

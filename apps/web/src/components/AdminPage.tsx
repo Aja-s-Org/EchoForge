@@ -669,10 +669,12 @@ function CloneDetailView({ jobId }: { jobId: string }) {
                   </span>
                 )}
               </>
-            ) : data.scope === 'service' ? (
-              'Not required: API key (the key holder is responsible)'
+            ) : data.voiceConsentExempt === 'admin' ? (
+              'Not required (admin clone)'
+            ) : data.voiceConsentExempt === 'api-key' ? (
+              'Not required (API key client)'
             ) : (
-              'Not recorded (admin clone, or made before consent was required)'
+              'None recorded (before consent was required)'
             )}
           </dd>
         </dl>
