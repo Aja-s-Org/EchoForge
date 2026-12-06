@@ -1,0 +1,283 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  BadRequestException,
+  NotFoundException,
+  NotImplementedException,
+} from '@nestjs/common';
+import { AdminService, DISABLED_CANCEL_ERROR } from './admin.service';
+import type { AdminUserRecord, AdminUsersService } from './admin-users.service';
+import { DatabaseService } from '../services/database.service';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store';
+import { creditDay } from '../credits/credit-math';
+import { CreditsUnsupportedError } from '../jobs/job-store';
+
+const NOW = new Date();
+const TODAY = creditDay(NOW);
+const ADA = '11111111-1111-4111-8111-111111111111';
+const ROOT = '22222222-2222-4222-8222-222222222222';
+const SID = 'a'.repeat(32);
+
+function record(sub: string, email: string, enabled = true): AdminUserRecord {
+  return {
+    sub,
+    email,
+    status: 'CONFIRMED',
+    enabled,
+    createdAt: '2026-11-01T00:00:00.000Z',
+  };
+}
+
+function fakeUsers() {
+  const users = new Map<string, AdminUserRecord>([
+    [ADA, record(ADA, 'ada@example.com')],
+    [ROOT, record(ROOT, 'root@example.com')],
+  ]);
+  const admins = new Set([ROOT]);
+  const fake = {
+    users,
+    admins,
+    search: vi.fn(async (prefix: string) =>
+      [...users.values()].filter((user) => user.email?.startsWith(prefix))
+    ),
+    get: vi.fn(async (sub: string) => users.get(sub) ?? null),
+    require: vi.fn(async (sub: string) => {
+      const user = users.get(sub);
+      if (!user) throw new NotFoundException('No account with that ID');
+      return user;
+    }),
+    isAdmin: vi.fn(async (sub: string) => admins.has(sub)),
+    disable: vi.fn(async (sub: string) => {
+      users.set(sub, { ...users.get(sub)!, enabled: false });
+    }),
+    enable: vi.fn(async (sub: string) => {
+      users.set(sub, { ...users.get(sub)!, enabled: true });
+    }),
+  };
+  return fake;
+}
+
+describe('AdminService (#117)', () => {
+  let store: InMemoryJobStore;
+  let users: ReturnType<typeof fakeUsers>;
+  let service: AdminService;
+
+  beforeEach(() => {
+    store = new InMemoryJobStore();
+    users = fakeUsers();
+    service = new AdminService(
+      new DatabaseService(store),
+      users as unknown as AdminUsersService
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  async function ownedClone(sub: string, seconds = 60) {
+    const result = await store.createWebSessionJob({
+      voiceSampleFile: `uploads/${SID}/a.wav`,
+      transcription: 'Hello there, admin.',
+      webSessionId: SID,
+      ownerSub: sub,
+      maxActiveJobs: 50,
+      maxClonesPerHour: 50,
+      clonesSince: new Date(0),
+      creditReservation: {
+        seconds,
+        accounts: [
+          {
+            id: `user:${sub}:${TODAY}`,
+            allowanceSeconds: 900,
+            expiresAt: new Date(Date.now() + 86_400_000),
+          },
+        ],
+      },
+    });
+    if (result.outcome !== 'created') throw new Error(result.outcome);
+    return result.job;
+  }
+
+  it('finds users by the start of their email', async () => {
+    await expect(service.searchUsers('ada@')).resolves.toEqual([
+      record(ADA, 'ada@example.com'),
+    ]);
+  });
+
+  it('shows a user with today’s minutes and their recent clones', async () => {
+    const job = await ownedClone(ADA, 120);
+    const detail = await service.getUser(ADA, NOW);
+
+    expect(detail.user).toMatchObject({ sub: ADA, admin: false, enabled: true });
+    expect(detail.credits).toMatchObject({
+      day: TODAY,
+      unlimited: false,
+      usedSeconds: 120,
+      allowanceSeconds: 900,
+      grantedSeconds: 0,
+      remainingSeconds: 780,
+      grants: [],
+    });
+    expect(detail.recentClones).toEqual([
+      expect.objectContaining({
+        jobId: job.id,
+        status: 'queued',
+        backend: 'cpu',
+        scope: 'account',
+        ownerSub: ADA,
+        textLength: 'Hello there, admin.'.length,
+        reservedSeconds: 120,
+      }),
+    ]);
+    // The text itself never leaves the store through the admin tools.
+    expect(JSON.stringify(detail)).not.toContain('Hello there');
+  });
+
+  it('shows an admin as unlimited', async () => {
+    const detail = await service.getUser(ROOT, NOW);
+    expect(detail.user.admin).toBe(true);
+    expect(detail.credits).toMatchObject({ unlimited: true, usedSeconds: 0 });
+    expect(detail.credits?.remainingSeconds).toBeUndefined();
+  });
+
+  it('answers 404 for an unknown user', async () => {
+    await expect(
+      service.getUser('33333333-3333-4333-8333-333333333333')
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('disables a user and cancels only their queued clones, refunding them', async () => {
+    const queued = await ownedClone(ADA, 60);
+    const running = await ownedClone(ADA, 60);
+    await store.claim(running.id, 'exec-1');
+    const other = await ownedClone(ROOT, 60);
+
+    const result = await service.disableUser(ADA, ROOT);
+
+    expect(users.disable).toHaveBeenCalledWith(ADA);
+    expect(result).toEqual({
+      user: expect.objectContaining({ sub: ADA, enabled: false }),
+      cancelledClones: 1,
+    });
+    expect(await store.get(queued.id)).toMatchObject({
+      status: 'failed',
+      error: DISABLED_CANCEL_ERROR,
+      credits: { reservedSeconds: 60, chargedSeconds: 0 },
+    });
+    expect((await store.get(running.id))?.status).toBe('running');
+    expect((await store.get(other.id))?.status).toBe('queued');
+    // The cancelled clone's minute went back; the running one still holds its.
+    const [balance] = await store.getCreditBalances([`user:${ADA}:${TODAY}`]);
+    expect(balance?.usedSeconds).toBe(60);
+  });
+
+  it('refuses to let an admin disable their own account', async () => {
+    await expect(service.disableUser(ROOT, ROOT)).rejects.toBeInstanceOf(
+      BadRequestException
+    );
+    expect(users.disable).not.toHaveBeenCalled();
+  });
+
+  it('enables a disabled user again', async () => {
+    await service.disableUser(ADA, ROOT);
+    const result = await service.enableUser(ADA, ROOT);
+    expect(users.enable).toHaveBeenCalledWith(ADA);
+    expect(result.user.enabled).toBe(true);
+  });
+
+  it('grants minutes for today, which raise the balance, with the note', async () => {
+    await ownedClone(ADA, 900);
+    const credits = await service.grantCredits(
+      ADA,
+      300,
+      'Conference demo',
+      `account_${ROOT}`,
+      NOW
+    );
+    expect(credits).toMatchObject({
+      usedSeconds: 900,
+      allowanceSeconds: 900,
+      grantedSeconds: 300,
+      remainingSeconds: 300,
+      grants: [
+        expect.objectContaining({
+          seconds: 300,
+          note: 'Conference demo',
+          grantedBy: `account_${ROOT}`,
+        }),
+      ],
+    });
+    // The granted minutes can really be spent.
+    await expect(ownedClone(ADA, 300)).resolves.toBeDefined();
+  });
+
+  it('refuses grants for an unknown user and where credits are off', async () => {
+    await expect(
+      service.grantCredits('33333333-3333-4333-8333-333333333333', 60, undefined, 'x')
+    ).rejects.toBeInstanceOf(NotFoundException);
+    vi.stubEnv('VOICE_CREDITS_ENABLED', 'false');
+    await expect(service.grantCredits(ADA, 60, undefined, 'x')).rejects.toBeInstanceOf(
+      BadRequestException
+    );
+  });
+
+  it('reports usage per day, oldest first, and the top users with their emails', async () => {
+    for (const [sub, durationMs] of [
+      [ADA, 30_000],
+      [ROOT, 90_000],
+    ] as const) {
+      const job = await ownedClone(sub);
+      await store.claim(job.id, 'exec-1');
+      await store.applyEvent({
+        jobId: job.id,
+        executionName: 'exec-1',
+        seq: 1,
+        type: 'completed',
+        at: new Date().toISOString(),
+        outputFile: `voice_results/${job.id}.wav`,
+        durationMs,
+      });
+    }
+
+    const report = await service.usage(3, NOW);
+
+    expect(report.days.map((day) => day.day)).toEqual([
+      creditDay(new Date(NOW.getTime() - 2 * 86_400_000)),
+      creditDay(new Date(NOW.getTime() - 86_400_000)),
+      TODAY,
+    ]);
+    expect(report.days[2]).toEqual({
+      day: TODAY,
+      accountSeconds: 120,
+      anonymousSeconds: 0,
+    });
+    expect(report.totals).toEqual({ accountSeconds: 120, anonymousSeconds: 0 });
+    expect(report.topUsers).toEqual([
+      { sub: ROOT, email: 'root@example.com', seconds: 90 },
+      { sub: ADA, email: 'ada@example.com', seconds: 30 },
+    ]);
+  });
+
+  it('turns the Firestore store’s refusal of usage into 501', async () => {
+    vi.spyOn(store, 'getDailyUsage').mockRejectedValue(
+      new CreditsUnsupportedError('Firestore')
+    );
+    await expect(service.usage(30)).rejects.toBeInstanceOf(NotImplementedException);
+  });
+
+  it('lists recent clones across users and shows one clone', async () => {
+    const first = await ownedClone(ADA);
+    const second = await ownedClone(ROOT);
+    const clones = await service.recentClones(10);
+    expect(clones.map((clone) => clone.jobId).sort()).toEqual(
+      [first.id, second.id].sort()
+    );
+    await expect(service.clone(first.id)).resolves.toMatchObject({
+      jobId: first.id,
+      scope: 'account',
+    });
+    await expect(service.clone('f'.repeat(32))).rejects.toBeInstanceOf(
+      NotFoundException
+    );
+  });
+});
