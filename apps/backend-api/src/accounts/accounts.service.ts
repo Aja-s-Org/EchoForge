@@ -35,11 +35,15 @@ export interface AccountUser {
   sub: string;
   email?: string;
   name?: string;
+  /** `custom:theme` (#116): light, dark or system. */
+  theme?: string;
   username: string;
 }
 
 export interface AccountSession {
   idToken: string;
+  /** Sent only to the settings routes, which change the user in Cognito (#116). */
+  accessToken?: string;
   /** Returned at login only; refreshes reuse the one the browser holds. */
   refreshToken?: string;
   /** ISO time the ID token expires. */
@@ -277,6 +281,7 @@ export class AccountsService {
           new Date(Date.now() + (result.ExpiresIn ?? 900) * 1000).toISOString();
     return {
       idToken,
+      ...(result.AccessToken ? { accessToken: result.AccessToken } : {}),
       ...(includeRefreshToken && result.RefreshToken
         ? { refreshToken: result.RefreshToken }
         : {}),
@@ -287,6 +292,9 @@ export class AccountsService {
         email:
           typeof claims['email'] === 'string' ? claims['email'] : undefined,
         name: typeof claims['name'] === 'string' ? claims['name'] : undefined,
+        ...(typeof claims['custom:theme'] === 'string'
+          ? { theme: claims['custom:theme'] }
+          : {}),
       },
     };
   }

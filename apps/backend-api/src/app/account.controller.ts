@@ -160,6 +160,7 @@ export class AccountController {
       sub: account?.sub,
       email: account?.email,
       name: account?.name,
+      theme: account?.theme,
     };
   }
 

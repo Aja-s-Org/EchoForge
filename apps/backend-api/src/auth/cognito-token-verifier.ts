@@ -11,6 +11,8 @@ export interface AccountClaims {
   sub: string;
   email?: string;
   name?: string;
+  /** `custom:theme` (#116), when the user has saved one. */
+  theme?: string;
   /** `cognito:username`, needed to refresh tokens with a client secret. */
   username: string;
   groups: string[];
@@ -78,6 +80,9 @@ export class CognitoIdTokenVerifier implements AccountTokenVerifier {
         email:
           typeof payload['email'] === 'string' ? payload['email'] : undefined,
         name: typeof payload['name'] === 'string' ? payload['name'] : undefined,
+        ...(typeof payload['custom:theme'] === 'string'
+          ? { theme: payload['custom:theme'] }
+          : {}),
         groups: Array.isArray(groups)
           ? groups.filter((group): group is string => typeof group === 'string')
           : [],
