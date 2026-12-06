@@ -26,10 +26,10 @@ features:
     linkText: Clone a voice
   - title: Direct uploads
     details: Samples up to 50 MB go straight to cloud storage on a signed URL. The API never handles the audio.
-    link: /deploy/storage
+    link: /deploy/aws/storage
     linkText: Storage and uploads
   - title: Scales to zero
-    details: Every clone is its own Cloud Run job execution, so nothing runs between clones.
+    details: Every clone is its own ECS task, so nothing runs between clones.
     link: /guide/architecture
     linkText: Architecture
   - title: Safe in the browser

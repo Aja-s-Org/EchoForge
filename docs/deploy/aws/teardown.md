@@ -10,7 +10,7 @@ Tear down AWS resources deliberately. The release workflow depends on the deploy
    gh variable set DEPLOY_TARGET --body none
    ```
 
-   Or switch `DEPLOY_TARGET` to `gcp` only if GCP is ready.
+   Switching `DEPLOY_TARGET` to `gcp` would release to the [shelved Google Cloud deployment](../gcp), which isn't maintained or tested; do it only if that deployment has been restored and checked.
 
 2. **Disable GPU first** if it was enabled, and confirm no active clone tasks remain. This avoids leaving GPU instances or capacity-provider resources in a confusing state.
 

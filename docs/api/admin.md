@@ -40,6 +40,8 @@ Cleanup routes return `message` (and `stats` for a run) instead of `metrics`; th
 
 ## Internal routes
 
+These routes belong to the shelved Google Cloud deployment. On AWS the API Lambda consumes the SQS queues and the EventBridge sweep directly, so no internal HTTP route is involved.
+
 The `/internal/*` routes are called by Google Cloud itself, not by clients. Each request must carry a Google-signed OIDC token whose audience is that exact route URL and whose identity is one of `INTERNAL_SERVICE_ACCOUNTS` (by default the Pub/Sub push and Cloud Scheduler service accounts). Anything else gets `401`.
 
 | Route                                                        | Called by                                        | Does                                                                                                                                                     |

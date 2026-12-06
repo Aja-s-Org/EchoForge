@@ -1,5 +1,9 @@
 # Storage and uploads
 
+::: warning Shelved
+The Google Cloud deployment is shelved as of 2026-12-06. It isn't maintained or tested, and may fall behind AWS: accounts, credits and the Chatterbox model will be AWS-only. AWS is the supported deploy target; see [AWS](/deploy/aws/).
+:::
+
 Clients upload samples directly to `google_storage_bucket.samples`; the API only signs. The client side is on [Clone a voice](/api/clone-a-voice).
 
 ## Signing
@@ -21,12 +25,12 @@ On AWS the browser uploads with a multipart `POST`, and Terraform adds the Cloud
 
 ## Retention
 
-| What | Where | Deleted after |
-|---|---|---|
-| Uploaded samples | `uploads/` in the samples bucket | 1 day (bucket lifecycle) |
-| Generated audio | `voice_results/` in the samples bucket | 1 day (bucket lifecycle) |
-| Job documents | Firestore `voice-jobs` | `expiresAt` = created + 24 h (Firestore TTL) |
-| Web session records | Firestore | the token's `expiresAt` (Firestore TTL) |
+| What                | Where                                  | Deleted after                                |
+| ------------------- | -------------------------------------- | -------------------------------------------- |
+| Uploaded samples    | `uploads/` in the samples bucket       | 1 day (bucket lifecycle)                     |
+| Generated audio     | `voice_results/` in the samples bucket | 1 day (bucket lifecycle)                     |
+| Job documents       | Firestore `voice-jobs`                 | `expiresAt` = created + 24 h (Firestore TTL) |
+| Web session records | Firestore                              | the token's `expiresAt` (Firestore TTL)      |
 
 Bucket lifecycle rules and Firestore TTL both run in the background, and Google doesn't promise to act at the exact moment. Objects and documents can outlive their expiry by up to about a day.
 

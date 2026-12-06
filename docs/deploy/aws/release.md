@@ -1,6 +1,6 @@
 # AWS release and deploy
 
-AWS releases use the same Git tags as GCP, but the deploy workflow is GitHub Actions (`deploy-aws.yml`) instead of Cloud Build.
+AWS releases are deployed by the GitHub Actions workflow `deploy-aws.yml`. The release tags are the same ones the shelved Google Cloud deployment used through Cloud Build.
 
 ## How a release reaches AWS
 
@@ -18,13 +18,13 @@ Changes to the deploy role itself (`infrastructure/aws/ci.tf`) cannot be applied
 
 ## Required repository configuration
 
-| Variable / secret | Purpose |
-| --- | --- |
-| `DEPLOY_TARGET=aws` | Selects AWS release deployment |
-| `AWS_DEPLOY_ROLE_ARN` | Role assumed by GitHub Actions OIDC |
-| `AWS_REGION` (optional) | Defaults to `us-west-2` |
+| Variable / secret                       | Purpose                                                    |
+| --------------------------------------- | ---------------------------------------------------------- |
+| `DEPLOY_TARGET=aws`                     | Selects AWS release deployment                             |
+| `AWS_DEPLOY_ROLE_ARN`                   | Role assumed by GitHub Actions OIDC                        |
+| `AWS_REGION` (optional)                 | Defaults to `us-west-2`                                    |
 | `BUDGET_ALERT_EMAIL` (secret, optional) | Used when the account has no existing budget alert address |
-| `TURNSTILE_SITE_KEY` (optional) | Baked into web builds when Turnstile is enabled |
+| `TURNSTILE_SITE_KEY` (optional)         | Baked into web builds when Turnstile is enabled            |
 
 ## Roll back or redeploy
 

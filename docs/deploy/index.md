@@ -1,13 +1,15 @@
 # Deploy
 
-EchoForge can be deployed to Google Cloud or AWS. Both targets use the same application code and release tags; `DEPLOY_TARGET` selects which cloud a release deploys to.
+EchoForge deploys to AWS. Releases go there when `DEPLOY_TARGET` is `aws`, the supported value.
 
-## Choose a target
+The Google Cloud deployment is shelved as of 2026-12-06. Its Terraform, workflow and docs stay in the repo, but they aren't maintained or tested and may fall behind AWS: accounts, credits and the Chatterbox model will be AWS-only. `DEPLOY_TARGET=gcp` still selects it.
 
-| Target | Best when | Guide |
-| --- | --- | --- |
-| **Google Cloud** | You want the Cloud Run/Pub/Sub/Firestore/Firebase deployment. It is currently torn down but supported and can be brought back. | [Google Cloud overview](./gcp) |
-| **AWS** | You want the Lambda/SQS/DynamoDB/ECS/CloudFront deployment, including optional GPU clones on ECS EC2. | [AWS overview](./aws/) |
+## Targets
+
+| Target           | Status                                                                                   | Guide                          |
+| ---------------- | ---------------------------------------------------------------------------------------- | ------------------------------ |
+| **AWS**          | Supported. Lambda/SQS/DynamoDB/ECS/CloudFront, including optional GPU clones on ECS EC2. | [AWS overview](./aws/)         |
+| **Google Cloud** | Shelved and torn down. Cloud Run/Pub/Sub/Firestore/Firebase, kept for reference.         | [Google Cloud overview](./gcp) |
 
 ## Shared behaviour
 

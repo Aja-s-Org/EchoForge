@@ -1,16 +1,16 @@
 # Releases
 
-Every merge to `main` runs `nx release` after lint and tests pass. How a release tag then reaches Google Cloud is on [Release and deploy](/deploy/release).
+Every merge to `main` runs `nx release` after lint and tests pass. How a release tag then reaches AWS is on [AWS › Release and deploy](/deploy/aws/release).
 
 ## Commit titles decide the version
 
 Pull requests are squash-merged, so the PR title becomes the commit message on `main`. It must be a [conventional commit](https://www.conventionalcommits.org/); a check enforces this.
 
-| Title starts with | Release |
-|---|---|
-| `feat:` | Next `-alpha.N` (a minor bump underneath) |
-| `fix:` | Next `-alpha.N` (a patch bump underneath) |
-| `docs:`, `chore:`, `test:`, `ci:` and others | None; the run still succeeds |
+| Title starts with                            | Release                                   |
+| -------------------------------------------- | ----------------------------------------- |
+| `feat:`                                      | Next `-alpha.N` (a minor bump underneath) |
+| `fix:`                                       | Next `-alpha.N` (a patch bump underneath) |
+| `docs:`, `chore:`, `test:`, `ci:` and others | None; the run still succeeds              |
 
 ## The alpha track
 

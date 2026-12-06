@@ -1,5 +1,9 @@
 # One-time setup
 
+::: warning Shelved
+The Google Cloud deployment is shelved as of 2026-12-06. It isn't maintained or tested, and may fall behind AWS: accounts, credits and the Chatterbox model will be AWS-only. AWS is the supported deploy target; see [AWS](/deploy/aws/).
+:::
+
 These steps were done once for `echoforge-494507`. Repeat them for a new project.
 
 1. **State bucket.** Comment out `backend "gcs"` in `versions.tf`, then run:
@@ -32,7 +36,7 @@ These steps were done once for `echoforge-494507`. Repeat them for a new project
    gh variable set GCP_RELEASE_SERVICE_ACCOUNT --body "$(terraform output -raw github_release_service_account)"
    ```
 
-3. **Deploy target.** `gh variable set DEPLOY_TARGET --body gcp`, so releases deploy here and not to AWS. See [Deploy target](/contributing/ci-cd#deploy-target).
+3. **Deploy target.** `gh variable set DEPLOY_TARGET --body gcp`, so releases deploy here and not to AWS. `gcp` is a shelved value; `aws` is the supported one. See [Deploy target](/contributing/ci-cd#deploy-target).
 
 4. **Images and models.** Create the Artifact Registry repository `echoforge-repo`; it isn't in Terraform. The models bucket already exists after step 1, so the first deploy stages the models before the job uses them.
 

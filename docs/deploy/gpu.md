@@ -1,5 +1,9 @@
 # GPU clones
 
+::: warning Shelved
+The Google Cloud deployment is shelved as of 2026-12-06, so this page's Google Cloud sections aren't maintained or tested, and may fall behind AWS: accounts, credits and the Chatterbox model will be AWS-only. AWS is the supported deploy target; see [AWS](/deploy/aws/).
+:::
+
 This page covers the **Google Cloud Vertex AI** GPU path. For AWS ECS GPU clones, see [AWS › GPU on ECS](./aws/gpu).
 
 ## Google Cloud: Vertex AI

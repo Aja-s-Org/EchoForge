@@ -1,5 +1,9 @@
 # Release and deploy
 
+::: warning Shelved
+The Google Cloud deployment is shelved as of 2026-12-06. It isn't maintained or tested, and may fall behind AWS: accounts, credits and the Chatterbox model will be AWS-only. AWS is the supported deploy target; see [AWS](/deploy/aws/).
+:::
+
 Nothing large is built or uploaded from a local machine. A merge to `main` deploys like this:
 
 <a class="diagram" href="/EchoForge/diagrams/release-pipeline.drawio.svg" target="_blank" title="Open full size"><img src="/diagrams/release-pipeline.drawio.svg" alt="Release pipeline: a merge to main runs Build & Test Main, which tags a release; the tag starts Cloud Build, which builds images, stages models, runs Terraform and deploys the web app"></a>
@@ -14,7 +18,7 @@ Nothing large is built or uploaded from a local machine. A merge to `main` deplo
 
 Changing the job's image only affects new executions; clones already running finish on the old image.
 
-`CI_ENABLED=false` or `RELEASE_ENABLED=false` (when those repository variables are set) change CI/release behaviour; unset means on. `DEPLOY_TARGET=gcp` deploys here, `DEPLOY_TARGET=aws` deploys to [AWS](./aws/release), and any other value deploys nowhere. See [CI/CD switches](/contributing/ci-cd).
+`CI_ENABLED=false` or `RELEASE_ENABLED=false` (when those repository variables are set) change CI/release behaviour; unset means on. `DEPLOY_TARGET=aws` (the supported value) deploys to [AWS](./aws/release), the shelved `DEPLOY_TARGET=gcp` deploys here, and any other value deploys nowhere. See [CI/CD switches](/contributing/ci-cd).
 
 ## Every plan names the release
 

@@ -4,24 +4,40 @@ const repo = 'https://github.com/Aja-s-Org/EchoForge';
 
 export default defineConfig({
   title: 'EchoForge',
-  description: 'Clone a voice from a short recording: API, components and deployment.',
+  description:
+    'Clone a voice from a short recording: API, components and deployment.',
   base: '/EchoForge/',
   cleanUrls: true,
   lastUpdated: true,
   appearance: 'dark',
-  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: '/EchoForge/favicon.svg' }]],
+  head: [
+    [
+      'link',
+      { rel: 'icon', type: 'image/svg+xml', href: '/EchoForge/favicon.svg' },
+    ],
+  ],
   srcExclude: ['**/README.md'],
   themeConfig: {
     logo: '/logo.svg',
     search: { provider: 'local' },
     socialLinks: [{ icon: 'github', link: repo }],
-    editLink: { pattern: `${repo}/edit/main/docs/:path`, text: 'Edit this page on GitHub' },
+    editLink: {
+      pattern: `${repo}/edit/main/docs/:path`,
+      text: 'Edit this page on GitHub',
+    },
     outline: { level: [2, 3] },
-    footer: { message: 'Released under the ISC licence. F5-TTS model weights are CC-BY-NC-4.0.' },
+    footer: {
+      message:
+        'Released under the ISC licence. F5-TTS model weights are CC-BY-NC-4.0.',
+    },
     nav: [
       { text: 'Guide', link: '/guide/overview', activeMatch: '/guide/' },
       { text: 'API', link: '/api/', activeMatch: '/api/' },
-      { text: 'Components', link: '/components/backend-api', activeMatch: '/components/' },
+      {
+        text: 'Components',
+        link: '/components/backend-api',
+        activeMatch: '/components/',
+      },
       { text: 'Deploy', link: '/deploy/', activeMatch: '/deploy/' },
       {
         text: 'More',
@@ -72,7 +88,10 @@ export default defineConfig({
             { text: 'Voice inference', link: '/components/voice-inference' },
             { text: 'Web app', link: '/components/web-app' },
             { text: 'Storage utils', link: '/components/storage-utils' },
-            { text: 'Voice cloning addon', link: '/components/voice-cloning-addon' },
+            {
+              text: 'Voice cloning addon',
+              link: '/components/voice-cloning-addon',
+            },
           ],
         },
       ],
@@ -80,20 +99,6 @@ export default defineConfig({
         {
           text: 'Deploy',
           items: [{ text: 'Overview', link: '/deploy/' }],
-        },
-        {
-          text: 'Google Cloud',
-          items: [
-            { text: 'Overview', link: '/deploy/gcp' },
-            { text: 'One-time setup', link: '/deploy/setup' },
-            { text: 'Release and deploy', link: '/deploy/release' },
-            { text: 'Storage and uploads', link: '/deploy/storage' },
-            { text: 'Web sessions', link: '/deploy/web-sessions' },
-            { text: 'Web hosting', link: '/deploy/hosting' },
-            { text: 'GPU on Vertex AI', link: '/deploy/gpu' },
-            { text: 'Sizing and cost', link: '/deploy/cost' },
-            { text: 'Teardown', link: '/deploy/teardown' },
-          ],
         },
         {
           text: 'AWS',
@@ -107,6 +112,20 @@ export default defineConfig({
             { text: 'GPU on ECS', link: '/deploy/aws/gpu' },
             { text: 'Sizing and cost', link: '/deploy/aws/cost' },
             { text: 'Teardown', link: '/deploy/aws/teardown' },
+          ],
+        },
+        {
+          text: 'Google Cloud (shelved)',
+          items: [
+            { text: 'Overview', link: '/deploy/gcp' },
+            { text: 'One-time setup', link: '/deploy/setup' },
+            { text: 'Release and deploy', link: '/deploy/release' },
+            { text: 'Storage and uploads', link: '/deploy/storage' },
+            { text: 'Web sessions', link: '/deploy/web-sessions' },
+            { text: 'Web hosting', link: '/deploy/hosting' },
+            { text: 'GPU on Vertex AI', link: '/deploy/gpu' },
+            { text: 'Sizing and cost', link: '/deploy/cost' },
+            { text: 'Teardown', link: '/deploy/teardown' },
           ],
         },
       ],
@@ -127,7 +146,12 @@ export default defineConfig({
           ],
         },
       ],
-      '/design/': [{ text: 'Design', items: [{ text: 'Wireframes and brand', link: '/design/' }] }],
+      '/design/': [
+        {
+          text: 'Design',
+          items: [{ text: 'Wireframes and brand', link: '/design/' }],
+        },
+      ],
     },
   },
 });
