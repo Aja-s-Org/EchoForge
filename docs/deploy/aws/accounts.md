@@ -1,0 +1,30 @@
+# AWS accounts
+
+`infrastructure/aws/cognito.tf` creates the user pool behind [API › Accounts](/api/accounts): one Cognito user pool on the **Lite** tier and one confidential app client. Terraform passes the pool ID, client ID and client secret to the API Lambda as `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID` and `COGNITO_CLIENT_SECRET`. The web build needs no new settings: the browser only calls `/api/auth/*`.
+
+## Cost
+
+- Lite and Essentials are free up to 10,000 monthly active users; Lite costs less per user after that. Nothing runs when nobody signs in.
+- Emails use Cognito's built-in sender (`COGNITO_DEFAULT`): free, about 50 emails a day for the pool. When that becomes too few, switch to SES, which needs production access from AWS.
+- The client secret is a Lambda environment variable (encrypted at rest), like `CLOUDFRONT_ORIGIN_VERIFY`, rather than a Secrets Manager secret with a monthly fee.
+- No WAF: Turnstile is the bot check, and it needs the same Turnstile secret as web sessions (see [AWS web sessions](/deploy/aws/web-sessions#turnstile)). With `web_session_require_turnstile = true` and no secret, the account routes return `503`.
+
+## Settings
+
+| Variable                              | Default | Notes                                                                                                    |
+| ------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `cognito_id_token_validity_minutes`   | `60`    | How long an ID token works, including after logout (the API keeps no session store)                      |
+| `cognito_refresh_token_validity_days` | `30`    | How long a login lasts                                                                                   |
+| `cognito_deletion_protection`         | `true`  | Deleting the pool deletes every account. Set `false` and apply before a [teardown](/deploy/aws/teardown) |
+
+Outputs: `cognito_user_pool_id` and `cognito_web_client_id`. The client secret is not an output.
+
+## Checking a deploy
+
+After a release, on the deployed site:
+
+1. Sign up with a real address, receive the code, confirm, log in and log out.
+2. Use **Forgot your password?** and reset it with the emailed code.
+3. Optionally confirm a request without a Turnstile token is refused: `POST /api/auth/log-in` with only `email` and `password` returns `403`.
+
+Users can be listed, disabled or deleted in the Cognito console, or with `aws cognito-idp admin-*` commands.

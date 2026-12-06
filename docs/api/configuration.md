@@ -37,6 +37,16 @@ The API reads plain environment variables. It uses no cloud-specific secret SDK:
 | `WEB_SESSION_MAX_CLONES_PER_HOUR`         | `10`                        | Clones per session per hour                                          |
 | `WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR` | `20`                        | Sessions per IP per hour                                             |
 
+## Accounts
+
+See [Accounts](/api/accounts). Without all three variables, `/api/auth/*` returns `503` and account tokens are refused; web sessions and API keys are unaffected. `TURNSTILE_SECRET_KEY` and `WEB_SESSION_REQUIRE_TURNSTILE` apply to the account routes too.
+
+| Variable                | Default | Notes                                                                              |
+| ----------------------- | ------- | ---------------------------------------------------------------------------------- |
+| `COGNITO_USER_POOL_ID`  | none    | e.g. `us-west-2_AbC123`. The region is read from it. Terraform: `cognito.tf`       |
+| `COGNITO_CLIENT_ID`     | none    | The pool's confidential app client                                                 |
+| `COGNITO_CLIENT_SECRET` | none    | That client's secret. Only the API holds it, so Cognito refuses calls that skip it |
+
 ## Jobs
 
 | Variable                                                                               | Default                                                                        | Notes                                                                                                                                             |
