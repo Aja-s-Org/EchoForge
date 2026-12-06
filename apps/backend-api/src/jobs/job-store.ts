@@ -1,6 +1,7 @@
 import { randomBytes } from 'crypto';
 import { JobEvent } from './job-event';
 import { settledCreditSeconds } from '../credits/credit-math';
+import type { VoiceConsentRecord } from '../config/voice-consent';
 
 /**
  * Lifecycle of a voice job.
@@ -141,6 +142,11 @@ export interface VoiceJob {
    * in the same store write that settles or refunds the reservation.
    */
   credits?: VoiceJobCredits;
+  /**
+   * The voice-consent attestation the user accepted (#119). Web clones by
+   * anonymous and signed-in users carry it; admin and API-key clones don't.
+   */
+  voiceConsent?: VoiceConsentRecord;
   /** Length of the finished audio, reported by the worker on `completed`. */
   audioDurationMs?: number;
   outputFile?: string;
@@ -179,6 +185,7 @@ export type NewVoiceJob = Pick<VoiceJob, 'voiceSampleFile' | 'transcription'> &
       | 'webSessionId'
       | 'ownerSub'
       | 'credits'
+      | 'voiceConsent'
       | 'executionName'
       | 'leaseUntil'
       | 'dispatchedAt'
@@ -947,6 +954,7 @@ export function makeVoiceJob(
     webSessionId: input.webSessionId,
     ...(input.ownerSub ? { ownerSub: input.ownerSub } : {}),
     ...(input.credits ? { credits: { ...input.credits } } : {}),
+    ...(input.voiceConsent ? { voiceConsent: { ...input.voiceConsent } } : {}),
     executionName: input.executionName,
     leaseUntil: input.leaseUntil ? new Date(input.leaseUntil) : undefined,
     dispatchedAt: input.dispatchedAt ? new Date(input.dispatchedAt) : undefined,
@@ -973,6 +981,7 @@ export function cloneJob(job: VoiceJob): VoiceJob {
     partOutputs: job.partOutputs ? { ...job.partOutputs } : undefined,
     metadata: job.metadata ? { ...job.metadata } : undefined,
     ...(job.credits ? { credits: { ...job.credits } } : {}),
+    ...(job.voiceConsent ? { voiceConsent: { ...job.voiceConsent } } : {}),
     leaseUntil: job.leaseUntil ? new Date(job.leaseUntil) : undefined,
     dispatchedAt: job.dispatchedAt ? new Date(job.dispatchedAt) : undefined,
     heartbeatAt: job.heartbeatAt ? new Date(job.heartbeatAt) : undefined,

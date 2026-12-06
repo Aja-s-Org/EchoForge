@@ -3,6 +3,7 @@ import {
   Post,
   Get,
   Body,
+  BadRequestException,
   Param,
   HttpCode,
   HttpException,
@@ -22,6 +23,12 @@ import { ErrorHandlerService } from '../services/error-handler.service';
 import { StorageService } from '../services/storage.service';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
 import { clientIpFromRequest } from '../config/trust-proxy.config';
+import {
+  buildVoiceConsentRecord,
+  VOICE_CONSENT_VERSION,
+  VoiceConsentRecord,
+  voiceConsentProblem,
+} from '../config/voice-consent';
 
 interface MulterFile {
   fieldname: string;
@@ -91,16 +98,24 @@ export class VoiceController {
 
       const sessionId = req.user?.webSessionId;
       const ownerSub = req.user?.account?.sub;
+      // API-key (service) clients are exempt from the voice-consent
+      // attestation (#119): whoever holds the key is responsible.
       if (!sessionId) return await this.voiceService.cloneVoice(request, clientIp);
-      if (!ownerSub) {
-        return await this.voiceService.cloneVoice(request, clientIp, sessionId);
+      // Admins (#117) clone without credit or per-tab limits, and without
+      // the attestation (#119).
+      if (ownerSub && isAdmin(req.user?.account)) {
+        return await this.voiceService.cloneVoice(request, clientIp, sessionId, ownerSub, {
+          admin: true,
+        });
       }
-      // Admins (#117) clone without credit or per-tab limits.
-      return isAdmin(req.user?.account)
-        ? await this.voiceService.cloneVoice(request, clientIp, sessionId, ownerSub, {
-            admin: true,
-          })
-        : await this.voiceService.cloneVoice(request, clientIp, sessionId, ownerSub);
+      const voiceConsent = this.acceptedVoiceConsent(body, {
+        webSessionId: sessionId,
+        ...(ownerSub ? { ownerSub } : {}),
+        ...(clientIp ? { clientIp } : {}),
+      });
+      return await this.voiceService.cloneVoice(request, clientIp, sessionId, ownerSub, {
+        voiceConsent,
+      });
     } catch (error) {
       if (error instanceof HttpException) {
         throw error;
@@ -118,6 +133,28 @@ export class VoiceController {
         },
       });
     }
+  }
+
+  /**
+   * Checks the voice-consent attestation of a web clone (#119) and builds the
+   * record stored on the job. A missing or unticked attestation is a 400
+   * `VoiceConsentRequired`; an old version is a 400 `VoiceConsentOutdated`,
+   * which tells the web app to reload for the current wording.
+   */
+  private acceptedVoiceConsent(
+    body: CloneVoiceDto,
+    who: { webSessionId: string; ownerSub?: string; clientIp?: string },
+  ): VoiceConsentRecord {
+    const problem = voiceConsentProblem(body.voiceConsent);
+    if (problem) {
+      throw new BadRequestException({
+        statusCode: HttpStatus.BAD_REQUEST,
+        code: problem.code,
+        message: problem.message,
+        currentVersion: VOICE_CONSENT_VERSION,
+      });
+    }
+    return buildVoiceConsentRecord({ version: VOICE_CONSENT_VERSION, ...who });
   }
 
   /**

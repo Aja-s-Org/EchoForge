@@ -19,6 +19,7 @@ import {
 } from '../config/voice-constants';
 import { routeClone } from '../config/clone-estimate';
 import { splitText } from '../config/text-split';
+import type { VoiceConsentRecord } from '../config/voice-consent';
 import {
   getWebSessionMaxActiveJobs,
   getWebSessionMaxClonesPerHour,
@@ -149,13 +150,16 @@ export class VoiceService {
    * `options.admin` (#117, from `isAdmin` in auth/admin-role.ts) marks a
    * signed-in admin: no credit allowance (usage is still recorded) and no
    * per-tab limits. The global concurrency caps still apply at dispatch.
+   *
+   * `options.voiceConsent` (#119) is the attestation record the controller
+   * built after checking it; it is stored on the job as given.
    */
   async cloneVoice(
     request: CloneVoiceRequest,
     clientIp?: string,
     webSessionId?: string,
     ownerSub?: string,
-    options: { admin?: boolean } = {},
+    options: { admin?: boolean; voiceConsent?: VoiceConsentRecord } = {},
   ): Promise<CloneVoiceResponse> {
     if (webSessionId) {
       const expectedPrefix = `uploads/${webSessionId}/`;
@@ -257,6 +261,7 @@ export class VoiceService {
       estimatedTime: route.estimatedSeconds,
       ...(webSessionId ? { webSessionId } : {}),
       ...(webSessionId && ownerSub ? { ownerSub } : {}),
+      ...(options.voiceConsent ? { voiceConsent: options.voiceConsent } : {}),
       ...(route.backend === 'gpu' ? { backend: 'gpu' as const } : {}),
       ...(partTexts && partTexts.length > 1 ? { partTexts } : {}),
       ...(cpuFallbackRoute

@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { DatabaseService } from '../services/database.service';
+import type { VoiceConsentRecord } from '../config/voice-consent';
 import { AdminUserRecord, AdminUsersService } from './admin-users.service';
 import {
   creditDay,
@@ -44,6 +45,12 @@ export interface AdminClone {
   audioDurationMs?: number;
   estimatedTime?: number;
   error?: string;
+  /**
+   * The voice-consent record (#119): version, time, who accepted it and a
+   * salted hash of their IP (never the IP). Absent on admin and API-key
+   * clones, which are exempt, and on clones made before #119.
+   */
+  voiceConsent?: VoiceConsentRecord;
 }
 
 /** A user's balance for today, as an admin sees it (#117). */
@@ -327,5 +334,6 @@ export function toAdminClone(job: VoiceJob): AdminClone {
       : {}),
     ...(job.estimatedTime !== undefined ? { estimatedTime: job.estimatedTime } : {}),
     ...(job.error ? { error: job.error } : {}),
+    ...(job.voiceConsent ? { voiceConsent: { ...job.voiceConsent } } : {}),
   };
 }

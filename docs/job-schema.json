@@ -178,6 +178,34 @@
         }
       }
     },
+    "voiceConsent": {
+      "description": "The voice-consent attestation accepted for a web clone by an anonymous or signed-in user (#119). Admin and API-key clones carry none. ipHash is an HMAC-SHA256 of the client IP under a server-side salt; the raw IP is never stored.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "acceptedAt"],
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "acceptedAt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ownerSub": {
+          "type": "string",
+          "minLength": 1
+        },
+        "webSessionId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "ipHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
     "audioDurationMs": {
       "description": "Length of the finished audio in milliseconds, reported by the worker on completed (#115).",
       "type": "integer",

@@ -128,6 +128,29 @@ describe('HistoryService (#118)', () => {
       expect(entry!.minutesCharged).toBe(1.58);
     });
 
+    it('shows the accepted voice consent: version and time, never the IP hash (#119)', async () => {
+      await job({
+        ownerSub: 'sub-a',
+        voiceConsent: {
+          version: 'consent-v1',
+          acceptedAt: '2026-12-06T10:00:00.000Z',
+          ownerSub: 'sub-a',
+          webSessionId: 'a'.repeat(32),
+          ipHash: 'f'.repeat(64),
+        },
+      });
+      await job({ ownerSub: 'sub-a' });
+      const { entries } = await history.list('sub-a', { limit: 20 });
+      const withConsent = entries.find((entry) => entry.voiceConsent);
+      const without = entries.find((entry) => !entry.voiceConsent);
+      expect(withConsent!.voiceConsent).toEqual({
+        version: 'consent-v1',
+        acceptedAt: '2026-12-06T10:00:00.000Z',
+      });
+      expect(JSON.stringify(withConsent)).not.toContain('f'.repeat(64));
+      expect(without!.voiceConsent).toBeUndefined();
+    });
+
     it('leaves minutesCharged out while the credits are only reserved', async () => {
       await job({ ownerSub: 'sub-a', credits: { reservedSeconds: 120 } });
       const [entry] = (await history.list('sub-a', { limit: 20 })).entries;

@@ -29,14 +29,29 @@ import { ErrorHandlerService } from '../services/error-handler.service';
 import { MetricsService } from '../services/metrics.service';
 import { StorageService } from '../services/storage.service';
 import { VoiceService } from '../services/voice.service';
+import {
+  hashClientIp,
+  VOICE_CONSENT_OUTDATED_CODE,
+  VOICE_CONSENT_REQUIRED_CODE,
+  VOICE_CONSENT_VERSION,
+} from '../config/voice-consent';
 
 const VALID_ID_TOKEN = 'header.payload.valid';
+const ADMIN_ID_TOKEN = 'header.payload.admin';
+const API_KEY = 'sk_test-api-key-1234';
 const CLAIMS: AccountClaims = {
   sub: 'sub-ada',
   username: 'sub-ada',
   email: 'ada@example.com',
   groups: [],
 };
+const ADMIN_CLAIMS: AccountClaims = {
+  sub: 'sub-root',
+  username: 'sub-root',
+  email: 'root@example.com',
+  groups: ['admin'],
+};
+const CONSENT = { accepted: true, version: VOICE_CONSENT_VERSION };
 
 /**
  * POST /voice/clone over real HTTP (#118): WebApiKeyGuard, then
@@ -70,7 +85,9 @@ describe('POST /voice/clone with an account token (HTTP, #118)', () => {
     vi.stubEnv('TURNSTILE_SECRET_KEY', '');
     vi.stubEnv('WEB_SESSION_REQUIRE_TURNSTILE', '');
     vi.stubEnv('WEB_SESSION_MAX_ACTIVE_JOBS', '10');
-    vi.stubEnv('WEB_SESSION_MAX_CLONES_PER_HOUR', '10');
+    vi.stubEnv('WEB_SESSION_MAX_CLONES_PER_HOUR', '100');
+    vi.stubEnv('VOICE_CONSENT_IP_SALT', 'test-consent-salt');
+    vi.stubEnv('ECHOFORGE_API_KEYS', API_KEY);
 
     store = new InMemoryJobStore();
     const database = new DatabaseService(store);
@@ -85,7 +102,11 @@ describe('POST /voice/clone with an account token (HTTP, #118)', () => {
     verifier = {
       enabled: true,
       verify: vi.fn(async (token: string) =>
-        token === VALID_ID_TOKEN ? CLAIMS : null
+        token === VALID_ID_TOKEN
+          ? CLAIMS
+          : token === ADMIN_ID_TOKEN
+            ? ADMIN_CLAIMS
+            : null
       ),
     };
 
@@ -131,7 +152,11 @@ describe('POST /voice/clone with an account token (HTTP, #118)', () => {
     verifier.verify.mockClear();
   });
 
-  async function clone(accountToken?: string) {
+  async function clone(
+    accountToken?: string,
+    voiceConsent: unknown = CONSENT,
+    forwardedFor = '203.0.113.9',
+  ) {
     const { token } = await sessions.createSession(undefined, '10.0.0.1');
     const sid = sessions.verifyToken(token)?.sid;
     const response = await fetch(`${baseUrl}/voice/clone`, {
@@ -139,6 +164,8 @@ describe('POST /voice/clone with an account token (HTTP, #118)', () => {
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
+        // The client IP only when TRUST_PROXY_HOPS trusts the proxy.
+        'X-Forwarded-For': forwardedFor,
         ...(accountToken === undefined
           ? {}
           : { 'X-Account-Token': accountToken }),
@@ -146,9 +173,12 @@ describe('POST /voice/clone with an account token (HTTP, #118)', () => {
       body: JSON.stringify({
         voiceSampleFile: `uploads/${sid}/1234567890-audio.wav`,
         transcription: 'Hello, this is a test.',
+        // null leaves the field out (undefined would pick the default).
+        ...(voiceConsent === null ? {} : { voiceConsent }),
       }),
     });
     return {
+      sid,
       response,
       body: (await response.json()) as Record<string, unknown>,
     };
@@ -197,5 +227,92 @@ describe('POST /voice/clone with an account token (HTTP, #118)', () => {
 
     expect(response.status).toBe(401);
     expect(verifier.verify).not.toHaveBeenCalled();
+  });
+
+  describe('voice consent (#119)', () => {
+    it.each([
+      ['missing', null, VOICE_CONSENT_REQUIRED_CODE],
+      [
+        'not accepted',
+        { accepted: false, version: VOICE_CONSENT_VERSION },
+        VOICE_CONSENT_REQUIRED_CODE,
+      ],
+      [
+        'with an old version',
+        { accepted: true, version: 'consent-v0' },
+        VOICE_CONSENT_OUTDATED_CODE,
+      ],
+    ])('refuses an anonymous clone with consent %s with 400', async (_label, consent, code) => {
+      const before = (await store.list()).length;
+      const { response, body } = await clone(undefined, consent);
+
+      expect(response.status).toBe(400);
+      expect(body).toMatchObject({ code, currentVersion: VOICE_CONSENT_VERSION });
+      expect((await store.list()).length).toBe(before);
+    });
+
+    it('refuses a signed-in clone without consent or with an old version', async () => {
+      const missing = await clone(VALID_ID_TOKEN, null);
+      expect(missing.response.status).toBe(400);
+      expect(missing.body).toMatchObject({ code: VOICE_CONSENT_REQUIRED_CODE });
+
+      const outdated = await clone(VALID_ID_TOKEN, {
+        accepted: true,
+        version: 'consent-v0',
+      });
+      expect(outdated.response.status).toBe(400);
+      expect(outdated.body).toMatchObject({ code: VOICE_CONSENT_OUTDATED_CODE });
+    });
+
+    it('stores the record on an anonymous clone, with the client IP only as a salted hash', async () => {
+      const { response, body, sid } = await clone(undefined, CONSENT, '203.0.113.9');
+
+      expect(response.status).toBe(202);
+      const job = await store.get(String(body['jobId']));
+      expect(job?.voiceConsent).toEqual({
+        version: VOICE_CONSENT_VERSION,
+        acceptedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+        webSessionId: sid,
+        // The same client IP the web-session limits use: left of the trusted hop.
+        ipHash: hashClientIp('203.0.113.9', 'test-consent-salt'),
+      });
+      expect(job?.voiceConsent?.ipHash).toMatch(/^[a-f0-9]{64}$/);
+      expect(JSON.stringify(job)).not.toContain('203.0.113.9');
+    });
+
+    it('records the signed-in user who accepted it', async () => {
+      const { response, body } = await clone(VALID_ID_TOKEN);
+
+      expect(response.status).toBe(202);
+      const job = await store.get(String(body['jobId']));
+      expect(job?.voiceConsent).toMatchObject({
+        version: VOICE_CONSENT_VERSION,
+        ownerSub: 'sub-ada',
+      });
+    });
+
+    it('accepts an admin clone without consent and records none', async () => {
+      const { response, body } = await clone(ADMIN_ID_TOKEN, null);
+
+      expect(response.status).toBe(202);
+      const job = await store.get(String(body['jobId']));
+      expect(job?.ownerSub).toBe('sub-root');
+      expect(job?.voiceConsent).toBeUndefined();
+    });
+
+    it('accepts an API-key clone without consent and records none', async () => {
+      const response = await fetch(`${baseUrl}/voice/clone`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-API-Key': API_KEY },
+        body: JSON.stringify({
+          voiceSampleFile: 'uploads/1234567890-audio.wav',
+          transcription: 'Hello, this is a test.',
+        }),
+      });
+      const body = (await response.json()) as Record<string, unknown>;
+
+      expect(response.status).toBe(202);
+      expect((await store.get(String(body['jobId'])))?.voiceConsent).toBeUndefined();
+    });
   });
 });

@@ -280,4 +280,25 @@ describe('AdminService (#117)', () => {
       NotFoundException
     );
   });
+
+  it('shows the voice-consent record on a clone, without any raw IP (#119)', async () => {
+    const voiceConsent = {
+      version: 'consent-v1',
+      acceptedAt: '2026-12-06T10:00:00.000Z',
+      ownerSub: ADA,
+      webSessionId: SID,
+      ipHash: 'f'.repeat(64),
+    };
+    const consented = await store.create({
+      voiceSampleFile: `uploads/${SID}/a.wav`,
+      transcription: 'Hello there.',
+      webSessionId: SID,
+      ownerSub: ADA,
+      voiceConsent,
+    });
+    const exempt = await ownedClone(ROOT);
+
+    await expect(service.clone(consented.id)).resolves.toMatchObject({ voiceConsent });
+    expect((await service.clone(exempt.id)).voiceConsent).toBeUndefined();
+  });
 });
