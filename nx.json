@@ -77,6 +77,11 @@
         "skipLockFileUpdate": true
       }
     },
+    "conventionalCommits": {
+      "types": {
+        "perf": { "semverBump": "patch" }
+      }
+    },
     "releaseTag": {
       "strictPreid": true
     }
