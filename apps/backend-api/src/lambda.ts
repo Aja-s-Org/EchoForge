@@ -15,9 +15,10 @@ import { JobEventsService } from './jobs/job-events.service';
 import { JobFailureCleanup } from './jobs/job-failure-cleanup';
 import {
   isDynamoDbStreamEvent,
-  JobFailureStreamHandler,
-} from './jobs/job-failure-stream';
+  JobTerminalStreamHandler,
+} from './jobs/job-terminal-stream';
 import { JobSweepService } from './jobs/job-sweep.service';
+import { CloneNotifier } from './notifications/clone-notifier';
 import {
   isSqsEvent,
   isSweepEvent,
@@ -26,13 +27,14 @@ import {
 
 /**
  * Lambda handler for AWS (#75/#78): SQS clone-jobs/job-events, EventBridge
- * sweep, the jobs table stream's failed jobs (#132), and HTTP requests via Function URL / API Gateway HTTP API.
+ * sweep, the jobs table stream's finished jobs (#132 cleanup, #120 emails), and
+ * HTTP requests via Function URL / API Gateway HTTP API.
  * A single Nest app is created once per execution environment and reused.
  */
 interface Runtime {
   http: Handler;
   queue: QueueEventHandler;
-  failures: JobFailureStreamHandler;
+  terminal: JobTerminalStreamHandler;
 }
 
 let runtime: Promise<Runtime> | undefined;
@@ -118,7 +120,7 @@ async function createRuntime(): Promise<Runtime> {
       handleEvent: (event) => events.handle(event),
       sweep: () => sweep.run(),
     }),
-    failures: new JobFailureStreamHandler(app.get(JobFailureCleanup)),
+    terminal: new JobTerminalStreamHandler(app.get(JobFailureCleanup), app.get(CloneNotifier)),
   };
 }
 
@@ -148,10 +150,10 @@ export async function handler(
     runtime = undefined;
     throw error;
   });
-  const { http, queue, failures } = await runtime;
+  const { http, queue, terminal } = await runtime;
 
   if (isDynamoDbStreamEvent(event)) {
-    return failures.handle(event);
+    return terminal.handle(event);
   }
 
   if (isSqsEvent(event) || isSweepEvent(event)) {
