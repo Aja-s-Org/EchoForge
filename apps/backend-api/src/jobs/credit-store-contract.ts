@@ -32,7 +32,7 @@ export function creditStoreContract(makeStore: () => JobStore): void {
     webSessionId: string,
     seconds: number,
     accounts: CreditAccount[],
-    extra: { ownerSub?: string } = {}
+    extra: Partial<Pick<VoiceJob, 'ownerSub' | 'kind' | 'enhancement'>> = {}
   ): Promise<CreateWebSessionJobResult> {
     return store.createWebSessionJob({
       voiceSampleFile: `uploads/${webSessionId}/sample.wav`,
@@ -661,6 +661,39 @@ export function creditStoreContract(makeStore: () => JobStore): void {
         (after?.anonymousSeconds ?? 0) - (before?.anonymousSeconds ?? 0)
       ).toBe(26);
       expect(after?.users[sub]).toBe(40);
+    });
+
+    it('charges an enhancement per second of its input at its rate, and counts it apart (#162)', async () => {
+      const store = makeStore();
+      const sub = newSub();
+      const [before] = await store.getDailyUsage([today()]);
+
+      const job = await created(
+        reserve(store, newSid(), 92, [account(`user:${sub}:d`, 900)], {
+          ownerSub: sub,
+          kind: 'enhance',
+          enhancement: {
+            mode: 'denoise',
+            durationSeconds: 61,
+            creditRate: 1.5,
+            sampleRate: 48000,
+            outputFormat: 'wav',
+          },
+        })
+      );
+      await running(store, job.id);
+      // The worker reports the input's real length: 60.2 s at 1.5 = 90.3, so 91.
+      await store.applyEvent(event(job.id, 1, 'completed', { durationMs: 60_200 }));
+
+      expect((await store.get(job.id))?.credits).toEqual({
+        reservedSeconds: 92,
+        chargedSeconds: 91,
+      });
+      expect(await used(store, `user:${sub}:d`)).toEqual([91]);
+      const [after] = await store.getDailyUsage([today()]);
+      expect((after?.accountSeconds ?? 0) - (before?.accountSeconds ?? 0)).toBe(91);
+      expect((after?.enhanceSeconds ?? 0) - (before?.enhanceSeconds ?? 0)).toBe(91);
+      expect(after?.users[sub]).toBe(91);
     });
 
     it('keeps per-user usage for many users across the hash buckets', async () => {

@@ -18,8 +18,13 @@ import {
   getVoiceSampleMaxBytes,
   isAllowedAudioContentType,
   isResultAudioExpired,
+  RESULT_AUDIO_TTL_MS,
+  type EnhanceMode,
+  type EnhanceOutputFormat,
+  type EnhanceSampleRate,
 } from '../config/voice-constants';
 import { routeClone } from '../config/clone-estimate';
+import { estimateEnhancement } from '../config/enhance-estimate';
 import { splitText } from '../config/text-split';
 import type { VoiceConsentExemption, VoiceConsentRecord } from '../config/voice-consent';
 import {
@@ -43,6 +48,7 @@ import {
   NewVoiceJob,
   VoiceJob,
   VoiceJobCredits,
+  VoiceJobKind,
   VoiceJobPart,
   VoiceJobStatus,
 } from '../jobs/job-store';
@@ -75,8 +81,36 @@ export interface CloneVoiceResponse {
   estimatedTime?: number;
 }
 
+/** POST /voice/enhance (#162), after validation. */
+export interface EnhanceVoiceRequest {
+  /** Upload key from request-upload. */
+  audioFile: string;
+  mode: EnhanceMode;
+  /** The recording's length in seconds, as the client measured it. */
+  durationSeconds: number;
+  sampleRate: EnhanceSampleRate;
+  outputFormat: EnhanceOutputFormat;
+}
+
+export interface EnhanceVoiceResponse {
+  jobId: string;
+  status: string;
+  estimatedTime: number;
+  /** Credit seconds reserved; charged on success, refunded on failure. */
+  creditSeconds: number;
+}
+
 export interface JobStatusResponse {
   jobId: string;
+  /** `enhance` for an enhancement job (#162); missing means a clone. */
+  kind?: VoiceJobKind;
+  /** An enhancement job's settings (#162). */
+  enhancement?: { mode: EnhanceMode; durationSeconds: number; sampleRate: number };
+  /**
+   * An enhancement job's original recording, for the before/after player
+   * (#162): a short-lived listen-only link, while the upload is kept.
+   */
+  originalPlaybackUrl?: string;
   status: VoiceJobStatus;
   estimatedTime?: number;
   /**
@@ -238,28 +272,7 @@ export class VoiceService {
       );
     }
 
-    const object = await this.storageService.getObjectMetadata(request.voiceSampleFile);
-    if (!object) {
-      throw new UnprocessableEntityException(
-        `Voice sample file not found: ${request.voiceSampleFile}`
-      );
-    }
-
-    if (object.size === 0) {
-      throw new UnprocessableEntityException('Voice sample file is empty');
-    }
-
-    const maxBytes = getVoiceSampleMaxBytes();
-    if (object.size > maxBytes) {
-      throw new PayloadTooLargeException(
-        `Voice sample is ${object.size} bytes; the limit is ${maxBytes} bytes`
-      );
-    }
-    if (!object.contentType || !isAllowedAudioContentType(object.contentType)) {
-      throw new UnprocessableEntityException(
-        `Unsupported voice sample content type: ${object.contentType ?? 'unknown'}`
-      );
-    }
+    await this.checkUploadedAudio(request.voiceSampleFile, 'Voice sample');
 
     const partTexts =
       route.parts > 1 ? splitText(request.transcription, route.parts) : undefined;
@@ -307,12 +320,19 @@ export class VoiceService {
           }
         : {}),
     };
+    // The exact submitted text, untrimmed, as the web app estimates it. No
+    // speed: Chatterbox ignores it (#121), so it no longer shortens the audio.
     const job = webSessionId
-      ? await this.createWebSessionJob(newJob, webSessionId, {
-          ...(ownerSub ? { ownerSub } : {}),
-          ...(clientIp ? { clientIp } : {}),
-          ...(ownerSub && options.admin ? { admin: true } : {}),
-        })
+      ? await this.createWebSessionJob(
+          newJob,
+          webSessionId,
+          {
+            ...(ownerSub ? { ownerSub } : {}),
+            ...(clientIp ? { clientIp } : {}),
+            ...(ownerSub && options.admin ? { admin: true } : {}),
+          },
+          estimateCreditSeconds(request.transcription),
+        )
       : await this.databaseService.createJob(newJob);
 
     // Publishing failure never reaches the client; the sweep retries it.
@@ -331,24 +351,125 @@ export class VoiceService {
   }
 
   /**
-   * Enforce both per-tab caps, and reserve the clone's estimated credits
+   * Start an enhancement job (#162): the uploaded recording is cleaned up
+   * by the worker's enhancement job kind, which loads only the enhancement
+   * model. It goes through the same store, queue, dispatcher, sweep,
+   * failure cleanup and email as a clone. Credits are reserved per second of
+   * the recording at the mode's rate and settled to its real length.
+   *
+   * `options.admin` and API-key callers (no web session) are marked with
+   * `voiceConsentExempt` as for clones, so the notifier treats them the same;
+   * enhancement itself needs no consent attestation.
+   */
+  async enhanceVoice(
+    request: EnhanceVoiceRequest,
+    clientIp?: string,
+    webSessionId?: string,
+    ownerSub?: string,
+    options: { admin?: boolean } = {},
+  ): Promise<EnhanceVoiceResponse> {
+    if (webSessionId && !request.audioFile.startsWith(`uploads/${webSessionId}/`)) {
+      // Never reveal whether another tab's object exists.
+      throw new NotFoundException(`Recording file not found: ${request.audioFile}`);
+    }
+
+    const estimate = estimateEnhancement(request.mode, request.durationSeconds);
+    if (request.durationSeconds > estimate.maxDurationSeconds) {
+      throw new BadRequestException(
+        `The recording is ${Math.ceil(request.durationSeconds)} s long; the longest this ` +
+          `deployment enhances is ${estimate.maxDurationSeconds} s`,
+      );
+    }
+
+    await this.checkUploadedAudio(request.audioFile, 'Recording');
+
+    const newJob: NewVoiceJob = {
+      kind: 'enhance',
+      voiceSampleFile: request.audioFile,
+      enhancement: {
+        mode: request.mode,
+        durationSeconds: request.durationSeconds,
+        creditRate: estimate.creditRate,
+        sampleRate: request.sampleRate,
+        outputFormat: request.outputFormat,
+      },
+      status: 'queued',
+      estimatedTime: estimate.estimatedSeconds,
+      ...(webSessionId ? { webSessionId } : {}),
+      ...(webSessionId && ownerSub ? { ownerSub } : {}),
+      ...(!webSessionId
+        ? { voiceConsentExempt: 'api-key' as const }
+        : ownerSub && options.admin
+          ? { voiceConsentExempt: 'admin' as const }
+          : {}),
+    };
+    const job = webSessionId
+      ? await this.createWebSessionJob(
+          newJob,
+          webSessionId,
+          {
+            ...(ownerSub ? { ownerSub } : {}),
+            ...(clientIp ? { clientIp } : {}),
+            ...(ownerSub && options.admin ? { admin: true } : {}),
+          },
+          estimate.creditSeconds,
+        )
+      : await this.databaseService.createJob(newJob);
+
+    const published = await this.queue.publishJob(job.id);
+    if (!published) {
+      this.logger.warn(`Job ${job.id} is queued but its publish will be retried by the sweep`);
+    }
+    this.metricsService.recordRequest(clientIp || 'unknown', true);
+
+    return {
+      jobId: job.id,
+      status: 'queued',
+      estimatedTime: estimate.estimatedSeconds,
+      creditSeconds: estimate.creditSeconds,
+    };
+  }
+
+  /** The upload a job will read: present, not empty, small enough and audio. */
+  private async checkUploadedAudio(key: string, label: string): Promise<void> {
+    const object = await this.storageService.getObjectMetadata(key);
+    if (!object) {
+      throw new UnprocessableEntityException(`${label} file not found: ${key}`);
+    }
+    if (object.size === 0) {
+      throw new UnprocessableEntityException(`${label} file is empty`);
+    }
+    const maxBytes = getVoiceSampleMaxBytes();
+    if (object.size > maxBytes) {
+      throw new PayloadTooLargeException(
+        `${label} is ${object.size} bytes; the limit is ${maxBytes} bytes`
+      );
+    }
+    if (!object.contentType || !isAllowedAudioContentType(object.contentType)) {
+      throw new UnprocessableEntityException(
+        `Unsupported ${label.toLowerCase()} content type: ${object.contentType ?? 'unknown'}`
+      );
+    }
+  }
+
+  /**
+   * Enforce both per-tab caps, and reserve the job's estimated credits
    * (#115), in the same store transaction as the insert.
    */
   private async createWebSessionJob(
     input: NewVoiceJob,
     webSessionId: string,
     identity: { ownerSub?: string; clientIp?: string; admin?: boolean },
+    estimateSeconds: number,
   ): Promise<VoiceJob> {
     const now = new Date();
+    const noun = input.kind === 'enhance' ? 'enhancement' : 'clone';
     // Admins (#117) skip the per-tab caps; the store still counts the job.
     const unlimited = Number.MAX_SAFE_INTEGER;
     const maxActiveJobs = identity.admin ? unlimited : getWebSessionMaxActiveJobs();
     const maxClonesPerHour = identity.admin
       ? unlimited
       : getWebSessionMaxClonesPerHour();
-    // The exact submitted text, untrimmed, as the web app estimates it. No
-    // speed: Chatterbox ignores it (#121), so it no longer shortens the audio.
-    const estimateSeconds = estimateCreditSeconds(input.transcription);
     let job = input;
     let plan = creditPlanFor({ webSessionId, ...identity }, now);
     let result;
@@ -402,18 +523,23 @@ export class VoiceService {
     if (result.outcome === 'insufficient-credits') {
       // The store only refuses on credits when a reservation was asked for.
       throw plan
-        ? insufficientCreditsException(plan, result.balances, estimateSeconds, now)
+        ? insufficientCreditsException(plan, result.balances, estimateSeconds, now, noun)
         : new Error('The job store refused credits that were not requested');
     }
+    // Clones and enhancements share the per-tab caps.
     if (result.outcome === 'active-limit') {
       throw new RateLimitException(
-        'Too many active clones for this web session. Wait for one to finish.',
+        noun === 'clone'
+          ? 'Too many active clones for this web session. Wait for one to finish.'
+          : 'Too many active jobs for this web session. Wait for one to finish.',
         60,
       );
     }
     if (result.outcome === 'hourly-limit') {
       throw new RateLimitException(
-        'Too many clones for this web session. Try again later.',
+        noun === 'clone'
+          ? 'Too many clones for this web session. Try again later.'
+          : 'Too many jobs for this web session. Try again later.',
         3600,
       );
     }
@@ -460,6 +586,23 @@ export class VoiceService {
       }
     }
 
+    // An enhancement's "before" for the before/after player (#162): the
+    // upload, listen-only, while the bucket still keeps it (one day).
+    let originalPlaybackUrl: string | undefined;
+    const enhance = job.kind === 'enhance';
+    if (enhance && Date.now() - job.createdAt.getTime() < RESULT_AUDIO_TTL_MS) {
+      try {
+        originalPlaybackUrl = (await this.storageService.getPlaybackUrl(job.voiceSampleFile))
+          .playbackUrl;
+      } catch (error) {
+        this.logger.warn(
+          `Could not sign the original recording for job ${job.id}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
     // The web app (a web session) sees one progress value and a friendly
     // error; parts, chunk counts and raw worker errors are for API-key
     // (service and admin) callers only (#132).
@@ -467,6 +610,17 @@ export class VoiceService {
     const detailed = !webSessionId;
     return {
       jobId: job.id,
+      ...(enhance ? { kind: 'enhance' as const } : {}),
+      ...(enhance && job.enhancement
+        ? {
+            enhancement: {
+              mode: job.enhancement.mode,
+              durationSeconds: job.enhancement.durationSeconds,
+              sampleRate: job.enhancement.sampleRate,
+            },
+          }
+        : {}),
+      ...(originalPlaybackUrl ? { originalPlaybackUrl } : {}),
       status: job.status,
       ...(job.estimatedTime !== undefined ? { estimatedTime: job.estimatedTime } : {}),
       ...(progress !== undefined ? { progress } : {}),
@@ -499,7 +653,7 @@ export class VoiceService {
       throw new ForbiddenException({
         statusCode: 403,
         code: SIGN_UP_TO_DOWNLOAD_CODE,
-        message: 'Sign up or log in to download this clone. You can still listen to it here.',
+        message: `Sign up or log in to download this ${job.kind === 'enhance' ? 'recording' : 'clone'}. You can still listen to it here.`,
       });
     }
 
@@ -568,10 +722,15 @@ export class VoiceService {
       )
     ).length;
 
+    const enhanceJobs = allJobs.filter((job) => job.kind === 'enhance');
     return {
       totalJobs: allJobs.length,
       queuedJobs,
       runningJobs,
+      // Enhancement jobs (#162), also counted in the totals above.
+      enhanceJobs: enhanceJobs.length,
+      enhanceCompletedJobs: enhanceJobs.filter((job) => job.status === 'completed').length,
+      enhanceFailedJobs: enhanceJobs.filter((job) => job.status === 'failed').length,
       // Legacy keys kept for the existing admin endpoints.
       pendingJobs: queuedJobs,
       processingJobs: runningJobs,

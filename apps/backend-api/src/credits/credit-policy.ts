@@ -272,7 +272,9 @@ export function insufficientCreditsException(
   plan: CreditPlan,
   balances: CreditBalance[],
   estimateSeconds: number,
-  now: Date = new Date()
+  now: Date = new Date(),
+  /** What is being charged: a clone, or an enhancement (#162). */
+  noun: 'clone' | 'enhancement' = 'clone'
 ): HttpException {
   const summary = summarizeCredits(plan, balances, now);
   const left = summary.remainingSeconds ?? 0;
@@ -280,9 +282,9 @@ export function insufficientCreditsException(
   const have = formatCreditMinutes(left);
   const message =
     plan.scope === 'account'
-      ? `This clone needs about ${need} min of audio, but you have ${have} min left today. ` +
+      ? `This ${noun} needs about ${need} min of audio, but you have ${have} min left today. ` +
         'Your minutes reset at 00:00 UTC.'
-      : `This clone needs about ${need} min of audio, but you have ${have} min of free audio left. ` +
+      : `This ${noun} needs about ${need} min of audio, but you have ${have} min of free audio left. ` +
         `Sign up or log in for ${formatCreditMinutes(userDailyAllowanceSeconds())} free minutes a day.`;
   return new HttpException(
     {

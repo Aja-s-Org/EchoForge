@@ -30,6 +30,30 @@ export interface InferenceCloneResult {
   sampleRate?: number;
 }
 
+/** POST /v1/enhance (#162). */
+export interface InferenceEnhanceRequest {
+  audio: Buffer;
+  audioFileName: string;
+  mode: string;
+  /** Sample rate of the result; the app uses the model's 48 kHz when missing. */
+  sampleRate?: number;
+  /** The app refuses a recording longer than this. */
+  maxDurationSeconds?: number;
+}
+
+export interface InferenceEnhanceResult {
+  /** 16-bit PCM WAV file */
+  audio: Buffer;
+  sampleRate?: number;
+  /** Length of the recording that was enhanced, which credits are charged for. */
+  inputDurationMs?: number;
+}
+
+function positiveHeader(response: Response, name: string): number | undefined {
+  const value = Number(response.headers.get(name));
+  return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
 export class VoiceInferenceError extends Error {
   constructor(
     message: string,
@@ -64,26 +88,50 @@ export class VoiceInferenceService {
   }
 
   async clone(request: InferenceCloneRequest): Promise<InferenceCloneResult> {
+    const response = await this.post('/v1/clone', () => this.buildForm(request));
+    return {
+      audio: Buffer.from(await response.arrayBuffer()),
+      sampleRate: positiveHeader(response, 'x-sample-rate'),
+    };
+  }
+
+  /** Enhance a recording (#162) with the app's POST /v1/enhance. */
+  async enhance(request: InferenceEnhanceRequest): Promise<InferenceEnhanceResult> {
+    const response = await this.post('/v1/enhance', () => {
+      const form = new FormData();
+      form.append('audio', new Blob([new Uint8Array(request.audio)]), request.audioFileName);
+      form.append('mode', request.mode);
+      if (request.sampleRate !== undefined) {
+        form.append('sample_rate', String(request.sampleRate));
+      }
+      if (request.maxDurationSeconds !== undefined) {
+        form.append('max_duration_seconds', String(request.maxDurationSeconds));
+      }
+      return form;
+    });
+    return {
+      audio: Buffer.from(await response.arrayBuffer()),
+      sampleRate: positiveHeader(response, 'x-sample-rate'),
+      inputDurationMs: positiveHeader(response, 'x-input-duration-ms'),
+    };
+  }
+
+  /** POST a fresh form, retrying while the app answers 503 (model loading). */
+  private async post(path: string, form: () => FormData): Promise<Response> {
     const baseUrl = this.baseUrl;
     if (!baseUrl) {
       throw new VoiceInferenceError('Voice inference service is not configured (VOICE_INFERENCE_URL)');
     }
 
     for (let attempt = 1; ; attempt++) {
-      const response = await fetch(`${baseUrl}/v1/clone`, {
+      const response = await fetch(`${baseUrl}${path}`, {
         method: 'POST',
-        body: this.buildForm(request),
+        body: form(),
         signal: AbortSignal.timeout(this.timeoutMs),
         dispatcher: this.inferenceDispatcher(),
       } as RequestInit);
 
-      if (response.ok) {
-        const sampleRate = Number(response.headers.get('x-sample-rate'));
-        return {
-          audio: Buffer.from(await response.arrayBuffer()),
-          sampleRate: Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : undefined,
-        };
-      }
+      if (response.ok) return response;
 
       if (response.status === 503 && attempt < this.maxAttempts) {
         const delayMs = this.retryDelayMs(response.headers.get('retry-after'));

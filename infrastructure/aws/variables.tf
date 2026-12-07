@@ -224,6 +224,50 @@ variable "voice_clone_seconds_per_char" {
   }
 }
 
+variable "voice_enhance_startup_seconds" {
+  type        = number
+  default     = 75
+  description = "Voice enhancement estimate (#162): fixed seconds per job for the Fargate task to start, copy the 8 MB DeepFilterNet3 model and upload the result. A local guess until the AWS benchmark replaces it."
+
+  validation {
+    condition     = var.voice_enhance_startup_seconds > 0
+    error_message = "voice_enhance_startup_seconds must be positive"
+  }
+}
+
+variable "voice_enhance_denoise_seconds_per_second" {
+  type        = number
+  default     = 0.1
+  description = "Voice enhancement estimate (#162): processing seconds per second of recording for mode denoise on the 4 vCPU Fargate task. Measured locally at 0.016-0.034 (docs/performance/enhancement.md); the default leaves room for Graviton until the AWS benchmark replaces it."
+
+  validation {
+    condition     = var.voice_enhance_denoise_seconds_per_second > 0
+    error_message = "voice_enhance_denoise_seconds_per_second must be positive"
+  }
+}
+
+variable "voice_enhance_max_processing_seconds" {
+  type        = number
+  default     = 360
+  description = "Voice enhancement (#162): the most processing time one job is planned for. The longest recording accepted is this divided by the mode's seconds per second: one hour with the defaults."
+
+  validation {
+    condition     = var.voice_enhance_max_processing_seconds > 0
+    error_message = "voice_enhance_max_processing_seconds must be positive"
+  }
+}
+
+variable "voice_enhance_denoise_credit_rate" {
+  type        = number
+  default     = 1
+  description = "Voice enhancement (#162): credit seconds charged per second of recording for mode denoise. PLACEHOLDER awaiting the owner's pricing decision: 1 charges an enhanced second like a second of cloned speech."
+
+  validation {
+    condition     = var.voice_enhance_denoise_credit_rate > 0
+    error_message = "voice_enhance_denoise_credit_rate must be positive"
+  }
+}
+
 variable "backend_api_image_tag" {
   type        = string
   description = "Tag of the backend-api image in ECR. The release workflow sets the image's inputs-<hash> tag (#143); repositories are immutable so :latest cannot be updated."

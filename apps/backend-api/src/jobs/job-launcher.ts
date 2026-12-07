@@ -5,6 +5,7 @@ import { JobEventHandler } from './job-events.service';
 import { JobStore } from './job-store';
 import { StorageService } from '../services/storage.service';
 import { VoiceInferenceService } from '../services/voice-inference.service';
+import { enhanceDurationLimitSeconds } from '../config/enhance-estimate';
 
 export interface LaunchOptions {
   /** Tasks to start: one per part of a split clone (#52). Default 1. */
@@ -72,6 +73,11 @@ export class LocalVoiceJobLauncher implements VoiceJobLauncher {
       await emit('generating', { current: 1, total: 1 });
 
       const voiceSample = await this.storage.downloadFile(job.voiceSampleFile);
+      if (job.kind === 'enhance') {
+        await this.enhance(job, voiceSample, emit);
+        return;
+      }
+      if (!job.transcription) throw new Error('The clone has no text');
       const result = await this.inference.clone({
         voiceSample,
         voiceSampleFileName:
@@ -93,5 +99,32 @@ export class LocalVoiceJobLauncher implements VoiceJobLauncher {
       );
       await emit('failed', { error: message });
     }
+  }
+
+  /** An enhancement job (#162), through the app's POST /v1/enhance. */
+  private async enhance(
+    job: VoiceJob,
+    audio: Buffer,
+    emit: (type: JobEventType, extra?: Partial<JobEvent>) => Promise<void>,
+  ): Promise<void> {
+    const settings = job.enhancement;
+    if (!settings) throw new Error('The enhancement job has no settings');
+    const result = await this.inference.enhance({
+      audio,
+      audioFileName: job.voiceSampleFile.split('/').pop() || 'recording.wav',
+      mode: settings.mode,
+      sampleRate: settings.sampleRate,
+      maxDurationSeconds: enhanceDurationLimitSeconds(settings.durationSeconds),
+    });
+    const outputFile = await this.storage.generateVoiceResultFileName(job.id);
+    await emit('uploading');
+    await this.storage.uploadFile(outputFile, result.audio, 'audio/wav');
+    // Credits settle to the length of the recording, as on AWS.
+    await emit('completed', {
+      outputFile,
+      ...(result.inputDurationMs !== undefined
+        ? { durationMs: Math.round(result.inputDurationMs) }
+        : {}),
+    });
   }
 }

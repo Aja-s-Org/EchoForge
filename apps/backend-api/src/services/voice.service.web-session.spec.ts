@@ -439,4 +439,85 @@ describe('VoiceService web sessions', () => {
     expect(error).toBeInstanceOf(RateLimitException);
     expect((error as RateLimitException).retryAfterSeconds).toBe(3600);
   });
+
+  describe('enhancement (#162)', () => {
+    const request = {
+      audioFile: sampleKey(SID_A),
+      mode: 'denoise' as const,
+      durationSeconds: 61.2,
+      sampleRate: 48000 as const,
+      outputFormat: 'wav' as const,
+    };
+
+    it('creates an enhancement job, reserves credits per second and queues it', async () => {
+      vi.stubEnv('VOICE_ENHANCE_DENOISE_CREDIT_RATE', '0.5');
+      const result = await service.enhanceVoice(request, '203.0.113.9', SID_A, 'sub-ada');
+
+      expect(result).toMatchObject({ status: 'queued', creditSeconds: 31 });
+      expect(result.estimatedTime).toBe(Math.ceil(75 + 61.2 * 0.1));
+      const job = (await store.get(result.jobId))!;
+      expect(job.kind).toBe('enhance');
+      expect(job.transcription).toBeUndefined();
+      expect(job.enhancement).toEqual({
+        mode: 'denoise',
+        durationSeconds: 61.2,
+        creditRate: 0.5,
+        sampleRate: 48000,
+        outputFormat: 'wav',
+      });
+      expect(job.credits).toEqual({ reservedSeconds: 31 });
+      expect(job.ownerSub).toBe('sub-ada');
+      expect(job.voiceConsentExempt).toBeUndefined();
+    });
+
+    it('refuses a recording longer than the deployment allows, before touching storage', async () => {
+      vi.stubEnv('VOICE_ENHANCE_MAX_PROCESSING_SECONDS', '5');
+      await expect(service.enhanceVoice(request, undefined, SID_A)).rejects.toThrow(
+        /longest this deployment enhances is 50 s/,
+      );
+      expect(await store.list()).toEqual([]);
+    });
+
+    it('refuses another tab’s upload with 404', async () => {
+      await expect(
+        service.enhanceVoice({ ...request, audioFile: sampleKey(SID_B) }, undefined, SID_A),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('says "enhancement" when credits run out', async () => {
+      vi.stubEnv('VOICE_ENHANCE_DENOISE_CREDIT_RATE', '10');
+      const error = await service
+        .enhanceVoice(request, undefined, SID_A)
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(HttpException);
+      expect((error as HttpException).getStatus()).toBe(402);
+      expect(JSON.stringify((error as HttpException).getResponse())).toContain(
+        'This enhancement needs',
+      );
+    });
+
+    it('marks API-key and admin jobs like clones, so the notifier treats them the same', async () => {
+      const apiKey = await service.enhanceVoice({ ...request, audioFile: 'uploads/1-a.wav' });
+      expect((await store.get(apiKey.jobId))?.voiceConsentExempt).toBe('api-key');
+      expect((await store.get(apiKey.jobId))?.credits).toBeUndefined();
+      const admin = await service.enhanceVoice(request, undefined, SID_A, 'sub-root', {
+        admin: true,
+      });
+      expect((await store.get(admin.jobId))?.voiceConsentExempt).toBe('admin');
+    });
+
+    it('reports the kind, settings and a link to the original in the status', async () => {
+      const result = await service.enhanceVoice(request, undefined, SID_A);
+      const status = await service.getJobStatus(result.jobId, SID_A);
+      expect(status.kind).toBe('enhance');
+      expect(status.enhancement).toEqual({
+        mode: 'denoise',
+        durationSeconds: 61.2,
+        sampleRate: 48000,
+      });
+      expect(status.originalPlaybackUrl).toBe(
+        `https://signed.example/play/${sampleKey(SID_A)}`,
+      );
+    });
+  });
 });

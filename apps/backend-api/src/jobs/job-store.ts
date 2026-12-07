@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from 'crypto';
 import { JobEvent } from './job-event';
 import { settledCreditSeconds } from '../credits/credit-math';
+import { enhanceCreditSeconds } from '../config/enhance-estimate';
 import type { VoiceConsentExemption, VoiceConsentRecord } from '../config/voice-consent';
+import type { EnhanceMode } from '../config/voice-constants';
 
 /**
  * Lifecycle of a voice job.
@@ -105,11 +107,38 @@ export function fitsUnderCap(used: number, tasks: number, cap: number): boolean 
 /** Covers the measured ~50 s launch-to-claim window with room to spare. */
 export const DEFAULT_JOB_LEASE_MS = 10 * 60 * 1000;
 
+/**
+ * What a job does (#162): clone a voice (the default when missing), or
+ * enhance an uploaded recording.
+ */
+export type VoiceJobKind = 'clone' | 'enhance';
+
+/** The settings of an enhancement job (#162), fixed when it is accepted. */
+export interface VoiceJobEnhancement {
+  mode: EnhanceMode;
+  /**
+   * The recording's length as the client measured it, in seconds. The
+   * reservation is made from it; the worker refuses a recording much longer.
+   */
+  durationSeconds: number;
+  /** Credit seconds per input second at submission, so a later rate change can't alter the charge. */
+  creditRate: number;
+  /** Sample rate of the result. */
+  sampleRate: number;
+  outputFormat: 'wav';
+}
+
 /** One record in the voice-jobs store. */
 export interface VoiceJob {
   id: string;
+  /** Missing means `clone`. */
+  kind?: VoiceJobKind;
+  /** Only on enhancement jobs (#162). */
+  enhancement?: VoiceJobEnhancement;
+  /** The clone's reference sample, or the recording an enhancement job cleans up. */
   voiceSampleFile: string;
-  transcription: string;
+  /** Text to speak; clones only. */
+  transcription?: string;
   /** Only on jobs from before #121; the worker ignores it. */
   sampleTranscript?: string;
   language?: string;
@@ -192,10 +221,13 @@ export interface VoiceJob {
   expiresAt: Date;
 }
 
-export type NewVoiceJob = Pick<VoiceJob, 'voiceSampleFile' | 'transcription'> &
+export type NewVoiceJob = Pick<VoiceJob, 'voiceSampleFile'> &
   Partial<
     Pick<
       VoiceJob,
+      | 'kind'
+      | 'enhancement'
+      | 'transcription'
       | 'sampleTranscript'
       | 'language'
       | 'speed'
@@ -329,6 +361,11 @@ export interface DailyUsage {
   accountSeconds: number;
   /** Seconds charged to anonymous web sessions. */
   anonymousSeconds: number;
+  /**
+   * Of the two above, seconds charged for enhancement jobs (#162). Missing
+   * on days written before enhancement existed.
+   */
+  enhanceSeconds?: number;
   /** Seconds per signed-in user (Cognito `sub`) that day. */
   users: Record<string, number>;
 }
@@ -789,13 +826,22 @@ export interface JobStore {
  * when the worker did not report one), and nothing for any other outcome.
  */
 export function creditChargeFor(
-  job: Pick<VoiceJob, 'status' | 'audioDurationMs'> | null,
+  job: Pick<VoiceJob, 'status' | 'audioDurationMs' | 'kind' | 'enhancement'> | null,
   reservedSeconds: number,
 ): number {
   if (!job || job.status !== 'completed') return 0;
-  return job.audioDurationMs !== undefined
-    ? settledCreditSeconds(job.audioDurationMs)
-    : reservedSeconds;
+  if (job.audioDurationMs === undefined) return reservedSeconds;
+  // An enhancement (#162) is charged per second of the recording, at the
+  // rate fixed when it was accepted; the result is as long as the input.
+  if (job.kind === 'enhance' && job.enhancement) {
+    return enhanceCreditSeconds(job.audioDurationMs / 1000, job.enhancement.creditRate);
+  }
+  return settledCreditSeconds(job.audioDurationMs);
+}
+
+/** Whether a job is an enhancement (#162) rather than a clone. */
+export function isEnhanceJob(job: Pick<VoiceJob, 'kind'> | null | undefined): boolean {
+  return job?.kind === 'enhance';
 }
 
 /**
@@ -1078,6 +1124,8 @@ export function makeVoiceJob(
     ? (options.ownedTtlMs ?? OWNED_VOICE_JOB_TTL_MS)
     : (options.ttlMs ?? VOICE_JOB_TTL_MS);
   return {
+    ...(input.kind ? { kind: input.kind } : {}),
+    ...(input.enhancement ? { enhancement: { ...input.enhancement } } : {}),
     voiceSampleFile: input.voiceSampleFile,
     transcription: input.transcription,
     sampleTranscript: input.sampleTranscript,
@@ -1122,6 +1170,7 @@ export function cloneJob(job: VoiceJob): VoiceJob {
     ...(job.partHeartbeats ? { partHeartbeats: { ...job.partHeartbeats } } : {}),
     partOutputs: job.partOutputs ? { ...job.partOutputs } : undefined,
     metadata: job.metadata ? { ...job.metadata } : undefined,
+    ...(job.enhancement ? { enhancement: { ...job.enhancement } } : {}),
     ...(job.credits ? { credits: { ...job.credits } } : {}),
     ...(job.voiceConsent ? { voiceConsent: { ...job.voiceConsent } } : {}),
     leaseUntil: job.leaseUntil ? new Date(job.leaseUntil) : undefined,
