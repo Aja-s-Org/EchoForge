@@ -112,6 +112,10 @@ export default defineConfig({
             { text: 'Storage and uploads', link: '/deploy/aws/storage' },
             { text: 'Web sessions', link: '/deploy/aws/web-sessions' },
             { text: 'Accounts', link: '/deploy/aws/accounts' },
+            {
+              text: 'Clone-finished emails',
+              link: '/deploy/aws/notifications',
+            },
             { text: 'Web hosting', link: '/deploy/aws/hosting' },
             { text: 'GPU on ECS', link: '/deploy/aws/gpu' },
             { text: 'Sizing and cost', link: '/deploy/aws/cost' },
