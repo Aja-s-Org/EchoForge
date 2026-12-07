@@ -129,6 +129,7 @@ const DATE_FIELDS = new Set([
   'expiresAt',
   'startedAt',
   'completedAt',
+  'notifiedAt',
   'leaseUntil',
   'dispatchedAt',
   'heartbeatAt',
@@ -1433,6 +1434,69 @@ export class DynamoDBJobStore implements JobStore {
           }
         : null
     );
+  }
+
+  /**
+   * One conditional UpdateItem (#120): `notifiedAt` is set only on a
+   * finished job that has none. The write also bumps `_version`, so a
+   * version-guarded writer that read the job before the claim retries
+   * instead of writing over it. It leaves `status` alone, so the stream
+   * record it causes never matches the terminal-transition filter.
+   */
+  async claimNotification(jobId: string, now: Date = new Date()): Promise<boolean> {
+    if (jobId.startsWith(INTERNAL_ID_PREFIX)) return false;
+    try {
+      await this.client.send(
+        new UpdateCommand({
+          TableName: this.tableName,
+          Key: { id: jobId },
+          UpdateExpression: 'SET #notified = :now ADD #version :one',
+          ConditionExpression:
+            'attribute_exists(id) AND attribute_not_exists(#notified) AND #status IN (:completed, :failed)',
+          ExpressionAttributeNames: {
+            '#notified': 'notifiedAt',
+            '#version': '_version',
+            '#status': 'status',
+          },
+          ExpressionAttributeValues: {
+            ':now': now.toISOString(),
+            ':one': 1,
+            ':completed': 'completed',
+            ':failed': 'failed',
+          },
+        })
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof ConditionalCheckFailedException) return false;
+      throw error;
+    }
+  }
+
+  /** Removes `notifiedAt` only while it is still this claim's value. */
+  async releaseNotification(jobId: string, claimedAt: Date): Promise<void> {
+    if (jobId.startsWith(INTERNAL_ID_PREFIX)) return;
+    try {
+      await this.client.send(
+        new UpdateCommand({
+          TableName: this.tableName,
+          Key: { id: jobId },
+          UpdateExpression: 'REMOVE #notified ADD #version :one',
+          ConditionExpression: 'attribute_exists(id) AND #notified = :claimed',
+          ExpressionAttributeNames: {
+            '#notified': 'notifiedAt',
+            '#version': '_version',
+          },
+          ExpressionAttributeValues: {
+            ':claimed': claimedAt.toISOString(),
+            ':one': 1,
+          },
+        })
+      );
+    } catch (error) {
+      if (error instanceof ConditionalCheckFailedException) return;
+      throw error;
+    }
   }
 
   async failStaleRunning(input: {

@@ -172,6 +172,12 @@ export interface VoiceJob {
   createdAt: Date;
   startedAt?: Date;
   completedAt?: Date;
+  /**
+   * When the API claimed the "clone finished" email for this job (#120).
+   * Set once by `claimNotification`, so a redelivered or replayed terminal
+   * event never sends a second email.
+   */
+  notifiedAt?: Date;
   updatedAt: Date;
   /**
    * The store's TTL removes the record one day after creation, or 30 days
@@ -630,6 +636,20 @@ export interface JobStore {
    * atomic write. Optional: the Firestore store does not implement it.
    */
   failActiveJob?(input: FailActiveJobInput): Promise<boolean>;
+  /**
+   * Claim the "clone finished" email for a `completed` or `failed` job
+   * (#120): set `notifiedAt` to `now` only if the job has none, in one
+   * conditional write. True when this call made the claim; false when the
+   * job is gone, not finished, or already claimed (a redelivered stream
+   * record or a replayed event). Optional: Firestore does not implement it,
+   * and the notifier then sends nothing.
+   */
+  claimNotification?(jobId: string, now?: Date): Promise<boolean>;
+  /**
+   * Give back a claim whose email could not be sent, so a retry can send it.
+   * Only removes `notifiedAt` while it still equals `claimedAt`.
+   */
+  releaseNotification?(jobId: string, claimedAt: Date): Promise<void>;
   requeueExpiredDispatch(input: {
     jobId: string;
     leaseBefore: Date;
@@ -1102,6 +1122,7 @@ export function cloneJob(job: VoiceJob): VoiceJob {
     createdAt: new Date(job.createdAt),
     startedAt: job.startedAt ? new Date(job.startedAt) : undefined,
     completedAt: job.completedAt ? new Date(job.completedAt) : undefined,
+    ...(job.notifiedAt ? { notifiedAt: new Date(job.notifiedAt) } : {}),
     updatedAt: new Date(job.updatedAt),
     expiresAt: new Date(job.expiresAt),
   };

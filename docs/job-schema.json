@@ -265,6 +265,10 @@
     "completedAt": {
       "type": "string"
     },
+    "notifiedAt": {
+      "description": "When the API claimed the 'clone finished' email for this job (#120). Written once, with a conditional write, so a redelivered or replayed terminal event never sends a second email. Removed again if the send fails and is retried.",
+      "type": "string"
+    },
     "updatedAt": {
       "type": "string"
     },
