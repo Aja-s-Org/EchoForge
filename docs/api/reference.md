@@ -8,6 +8,8 @@ Every public route, grouped by what it's for. Paths are relative to `/api`. For 
 | [`POST /web/session/refresh`](#post-web-session-refresh) | Web token in the body |
 | [`POST /voice/request-upload`](#post-voice-request-upload) | API key or web token |
 | [`POST /voice/clone`](#post-voice-clone) | API key or web token |
+| [`POST /voice/enhance`](#post-voice-enhance) | API key or web token |
+| [`GET /voice/enhance/estimate`](#get-voice-enhance-estimate) | API key or web token |
 | [`GET /voice/jobs/{jobId}`](#get-voice-jobs-jobid) | API key or web token |
 | [`GET /voice/results/{jobId}`](#get-voice-results-jobid) | API key or web token |
 | [`GET /voice/results/{jobId}/playback`](#get-voice-results-jobid-playback) | API key or web token |
@@ -103,13 +105,40 @@ With a web token, an optional `X-Account-Token: <Cognito ID token>` header saves
 | `422` | Sample missing, empty, or the wrong stored type |
 | `429` | IP or web-session limit reached |
 
+### POST /voice/enhance {#post-voice-enhance}
+
+Queues an [enhancement](./enhance) of an uploaded recording (#162). Same credentials and `X-Account-Token` handling as `POST /voice/clone`; no `voiceConsent`.
+
+| Body field | Type | Required | Notes |
+|---|---|---|---|
+| `audioFile` | string | yes | `fileName` from `request-upload` |
+| `durationSeconds` | number | yes | The recording's length in seconds; credits are reserved from it |
+| `mode` | string | no | `denoise` (default) |
+| `sampleRate` | number | no | `16000`, `22050`, `24000`, `44100` or `48000` (default) |
+| `outputFormat` | string | no | `wav` (default) |
+
+| Status | When |
+|---|---|
+| `202` | `{ jobId, status: "queued", estimatedTime, creditSeconds }` |
+| `400` | Invalid body, or a recording longer than the deployment enhances |
+| `401` | No valid credential, or an invalid `X-Account-Token` |
+| `402` | Web token, and the job's credits are more than those left (`code: "InsufficientCredits"`) |
+| `404` | Web token, and the recording belongs to another session |
+| `413` | Recording over `VOICE_SAMPLE_MAX_BYTES` |
+| `422` | Recording missing, empty, or the wrong stored type |
+| `429` | Web-session limit reached (shared with clones) |
+
+### GET /voice/enhance/estimate {#get-voice-enhance-estimate}
+
+`?mode=denoise&durationSeconds=93.4`: what an enhancement of a recording this long would take and cost, `{ mode, durationSeconds, estimatedSeconds, creditSeconds, creditRate, maxDurationSeconds, backend }`. [Details](./enhance#_2-check-the-estimate-optional). `400` for an unknown mode or a duration that isn't positive.
+
 ### GET /voice/jobs/:jobId {#get-voice-jobs-jobid}
 
 Reads a job's status. [Details](./clone-a-voice#_4-poll-the-job).
 
 | Status | When |
 |---|---|
-| `200` | The job: `jobId`, `status`, `progress`, `createdAt`, `downloadable`, and when finished `completedAt` with `downloadUrl` and `expiresAt` (or, [listen-only](./credits#listen-only), `playbackUrl` and `playbackExpiresAt`), or `error`. A web clone also has `credits` |
+| `200` | The job: `jobId`, `status`, `progress`, `createdAt`, `downloadable`, and when finished `completedAt` with `downloadUrl` and `expiresAt` (or, [listen-only](./credits#listen-only), `playbackUrl` and `playbackExpiresAt`), or `error`. A web clone also has `credits`. An [enhancement](./enhance#_4-poll-and-download) also has `kind: "enhance"`, `enhancement` and `originalPlaybackUrl` |
 | `401` | No valid credential, or an invalid `X-Account-Token` |
 | `404` | No such job, or (web token) another session's job |
 

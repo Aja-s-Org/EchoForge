@@ -1,0 +1,56 @@
+# Enhance a recording
+
+Voice enhancement (#162) cleans up a recording without cloning anything: upload it, start an enhancement job, poll it, and download the result. It uses the same upload, job, result and credit endpoints as a [clone](./clone-a-voice); only the start differs.
+
+The only mode so far is `denoise`: [DeepFilterNet3](https://github.com/Rikorose/DeepFilterNet) (MIT or Apache-2.0) removes background noise and keeps the voice. The result is a 16-bit WAV file, 48 kHz unless you ask for another rate, the same length as the recording. More modes are planned (#168, #169, #170).
+
+## 1. Upload the recording
+
+Ask for an upload with [`POST /voice/request-upload`](./reference#post-voice-request-upload) and post the file to the returned URL, exactly as for a clone's sample. The same formats (WAV, MP3, FLAC, OGG) and the same size limit (`VOICE_SAMPLE_MAX_BYTES`, 50 MB by default) apply. Uploads are deleted after about a day.
+
+## 2. Check the estimate (optional)
+
+```http
+GET /voice/enhance/estimate?mode=denoise&durationSeconds=93.4
+```
+
+```json
+{
+  "mode": "denoise",
+  "durationSeconds": 93.4,
+  "estimatedSeconds": 85,
+  "creditSeconds": 94,
+  "creditRate": 1,
+  "maxDurationSeconds": 3600,
+  "backend": "cpu"
+}
+```
+
+`estimatedSeconds` is how long the job should take once it starts. `creditSeconds` is how many seconds of audio it takes from the caller's [credits](./credits): the recording's length times `creditRate`, rounded up, at least one. `maxDurationSeconds` is the longest recording this deployment enhances. The endpoint reads no state, so the web app calls it as soon as it knows the file's length.
+
+## 3. Start the job
+
+```http
+POST /voice/enhance
+Content-Type: application/json
+
+{ "audioFile": "uploads/<session>/1733500000000-interview.wav", "mode": "denoise", "durationSeconds": 93.4 }
+```
+
+| Body field        | Type   | Required | Notes                                                                                                |
+| ----------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------- |
+| `audioFile`       | string | yes      | `fileName` from `request-upload`                                                                     |
+| `durationSeconds` | number | yes      | The recording's length in seconds. Credits are reserved from it                                      |
+| `mode`            | string | no       | `denoise` (the default)                                                                              |
+| `sampleRate`      | number | no       | Rate of the result: `16000`, `22050`, `24000`, `44100` or `48000` (the default, the model's own rate) |
+| `outputFormat`    | string | no       | `wav` (the default and only format)                                                                  |
+
+The answer is `202` with `{ jobId, status: "queued", estimatedTime, creditSeconds }`.
+
+Credits work as for a clone: `creditSeconds` is held when the job is accepted, settled to the recording's real length times the rate when it finishes, and returned in full if it fails. The worker measures the recording itself and fails the job, with nothing charged, if it is more than 5% and a second longer than `durationSeconds`. Enhancement jobs count towards the same per-tab limits as clones. No voice-consent attestation is needed: nothing is cloned.
+
+## 4. Poll and download
+
+Poll [`GET /voice/jobs/:jobId`](./reference#get-voice-jobs-jobid) as for a clone. An enhancement job's status also has `kind: "enhance"`, `enhancement` (`mode`, `durationSeconds`, `sampleRate`) and, while the upload is kept, `originalPlaybackUrl`: a short-lived listen-only link to the recording as uploaded, for a before/after comparison. Download the result with [`GET /voice/results/:jobId`](./reference#get-voice-results-jobid) or play it with its `/playback` link; anonymous visitors can only listen, as with clones.
+
+Enhancement jobs appear in a signed-in user's [history](./history) next to their clones, with `kind: "enhance"` and `enhancement` (`mode`, `durationSeconds`); `textLength` is `0` and `firstLine` empty.
