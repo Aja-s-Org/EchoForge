@@ -1,4 +1,4 @@
-# Admin and internal routes
+# Admin routes
 
 ## Who is an admin
 
@@ -22,6 +22,8 @@ In the code, `isAdmin(claims)` in `apps/backend-api/src/auth/admin-role.ts` is t
 ## Admin routes
 
 The `/voice/admin/*` routes are for operators. The `voice.monitor` routes below take an `sk_` service key or an admin's ID token; `/voice/admin/jobs` takes only an `sk_` service key. An `ek_` or `vc_` key, a normal or disabled account's ID token, or an admin's ID token on `/voice/admin/jobs`, gets `403`; a missing or invalid key or token, or a web session token, gets `401`.
+
+Nest applies the route middleware through the named wildcard `voice/admin/{*path}` (#157), so the authorization check covers every method under `/voice/admin`; the table below lists the supported endpoints.
 
 | Route                                                          | Permission      | Who                  | Returns                                                        |
 | -------------------------------------------------------------- | --------------- | -------------------- | -------------------------------------------------------------- |
@@ -50,7 +52,7 @@ Every admin response has the same envelope:
 }
 ```
 
-Cleanup routes return `message` (and `stats` for a run) instead of `metrics`; the job list returns `jobs`, `total`, `page` and `limit`. Errors return `{ "status": "error", "message" }` with a `500`.
+Cleanup routes return `message` (and `stats` for a run) instead of `metrics`; the job list returns `jobs`, `total`, `page` and `limit`. Unexpected AWS/internal errors return the sanitized `500` shape documented in the [API reference](./reference#error-response).
 
 These routes read every stored job. The web app loads them only when an admin opens the System tab and never polls them.
 

@@ -72,7 +72,7 @@ See [Clone-finished emails](/api/accounts#clone-finished-emails) (#120). A signe
 | `VOICE_NOTIFY_MAILER`      | `log`   | `ses` sends with Amazon SES, `log` only logs that an email would have gone out (no address, no body), `off` sends nothing. Terraform sets `ses` when `notify_sender_email` is set, else `off`. Tests use a fake mailer, so CI never sends email      |
 | `VOICE_NOTIFY_FROM`        | none    | The verified SES sender address. `ses` without it is treated as `off`. Terraform: `notify_sender_email`                                                                                                                                              |
 | `VOICE_NOTIFY_SITE_URL`    | none    | The site's public URL, e.g. `https://d111111abcdef8.cloudfront.net`; the email links to `<url>/#/history/<jobId>`. Emails are off without it. Terraform: `notify_site_url`, else `https://<web_custom_domain>`, else the deploy workflow's `web_url` |
-| `VOICE_NOTIFY_MIN_SECONDS` | `300`   | Only clones whose estimate (`estimatedTime`) is over this get an email. Terraform: `notify_min_seconds`                                                                                                                                              |
+| `VOICE_NOTIFY_MIN_SECONDS` | `300`   | Only clones whose estimate (`estimatedTime`) is over this get an email; about 423 Latin characters at the default CPU estimate. Terraform: `notify_min_seconds`                                                                                     |
 
 `JOB_FAILURE_CLEANUP` (below) decides how the email is triggered too: `stream` sends it from the jobs table stream, `inline` straight after the API's own write to `completed` or `failed`.
 
@@ -102,21 +102,21 @@ See [Clone-finished emails](/api/accounts#clone-finished-emails) (#120). A signe
 
 ## Time estimates and splitting
 
-The code defaults are the Chatterbox rates measured on AWS Graviton Fargate (#158); see [Performance](/performance/#aws-fargate-cpu-with-chatterbox). The GPU rates are still F5-TTS's. The `VOICE_CLONE_TRANSCRIBE_SECONDS` and `VOICE_GPU_TRANSCRIBE_SECONDS` allowances were for Whisper, which Chatterbox doesn't need, so since #121 the API no longer reads them, even if Terraform still sets them.
+The CPU defaults are the Chatterbox rates measured on AWS Graviton Fargate (#158); see [Performance](/performance/#aws-fargate-cpu-with-chatterbox). The GPU timing values are inherited estimates from an earlier benchmark and have not been measured with Chatterbox. At the 5,000-character text limit, the default CPU estimate is about 2,360 seconds, below AWS's 4,500-second GPU threshold; with GPU enabled, a valid clone is therefore routed to GPU only when warm. Chatterbox does not transcribe the reference, so the legacy transcription allowance variables below are ignored.
 
 | Variable                            | Default | Notes                                                                                                                                         |
 | ----------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `VOICE_CLONE_STARTUP_SECONDS`       | `110`   | Fixed cost to start a clone (Graviton, #112)                                                                                                  |
+| `VOICE_CLONE_STARTUP_SECONDS`       | `110`   | Fixed task/model startup and upload allowance in the current Chatterbox estimate (#158)                                                       |
 | `VOICE_CLONE_SECONDS_PER_CHAR`      | `0.45`  | Generation time per character (Chatterbox on Graviton, #158)                                                                                  |
-| `VOICE_CLONE_TRANSCRIBE_SECONDS`  | none    | Ignored since #121 (was the Whisper allowance)                                                                                                  |
+| `VOICE_CLONE_TRANSCRIBE_SECONDS`  | none    | Legacy transcription allowance; ignored since #121                                                                                              |
 | `VOICE_SPLIT_THRESHOLD_SECONDS`     | `1800`  | Clones expected to take longer are split                                                                                                      |
 | `VOICE_SPLIT_TARGET_SECONDS`        | `1200`  | Aim for parts of about this long                                                                                                              |
 | `VOICE_SPLIT_MAX_PARTS`             | `4`     | `1` turns splitting off                                                                                                                       |
 | `VOICE_SPLIT_ASSEMBLE_SECONDS`      | `30`    | Time to join the parts                                                                                                                        |
 | `VOICE_GPU_THRESHOLD_SECONDS`       | none    | Clones expected to take longer go to the GPU. Unset means no GPU routing. AWS Terraform default is `4500` when GPU is enabled.                |
-| `VOICE_GPU_STARTUP_SECONDS`         | `600`   | GPU cold-start estimate used for routing/ETA.                                                                                                 |
-| `VOICE_GPU_SECONDS_PER_CHAR`        | `0.05`  | GPU generation estimate per character.                                                                                                        |
-| `VOICE_GPU_TRANSCRIBE_SECONDS`    | none    | Ignored since #121 (was the Whisper allowance on the GPU)                                                                                       |
+| `VOICE_GPU_STARTUP_SECONDS`         | `600`   | Legacy GPU startup estimate used for routing/ETA; AWS Terraform uses `370`. Not measured with Chatterbox.                                     |
+| `VOICE_GPU_SECONDS_PER_CHAR`        | `0.05`  | Legacy GPU generation estimate; AWS Terraform uses `0.035`. Not measured with Chatterbox.                                                     |
+| `VOICE_GPU_TRANSCRIBE_SECONDS`    | none    | Legacy transcription allowance; ignored since #121                                                                                            |
 | `VOICE_GPU_MAX_CONCURRENT`          | `1`     | GPU clones running at once.                                                                                                                   |
 | `VOICE_GPU_SCALEUP_TIMEOUT_SECONDS` | unset   | Required for AWS GPU when enabled; set from a cold-start benchmark before enabling GPU. Pending/unclaimed tasks fall back after this timeout. |
 

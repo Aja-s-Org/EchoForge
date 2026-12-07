@@ -31,13 +31,13 @@ Only the keys listed in `ECHOFORGE_API_KEYS` are valid. That variable is a comma
 
 API-key clients are exempt from the [voice-consent attestation](./clone-a-voice#voice-consent) that web clones need: whoever holds the key is responsible for having the speaker's permission to clone their voice.
 
-Browser clients never hold an API key. They use a [web-session token](./web-sessions) instead, which works only on the four routes a browser needs. Admin, internal, metrics and `clone-with-upload` routes reject web tokens with `401`. The legacy `/voice/process` check needs no credential at all.
+Browser clients never hold an API key. They use a [web-session token](./web-sessions) on browser-safe voice routes. Admin and `clone-with-upload` routes reject web tokens with `401`. The legacy `/voice/process` check needs no credential at all.
 
 The direct storage upload and the signed download are plain cloud-storage URLs. Send no `Authorization` header to them.
 
 ## Errors
 
-Errors come back as JSON with a `message`.
+Errors come back as JSON with a `message`; the exact shape depends on the route and error type. The voice API's generic AWS/internal error response is documented in the [endpoint reference](./reference#error-response).
 
 | Status | Meaning                                                                                                      |
 | ------ | ------------------------------------------------------------------------------------------------------------ |
@@ -48,7 +48,7 @@ Errors come back as JSON with a `message`.
 | 413    | Sample larger than `VOICE_SAMPLE_MAX_BYTES`                                                                  |
 | 422    | Sample object missing, empty, or stored with an unsupported content type                                     |
 | 429    | A rate limit was hit. Includes `Retry-After`                                                                 |
-| 500    | Server or inference failure                                                                                  |
+| 500    | Server or inference failure. AWS SDK errors and errors containing an ARN are sanitized as `INTERNAL_ERROR`   |
 | 503    | Signing temporarily unavailable, or `/api/web/*` with no web-session signing key configured                  |
 
 ## Rate limits

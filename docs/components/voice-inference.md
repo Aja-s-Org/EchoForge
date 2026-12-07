@@ -69,9 +69,7 @@ deepfilternet/DeepFilterNet3/                    DeepFilterNet3 config.ini and c
 deepfilternet/LICENSE-MIT, LICENSE-APACHE        its licence texts
 ```
 
-The DeepFilterNet3 entries are pinned by URL and sha256 instead: the release zip from [`Rikorose/DeepFilterNet`](https://github.com/Rikorose/DeepFilterNet) at one commit, unpacked into the layout above, with the licence files from the same commit.
-
-`models.json` pins each of these to one commit of [`ResembleAI/chatterbox`](https://huggingface.co/ResembleAI/chatterbox) and names the bucket prefix, `models/v2` since #121 (`models/v1` holds the F5-TTS files, kept for rollback). To fill a bucket:
+`models.json` pins each Chatterbox file to one commit of [`ResembleAI/chatterbox`](https://huggingface.co/ResembleAI/chatterbox) and names the bucket prefix, `models/v2` since #121 (`models/v1` holds legacy model files for pre-Chatterbox releases and is kept only for rollback). The DeepFilterNet3 entries are pinned by URL and sha256 instead: the release zip from [`Rikorose/DeepFilterNet`](https://github.com/Rikorose/DeepFilterNet) at one commit, unpacked into the layout above, with the licence files from the same commit. To fill a bucket:
 
 ```bash
 MODEL_BUCKET=s3://BUCKET/models/v2 npx nx run voice-inference:stage-models
@@ -117,7 +115,7 @@ Every clone carries Resemble AI's [Perth](https://github.com/resemble-ai/Perth) 
 
 ## Chatterbox version
 
-`chatterbox.json` pins the Chatterbox source by version, commit SHA and archive SHA-256. Multilingual V3 is newer than the last PyPI release (0.1.7), so the pin is a commit of [`resemble-ai/chatterbox`](https://github.com/resemble-ai/chatterbox), whose `pyproject.toml` still says 0.1.7. The cached `fetch-chatterbox` and `build-chatterbox` Nx targets download that commit's source archive from GitHub, reject it if the checksum doesn't match, and build a wheel into `dist/third_party/chatterbox/wheel` for the Dockerfiles to install.
+`chatterbox.json` pins the Chatterbox source by version, commit SHA and archive SHA-256. Multilingual V3 is newer than the last PyPI release (0.1.7), so the pin is a commit of [`resemble-ai/chatterbox`](https://github.com/resemble-ai/chatterbox), whose `pyproject.toml` still says 0.1.7. The cached `fetch-chatterbox` and `build-chatterbox` Nx targets download that commit's source archive from GitHub, reject it if the checksum doesn't match, and build a wheel into `dist/third_party/chatterbox/wheel` for the Dockerfiles to install. Each image build then verifies that the installed Chatterbox module imports successfully before it can be pushed.
 
 The Dockerfiles install the wheel with `--no-deps`. Its declared dependencies pin an old `torch` and pull in `gradio` and the GPL-3.0 `pykakasi`, so `requirements.txt` lists what the worker needs instead: `torch`/`torchaudio` 2.6.0 from the PyTorch CPU or CUDA 12.6 index, and the rest pinned. All of it has wheels for x86_64 and arm64 except `antlr4-python3-runtime`, a pure-Python sdist that `omegaconf` needs.
 
