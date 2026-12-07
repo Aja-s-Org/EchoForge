@@ -51,12 +51,23 @@ jobs:
         with:
           terraform_version: ~1.17.0
           terraform_wrapper: false
+      # The bucket comes from Terraform's state, but the prefix from this
+      # checkout's models.json: `terraform output model_bucket_uri` still holds
+      # the prefix of the last apply, so a release that moves to a new prefix
+      # (#121: models/v2) would stage the old one and then point the workers
+      # at an empty prefix.
       - name: models bucket
         id: bucket
         run: |
           terraform init -input=false -no-color >/dev/null
-          uri="$(terraform output -raw model_bucket_uri)"
-          case "$uri" in s3://*/*) ;; *) echo "Unexpected model_bucket_uri: $uri" >&2; exit 1;; esac
+          bucket="$(terraform output -raw models_bucket_name)"
+          prefix="$(jq -r '.bucketPrefix' ../../apps/voice-inference/models.json)"
+          prefix="${prefix#/}"
+          prefix="${prefix%/}"
+          case "$bucket" in ''|*/*) echo "Unexpected models_bucket_name: $bucket" >&2; exit 1;; esac
+          case "$prefix" in ''|null|*..*) echo "Unexpected bucketPrefix: $prefix" >&2; exit 1;; esac
+          uri="s3://$bucket/$prefix"
+          echo "Staging into $uri"
           echo "uri=$uri" >> "$GITHUB_OUTPUT"
       - name: check marker
         id: marker
