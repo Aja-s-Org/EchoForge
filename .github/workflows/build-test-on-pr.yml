@@ -54,13 +54,20 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: gh pr merge --squash "$PR_URL"
+      # The App can merge but not comment, so the comment uses this workflow's
+      # GITHUB_TOKEN (pull-requests: write). Skip it if a rebase already posted it.
       - name: Comment on major updates
         if: ${{ steps.metadata.outputs.update-type == 'version-update:semver-major' }}
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
+          BODY: This is a major Dependabot update. It will not be merged automatically; please review and merge it manually.
         run: |
-          gh pr comment "$PR_URL" --body "This is a major Dependabot update. It will not be merged automatically; please review and merge it manually."
+          if gh pr view "$PR_URL" --json comments --jq '.comments[].body' | grep -qxF "$BODY"; then
+            echo "Already commented."
+          else
+            gh pr comment "$PR_URL" --body "$BODY"
+          fi
   lint-commits:
     if: ${{ vars.CI_ENABLED != 'false' && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
