@@ -35,7 +35,12 @@ class FakeRecipients implements NotifyRecipientLookup {
   readonly find = vi.fn(async (sub: string) => this.users.get(sub) ?? null);
 }
 
-const config: VoiceNotifyConfig = { minSeconds: 300, mailer: 'ses', from: 'x', siteUrl: SITE };
+/** An error shaped like the AWS SDK's service exceptions. */
+function awsError(name: string, httpStatusCode: number, message = name): Error {
+  return Object.assign(new Error(message), { name, $metadata: { httpStatusCode } });
+}
+
+const config: VoiceNotifyConfig ={ minSeconds: 300, mailer: 'ses', from: 'x', siteUrl: SITE };
 
 function setup(
   overrides: { config?: VoiceNotifyConfig; store?: JobStore; mode?: 'inline' | 'stream' } = {}
@@ -221,11 +226,62 @@ describe('CloneNotifier (#120)', () => {
 
     expect(await notifier.notify(id)).toEqual({ outcome: 'send-failed', retry: false });
     expect(mailer.sent).toHaveLength(0);
+    // The claim stays, so a replayed record does not try again.
+    expect((await store.get(id))?.notifiedAt).toBeInstanceOf(Date);
+    expect(await notifier.notify(id)).toEqual({ outcome: 'already-notified', retry: false });
+  });
+
+  it.each([
+    ['a timeout', new MailSendError('SES SendEmail failed: TimeoutError', false, true)],
+    ['an error that is not a MailSendError', new Error('unexpected')],
+  ])('keeps the claim and does not retry after %s: SES may have sent it', async (_label, error) => {
+    const { store, mailer, notifier } = setup();
+    const id = await finished(store, 'completed');
+    mailer.failWith = error;
+
+    expect(await notifier.notify(id)).toEqual({ outcome: 'send-unconfirmed', retry: false });
+    expect((await store.get(id))?.notifiedAt).toBeInstanceOf(Date);
+
+    // A redelivered record sends nothing: at most once.
+    mailer.failWith = undefined;
+    expect(await notifier.notify(id)).toEqual({ outcome: 'already-notified', retry: false });
+    expect(mailer.sent).toHaveLength(0);
+  });
+
+  it.each([
+    ['AccessDeniedException', 400],
+    ['ResourceNotFoundException', 400],
+    ['InvalidParameterException', 400],
+  ])('does not retry a permanent Cognito error (%s)', async (name, status) => {
+    const { store, recipients, notifier } = setup();
+    recipients.find.mockRejectedValueOnce(awsError(name, status, 'details about owner@example.test'));
+    const id = await finished(store, 'completed');
+    const log = vi
+      .spyOn((notifier as unknown as { logger: { error: (text: string) => void } }).logger, 'error')
+      .mockImplementation(() => undefined);
+
+    expect(await notifier.notify(id)).toEqual({ outcome: 'lookup-failed', retry: false });
+    expect((await store.get(id))?.notifiedAt).toBeUndefined();
+    // Only the error's name is logged, never Cognito's message.
+    expect(String(log.mock.calls[0]?.[0])).toContain(name);
+    expect(String(log.mock.calls[0]?.[0])).not.toContain('owner@example.test');
+  });
+
+  it('does not retry a permanent claim error', async () => {
+    const store = new InMemoryJobStore();
+    vi.spyOn(store, 'claimNotification').mockRejectedValueOnce(
+      awsError('AccessDeniedException', 400)
+    );
+    const { mailer, notifier } = setup({ store });
+    const id = await finished(store, 'completed');
+
+    expect(await notifier.notify(id)).toEqual({ outcome: 'claim-failed', retry: false });
+    expect(mailer.sent).toHaveLength(0);
   });
 
   it('asks for a retry when Cognito cannot be reached, without claiming', async () => {
     const { store, recipients, notifier } = setup();
-    recipients.find.mockRejectedValueOnce(new Error('TooManyRequestsException'));
+    recipients.find.mockRejectedValueOnce(awsError('TooManyRequestsException', 429));
     const id = await finished(store, 'completed');
 
     expect(await notifier.notify(id)).toEqual({ outcome: 'lookup-failed', retry: true });
@@ -234,7 +290,9 @@ describe('CloneNotifier (#120)', () => {
 
   it('asks for a retry when the claim cannot be written', async () => {
     const store = new InMemoryJobStore();
-    vi.spyOn(store, 'claimNotification').mockRejectedValueOnce(new Error('throttled'));
+    vi.spyOn(store, 'claimNotification').mockRejectedValueOnce(
+      awsError('ThrottlingException', 400)
+    );
     const { mailer, notifier } = setup({ store });
     const id = await finished(store, 'completed');
 
