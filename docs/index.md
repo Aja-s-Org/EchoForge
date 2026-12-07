@@ -20,6 +20,10 @@ hero:
       link: https://github.com/Aja-s-Org/EchoForge
 
 features:
+  - title: Chatterbox voices
+    details: Create speech in 22 languages without transcribing the reference, with expressiveness and pacing controls. Japanese is not offered.
+    link: /guide/overview
+    linkText: Explore the voice model
   - title: Background jobs
     details: The API queues each clone and returns at once. Poll for one progress value from 0 to 100, even for long scripts that run in parts.
     link: /api/clone-a-voice
