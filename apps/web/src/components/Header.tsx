@@ -43,10 +43,16 @@ function focusEnd(menu: HTMLElement | null, where: 'first' | 'last') {
  * that opens History, Settings, Admin (admins only) and Log out. Follows the
  * WAI-ARIA menu button pattern, built on React state and refs.
  */
-function UserMenu({ session }: { session: AccountSession }) {
+function UserMenu({
+  session,
+  onLogOut,
+}: {
+  session: AccountSession;
+  /** Called just before logging out, while the menu still has focus. */
+  onLogOut: () => void;
+}) {
   const { accounts } = useServices();
   const [open, setOpen] = useState(false);
-  const [leaving, setLeaving] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -136,14 +142,13 @@ function UserMenu({ session }: { session: AccountSession }) {
     if (open && next && !wrapRef.current?.contains(next)) setOpen(false);
   };
 
+  // accounts.logOut() forgets the session before its first await, so this
+  // menu unmounts at once; only the navigation waits for the revocation.
   const logOut = async () => {
-    if (leaving) return;
-    setLeaving(true);
+    onLogOut();
     try {
       await accounts.logOut();
     } finally {
-      setLeaving(false);
-      setOpen(false);
       navigate('#/');
     }
   };
@@ -216,8 +221,6 @@ function UserMenu({ session }: { session: AccountSession }) {
             tabIndex={-1}
             type="button"
             className="user-menu-item"
-            // aria-disabled rather than disabled keeps it focusable in the menu.
-            aria-disabled={leaving || undefined}
             onClick={logOut}
           >
             Log out
@@ -235,6 +238,15 @@ function AccountMenu() {
     accounts.subscribe,
     accounts.getSnapshot
   );
+  const logInRef = useRef<HTMLAnchorElement>(null);
+  /** Set by Log out, so focus lands on "Log in" rather than the page body. */
+  const focusLogIn = useRef(false);
+
+  useEffect(() => {
+    if (session || !focusLogIn.current) return;
+    focusLogIn.current = false;
+    logInRef.current?.focus();
+  }, [session]);
 
   if (!session) {
     return (
@@ -242,7 +254,11 @@ function AccountMenu() {
         <a href={SETTINGS_HREF} className="btn btn-ghost">
           Settings
         </a>
-        <a href={accountHref('log-in')} className="btn btn-ghost">
+        <a
+          ref={logInRef}
+          href={accountHref('log-in')}
+          className="btn btn-ghost"
+        >
           Log in
         </a>
         <a href={accountHref('sign-up')} className="btn btn-outline">
@@ -254,7 +270,12 @@ function AccountMenu() {
 
   return (
     <nav className="account-menu" aria-label="Account">
-      <UserMenu session={session} />
+      <UserMenu
+        session={session}
+        onLogOut={() => {
+          focusLogIn.current = true;
+        }}
+      />
     </nav>
   );
 }

@@ -1,5 +1,4 @@
 import {
-  act,
   fireEvent,
   render,
   screen,
@@ -213,30 +212,31 @@ describe('header account menu (#141)', () => {
     expect(window.location.hash).toBe('#/settings');
   });
 
-  it('logs out: disabled while leaving, then home and the logged-out links', async () => {
+  it('logs out: home, the logged-out links, and focus on "Log in"', async () => {
     const { accounts, user } = setup();
     window.location.hash = '#/history';
-    let finish = () => undefined as void;
-    const logOut = vi
-      .spyOn(accounts, 'logOut')
-      .mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
+    // The real logOut, which forgets the session before revoking it.
+    const logOut = vi.spyOn(accounts, 'logOut');
 
     await user.click(menuButton());
-    const item = screen.getByRole('menuitem', { name: 'Log out' });
-    await user.click(item);
+    await user.click(screen.getByRole('menuitem', { name: 'Log out' }));
     expect(logOut).toHaveBeenCalledTimes(1);
-    expect(item.getAttribute('aria-disabled')).toBe('true');
-    await user.click(item);
-    expect(logOut).toHaveBeenCalledTimes(1);
-
-    logOut.mockRestore();
-    await act(async () => {
-      await accounts.logOut();
-      finish();
-    });
+    expect(accounts.getSnapshot()).toBeUndefined();
     await waitFor(() => expect(window.location.hash).toBe('#/'));
-    expect(screen.getByRole('link', { name: 'Log in' })).toBeTruthy();
     expect(menu()).toBeNull();
+    const logIn = screen.getByRole('link', { name: 'Log in' });
+    expect(document.activeElement).toBe(logIn);
+  });
+
+  it('logs out from the keyboard and focuses "Log in"', async () => {
+    const { user } = setup();
+    window.location.hash = '#/history';
+    menuButton().focus();
+    await user.keyboard('{ArrowUp}{Enter}');
+    await waitFor(() => expect(window.location.hash).toBe('#/'));
+    expect(document.activeElement).toBe(
+      screen.getByRole('link', { name: 'Log in' })
+    );
   });
 
   it('keeps the logged-out links unchanged', () => {
