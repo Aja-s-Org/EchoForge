@@ -5,11 +5,14 @@ name: Deploy (AWS)
 # a vX.Y.Z[-alpha.N] tag as the echoforge-bot App; that tag push starts this
 # workflow, which:
 #   1. builds and pushes the backend-api, voice-inference and voice-inference-gpu
-#      images to ECR, tagged with the release (skipped for a tag already in ECR:
-#      the repositories are immutable);
+#      images to ECR, tagged inputs-<hash of what goes into the image> and with
+#      the release (#143). An image whose inputs-<hash> tag is already in ECR
+#      is not rebuilt: it only gets the release tag added, and Terraform keeps
+#      its image URI, so its task definition or Lambda doesn't change;
 #   2. builds the web app (dist/apps/web) for the S3 upload after apply;
 #   3. stages model files when models.json points at a new bucket prefix;
-#   4. runs terraform plan and apply in infrastructure/aws with the image tags,
+#   4. runs terraform plan and apply in infrastructure/aws with each image's
+#      inputs-<hash> tag,
 #      then syncs the web build to S3 and invalidates CloudFront (#79).
 # Any failure stops before apply, so the previous release keeps running.
 #
@@ -22,8 +25,10 @@ name: Deploy (AWS)
 # (terraform output -raw deploy_role_arn).
 #
 # Roll back: Actions > Deploy (AWS) > Run workflow, and pick the older release
-# tag under "Use workflow from". Its images already exist, so only its
-# Terraform is applied and its web build uploaded.
+# tag under "Use workflow from". The hashes are computed from that tag's
+# checkout, so they name the images it deployed; those are reused if ECR still
+# has them (the lifecycle policy keeps the newest few per repository) and
+# rebuilt from that checkout otherwise. See docs/deploy/aws/release.md.
 on:
   push:
     tags:
@@ -58,6 +63,10 @@ jobs:
     timeout-minutes: 5
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      # {"include":[{image, dockerfile, build, platforms, tag}]} for the images
+      # matrix, and {"<image>": "inputs-<hash>"} for Terraform.
+      images: ${{ steps.inputs.outputs.images }}
+      image_tags: ${{ steps.inputs.outputs.image_tags }}
     steps:
       - name: release tag
         id: tag
@@ -69,6 +78,22 @@ jobs:
           esac
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Deploying $TAG" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .github/workflows/.node-version
+      # Content-hash tags (#143). The images, their build commands and the
+      # files hashed for each are listed in scripts/image-inputs.mjs.
+      - name: image inputs
+        id: inputs
+        run: |
+          images="$(node scripts/image-inputs.mjs matrix)"
+          tags="$(node scripts/image-inputs.mjs tags)"
+          echo "images=$images" >> "$GITHUB_OUTPUT"
+          echo "image_tags=$tags" >> "$GITHUB_OUTPUT"
+          printf '%s' "$tags" | jq -r 'to_entries[] | "- \(.key): \(.value)"' >> "$GITHUB_STEP_SUMMARY"
 
   images:
     needs: release
@@ -76,25 +101,14 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: true
-      matrix:
-        include:
-          - image: backend-api
-            dockerfile: apps/backend-api/Dockerfile.lambda
-            build: npx nx run-many -t build -p backend-api storage-utils --skip-nx-cache
-            # The API Lambda runs on Graviton (lambda.tf). Lambda needs a
-            # single-architecture image, so this builds arm64 only.
-            platforms: linux/arm64
-          - image: voice-inference
-            dockerfile: apps/voice-inference/Dockerfile
-            build: npx nx run voice-inference:build-f5-tts --skip-nx-cache
-            # Fargate runs the CPU task on x86 or Graviton (voice_cpu_architecture).
-            platforms: linux/amd64,linux/arm64
-          - image: voice-inference-gpu
-            dockerfile: apps/voice-inference/Dockerfile.gpu
-            build: npx nx run voice-inference:build-f5-tts --skip-nx-cache
-            platforms: linux/amd64
+      # backend-api (arm64 only: the API Lambda runs on Graviton),
+      # voice-inference (amd64 and arm64: voice_cpu_architecture) and
+      # voice-inference-gpu (amd64); see scripts/image-inputs.mjs.
+      matrix: ${{ fromJSON(needs.release.outputs.images) }}
     env:
-      TAG: ${{ needs.release.outputs.tag }}
+      # inputs-<hash>: what Terraform deploys.
+      TAG: ${{ matrix.tag }}
+      RELEASE_TAG: ${{ needs.release.outputs.tag }}
       REPOSITORY: echoforge/${{ matrix.image }}
     steps:
       - uses: aws-actions/configure-aws-credentials@v6
@@ -102,15 +116,41 @@ jobs:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
           role-session-name: deploy-images-${{ github.run_id }}
+      # Same inputs, same image: skip everything below, including npm ci.
       - name: already pushed?
         id: exists
         run: |
           if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids imageTag="$TAG" >/dev/null 2>&1; then
-            echo "$REPOSITORY:$TAG is already in ECR; skipping the build" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "$REPOSITORY:$TAG is already in ECR; reusing it for $RELEASE_TAG" | tee -a "$GITHUB_STEP_SUMMARY"
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
+            echo "$REPOSITORY:$TAG is new; building it" | tee -a "$GITHUB_STEP_SUMMARY"
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
+      # Add the release tag to the reused image, so ECR shows which releases
+      # shipped it. PutImage with the exact manifest bytes and digest only adds
+      # a tag; nothing is pushed or rebuilt, and immutable repositories allow
+      # new tags. Terraform doesn't use this tag, so a failure here is only a
+      # warning.
+      - name: add the release tag
+        if: steps.exists.outputs.exists == 'true'
+        continue-on-error: true
+        run: |
+          if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids imageTag="$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "$REPOSITORY:$RELEASE_TAG already exists"
+            exit 0
+          fi
+          image="$(aws ecr batch-get-image --repository-name "$REPOSITORY" --image-ids imageTag="$TAG" \
+            --accepted-media-types application/vnd.docker.distribution.manifest.v2+json \
+              application/vnd.docker.distribution.manifest.list.v2+json \
+              application/vnd.oci.image.manifest.v1+json application/vnd.oci.image.index.v1+json \
+            --query 'images[0]' --output json)"
+          printf '%s' "$image" | jq -j '.imageManifest' > "$RUNNER_TEMP/manifest.json"
+          aws ecr put-image --repository-name "$REPOSITORY" --image-tag "$RELEASE_TAG" \
+            --image-manifest "file://$RUNNER_TEMP/manifest.json" \
+            --image-manifest-media-type "$(printf '%s' "$image" | jq -r '.imageManifestMediaType')" \
+            --image-digest "$(printf '%s' "$image" | jq -r '.imageId.imageDigest')" >/dev/null
+          echo "Tagged $REPOSITORY:$TAG as $RELEASE_TAG"
       - uses: actions/checkout@v7
         if: steps.exists.outputs.exists != 'true'
         with:
@@ -172,7 +212,9 @@ jobs:
           platforms: ${{ matrix.platforms }}
           push: true
           provenance: false
-          tags: ${{ steps.ecr.outputs.registry }}/${{ env.REPOSITORY }}:${{ env.TAG }}
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/${{ env.REPOSITORY }}:${{ env.TAG }}
+            ${{ steps.ecr.outputs.registry }}/${{ env.REPOSITORY }}:${{ env.RELEASE_TAG }}
           cache-from: ${{ steps.previous.outputs.ref && format('type=registry,ref={0}', steps.previous.outputs.ref) || '' }}
           cache-to: type=inline
 
@@ -281,10 +323,12 @@ jobs:
           done
           echo "TF_VAR_admin_emails=$list" >> "$GITHUB_ENV"
           echo "Admin bootstrap: $(printf '%s' "$list" | jq length) email(s)"
+      # Each image's inputs-<hash> tag (#143): an unchanged image keeps its URI.
       - name: terraform plan
         env:
-          TF_VAR_voice_inference_image_tag: ${{ env.TAG }}
-          TF_VAR_backend_api_image_tag: ${{ env.TAG }}
+          TF_VAR_voice_inference_image_tag: ${{ fromJSON(needs.release.outputs.image_tags)['voice-inference'] }}
+          TF_VAR_voice_inference_gpu_image_tag: ${{ fromJSON(needs.release.outputs.image_tags)['voice-inference-gpu'] }}
+          TF_VAR_backend_api_image_tag: ${{ fromJSON(needs.release.outputs.image_tags)['backend-api'] }}
         run: |
           terraform plan -no-color -out=tfplan > plan.txt 2>&1 || { cat plan.txt; exit 1; }
           summary="$(grep -E '^(Plan:|No changes)' plan.txt || true)"
@@ -298,8 +342,8 @@ jobs:
       - name: refuse destroys
         if: ${{ !inputs.allow_destroy }}
         run: |
-          # Task definitions can't be edited, so every new image replaces one
-          # with a new revision; that isn't a destroy worth stopping for. The
+          # Task definitions can't be edited, so every changed image replaces
+          # one with a new revision; that isn't a destroy worth stopping for. The
           # optional index covers count resources such as voice_inference_gpu[0].
           destroys="$(grep -E 'will be destroyed|must be replaced' plan.txt \
             | grep -vE '# aws_ecs_task_definition\.[A-Za-z0-9_]+(\[[0-9]+\])? must be replaced' || true)"
