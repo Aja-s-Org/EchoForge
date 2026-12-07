@@ -1,6 +1,6 @@
 # AWS clone-finished emails
 
-When a signed-in user's clone is estimated to take over 5 minutes (about 420 Latin characters at the default time model), the API emails them at most once when it completes or fails, with a link to the clone in their history ([API › Clone-finished emails](/api/accounts#clone-finished-emails), #120). The emails go out through Amazon SES. `infrastructure/aws/notify.tf` holds the SES and IAM parts; they are off until you set a sender.
+When a signed-in user's clone is estimated to take over 5 minutes (about 423 Latin characters at the default time model), the API emails them at most once when it completes or fails, with a link to the clone in their history ([API › Clone-finished emails](/api/accounts#clone-finished-emails), #120). The emails go out through Amazon SES. `infrastructure/aws/notify.tf` holds the SES and IAM parts; they are off until you set a sender.
 
 ## Cost
 

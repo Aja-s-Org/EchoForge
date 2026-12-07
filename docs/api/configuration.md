@@ -72,7 +72,7 @@ See [Clone-finished emails](/api/accounts#clone-finished-emails) (#120). A signe
 | `VOICE_NOTIFY_MAILER`      | `log`   | `ses` sends with Amazon SES, `log` only logs that an email would have gone out (no address, no body), `off` sends nothing. Terraform sets `ses` when `notify_sender_email` is set, else `off`. Tests use a fake mailer, so CI never sends email      |
 | `VOICE_NOTIFY_FROM`        | none    | The verified SES sender address. `ses` without it is treated as `off`. Terraform: `notify_sender_email`                                                                                                                                              |
 | `VOICE_NOTIFY_SITE_URL`    | none    | The site's public URL, e.g. `https://d111111abcdef8.cloudfront.net`; the email links to `<url>/#/history/<jobId>`. Emails are off without it. Terraform: `notify_site_url`, else `https://<web_custom_domain>`, else the deploy workflow's `web_url` |
-| `VOICE_NOTIFY_MIN_SECONDS` | `300`   | Only clones whose estimate (`estimatedTime`) is over this get an email; about 420 Latin characters at the default CPU estimate. Terraform: `notify_min_seconds`                                                                                     |
+| `VOICE_NOTIFY_MIN_SECONDS` | `300`   | Only clones whose estimate (`estimatedTime`) is over this get an email; about 423 Latin characters at the default CPU estimate. Terraform: `notify_min_seconds`                                                                                     |
 
 `JOB_FAILURE_CLEANUP` (below) decides how the email is triggered too: `stream` sends it from the jobs table stream, `inline` straight after the API's own write to `completed` or `failed`.
 
