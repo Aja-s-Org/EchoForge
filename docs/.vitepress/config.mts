@@ -67,6 +67,7 @@ export default defineConfig({
           items: [
             { text: 'Introduction', link: '/api/' },
             { text: 'Clone a voice', link: '/api/clone-a-voice' },
+            { text: 'Enhance a recording', link: '/api/enhance' },
             { text: 'Web sessions', link: '/api/web-sessions' },
             { text: 'Accounts', link: '/api/accounts' },
             { text: 'Clone history', link: '/api/history' },
@@ -122,7 +123,10 @@ export default defineConfig({
       '/performance/': [
         {
           text: 'Performance',
-          items: [{ text: 'Current measurements', link: '/performance/' }],
+          items: [
+            { text: 'Current measurements', link: '/performance/' },
+            { text: 'Voice enhancement', link: '/performance/enhancement' },
+          ],
         },
       ],
       '/contributing/': [
