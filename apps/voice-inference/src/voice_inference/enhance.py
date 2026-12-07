@@ -214,11 +214,39 @@ def enhance_audio(
 
     ``max_duration_seconds`` refuses a longer recording before any work is done.
     """
+    return _enhance_mono(
+        [to_mono(audio)],
+        sample_rate,
+        denoiser,
+        output_sample_rate=output_sample_rate,
+        chunking=chunking,
+        progress=progress,
+        resampler=resampler,
+        max_duration_seconds=max_duration_seconds,
+    )
+
+
+def _enhance_mono(
+    owned: list[np.ndarray],
+    sample_rate: int,
+    denoiser: Denoiser,
+    *,
+    output_sample_rate: int | None,
+    chunking: ChunkSettings,
+    progress: ProgressCallback | None,
+    resampler: Callable[[np.ndarray, int, int], np.ndarray],
+    max_duration_seconds: float | None,
+) -> EnhanceResult:
+    """``enhance_audio`` on mono audio handed over in ``owned``.
+
+    The array is taken out of the list, so once it has been resampled to the
+    model's rate nothing keeps the decoded recording alive.
+    """
+    mono = owned.pop()
     if sample_rate <= 0:
         raise ValueError("sample_rate must be positive")
     if output_sample_rate is not None and output_sample_rate not in OUTPUT_SAMPLE_RATES:
         raise ValueError(f"Unsupported output sample rate: {output_sample_rate}")
-    mono = to_mono(audio)
     if mono.size == 0:
         raise ValueError("The recording has no audio")
     seconds = len(mono) / sample_rate
@@ -238,21 +266,30 @@ def enhance_audio(
     return EnhanceResult(audio=out, sample_rate=out_rate, input_duration_ms=duration_ms)
 
 
-def read_audio(path: Path) -> tuple[np.ndarray, int]:
-    """Decode a recording to float32 samples: soundfile, then librosa (FFmpeg) as fallback."""
+def read_audio(path: Path, max_duration_seconds: float | None = None) -> tuple[np.ndarray, int]:
+    """Decode a recording to mono float32 samples: soundfile, then librosa (FFmpeg) as fallback.
+
+    Multi-channel audio is mixed down as it is decoded, so only one channel's
+    worth of samples stays in memory. When soundfile cannot read the file (so
+    its length could not be checked from a header), librosa decodes at most
+    ``max_duration_seconds`` plus a second: enough for ``enhance_audio`` to see
+    that the recording is too long without decoding all of it.
+    """
     import soundfile as sf
 
     try:
         audio, rate = sf.read(str(path), dtype="float32", always_2d=False)
-        return np.asarray(audio, dtype=np.float32), int(rate)
     except Exception:
         logger.info("soundfile could not decode %s; trying librosa", path.suffix or "the file")
+    else:
+        mono = to_mono(audio)
+        del audio
+        return mono, int(rate)
     import librosa
 
-    audio, rate = librosa.load(str(path), sr=None, mono=False)
-    audio = np.asarray(audio, dtype=np.float32)
-    # librosa returns (channels, samples); soundfile's layout is (samples, channels).
-    return (audio.T if audio.ndim > 1 else audio), int(rate)
+    duration = None if max_duration_seconds is None else max_duration_seconds + 1.0
+    audio, rate = librosa.load(str(path), sr=None, mono=True, duration=duration)
+    return np.asarray(audio, dtype=np.float32), int(rate)
 
 
 def audio_seconds(path: Path) -> float | None:
@@ -283,16 +320,62 @@ def enhance_file(
         seconds = audio_seconds(input_path)
         if seconds is not None and seconds > max_duration_seconds:
             raise RecordingTooLongError(seconds, max_duration_seconds)
-    audio, rate = read_audio(input_path)
-    return enhance_audio(
-        audio,
+    # read_audio mixes down to mono, so the multi-channel decode is already
+    # gone; handing the mono array over in a list (and dropping this name)
+    # lets it be freed once it has been resampled for the model.
+    mono, rate = read_audio(input_path, max_duration_seconds)
+    owned = [mono]
+    del mono
+    return _enhance_mono(
+        owned,
         rate,
         denoiser,
         output_sample_rate=output_sample_rate,
         chunking=chunking,
         progress=progress,
+        resampler=resample,
         max_duration_seconds=max_duration_seconds,
     )
+
+
+def init_deepfilternet(model_dir: Path, *, load_checkpoint: bool = True) -> tuple[Any, Any]:
+    """DeepFilterNet's ``init_df`` for ``model_dir``: the model and its DF state.
+
+    ``log_level="NONE"`` matters: at any other level DeepFilterNet's
+    ``init_logger`` logs the git commit it runs from by calling ``git``, and
+    the worker image has no git, so loading would fail with FileNotFoundError.
+    With ``load_checkpoint=False`` the model is built from ``config.ini`` with
+    random weights, which ``check_deepfilternet_init`` uses to exercise this
+    path without the staged model.
+    """
+    from df.enhance import init_df
+
+    model, state, _ = init_df(
+        str(model_dir),
+        post_filter=False,
+        log_level="NONE",
+        log_file=None,
+        config_allow_defaults=True,
+        epoch="best" if load_checkpoint else "none",
+    )
+    return model, state
+
+
+def check_deepfilternet_init() -> None:
+    """Initialise DeepFilterNet as the worker does, without the staged model.
+
+    The image build runs this with ``git`` off the PATH, so a change that makes
+    loading shell out again fails the build rather than every enhance job.
+    """
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as model_dir:
+        # An empty config.ini means DeepFilterNet's default settings; no
+        # checkpoint is loaded.
+        (Path(model_dir) / "config.ini").touch()
+        model, _ = init_deepfilternet(Path(model_dir), load_checkpoint=False)
+    if model is None:
+        raise RuntimeError("DeepFilterNet did not initialise")
 
 
 class DeepFilterNetDenoiser:
@@ -333,16 +416,9 @@ class DeepFilterNetDenoiser:
             torch.set_num_threads(self._threads)
         # DeepFilterNet picks its device itself: CUDA when one is visible (the
         # GPU task), otherwise the CPU.
-        from df.enhance import enhance, init_df
+        from df.enhance import enhance
 
-        model, state, _ = init_df(
-            str(self._model_dir),
-            post_filter=False,
-            log_level="WARNING",
-            log_file=None,
-            config_allow_defaults=True,
-            epoch="best",
-        )
+        model, state = init_deepfilternet(self._model_dir)
         model.eval()
         self._model, self._state, self._enhance = model, state, enhance
         logger.info("DeepFilterNet3 loaded from %s", self._model_dir)

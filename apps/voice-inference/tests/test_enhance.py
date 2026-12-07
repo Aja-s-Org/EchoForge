@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import io
+import subprocess
+import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -163,6 +166,89 @@ class TestDeepFilterNetDenoiser:
             (tmp_path / relative).write_bytes(b"x")
         with pytest.raises(ValueError, match="VOICE_DEVICE"):
             DeepFilterNetDenoiser(tmp_path, device="tpu").load()
+
+    def test_initialises_without_git_on_the_path(self, tmp_path: Path) -> None:
+        # DeepFilterNet's logger runs `git` at most log levels; the worker
+        # image has no git. Run the loader in a fresh interpreter (the logger
+        # only initialises once per process) with an empty PATH.
+        pytest.importorskip("df.enhance", exc_type=ImportError)
+        empty = tmp_path / "bin"
+        empty.mkdir()
+        src = Path(enh.__file__).resolve().parents[1]
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-W",
+                "ignore",
+                "-c",
+                "from voice_inference.enhance import check_deepfilternet_init; check_deepfilternet_init()",
+            ],
+            env={"PATH": str(empty), "PYTHONPATH": str(src), "HOME": str(tmp_path)},
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert result.returncode == 0, result.stderr
+
+    def test_asks_deepfilternet_for_no_logging(self, monkeypatch, tmp_path: Path) -> None:
+        # The same guard where DeepFilterNet is not installed: any log level
+        # but NONE makes init_df call git.
+        calls: list[dict[str, Any]] = []
+        fake_enhance = types.ModuleType("df.enhance")
+
+        def init_df(model_dir: str, **kwargs: Any) -> tuple[Any, Any, str]:
+            calls.append({"model_dir": model_dir, **kwargs})
+            return object(), object(), ""
+
+        fake_enhance.init_df = init_df  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "df", types.ModuleType("df"))
+        monkeypatch.setitem(sys.modules, "df.enhance", fake_enhance)
+
+        enh.init_deepfilternet(tmp_path)
+        enh.check_deepfilternet_init()
+
+        assert [c["log_level"] for c in calls] == ["NONE", "NONE"]
+        assert [c["epoch"] for c in calls] == ["best", "none"]
+        assert calls[0]["model_dir"] == str(tmp_path)
+
+
+class TestEnhanceFile:
+    def test_decodes_multichannel_audio_to_mono(self, tmp_path: Path) -> None:
+        path = tmp_path / "stereo.wav"
+        path.write_bytes(wav(tone(1.0, channels=2)))
+        audio, rate = enh.read_audio(path)
+        assert audio.ndim == 1 and rate == RATE and len(audio) == RATE
+
+        denoiser = FakeDenoiser()
+        denoiser.load()
+        result = enh.enhance_file(path, denoiser)
+        assert result.audio.ndim == 1 and result.input_duration_ms == 1000
+
+    def test_the_fallback_decoder_stops_after_the_limit(self, tmp_path: Path, monkeypatch) -> None:
+        # When soundfile cannot read the header, librosa decodes only a second
+        # past the limit, which is enough to refuse the recording. librosa
+        # is only in the worker image, so it is faked here.
+        librosa = types.ModuleType("librosa")
+        monkeypatch.setitem(sys.modules, "librosa", librosa)
+
+        def unreadable(*_: Any, **__: Any) -> None:
+            raise RuntimeError("unknown format")
+
+        loads: list[dict[str, Any]] = []
+
+        def fake_load(path: str, **kwargs: Any) -> tuple[np.ndarray, int]:
+            loads.append(kwargs)
+            return tone(kwargs["duration"] or 60.0), RATE
+
+        monkeypatch.setattr(sf, "read", unreadable)
+        monkeypatch.setattr(sf, "info", unreadable)
+        librosa.load = fake_load  # type: ignore[attr-defined]
+        path = tmp_path / "long.webm"
+        path.write_bytes(b"not audio")
+
+        with pytest.raises(RecordingTooLongError):
+            enh.enhance_file(path, FakeDenoiser(), max_duration_seconds=5.0)
+        assert loads == [{"sr": None, "mono": True, "duration": 6.0}]
 
 
 def enhance_job(store: FakeStore, **enhancement: Any) -> dict[str, Any]:
