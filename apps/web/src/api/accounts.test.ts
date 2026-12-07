@@ -6,6 +6,7 @@ import {
   LoginEndedError,
   LoginRenewalFailedError,
 } from './errors';
+import { RETURN_TO_KEY } from '../state/useRoute';
 
 const NOW = Date.parse('2026-12-06T12:00:00.000Z');
 
@@ -211,6 +212,14 @@ describe('AccountService', () => {
     await accounts.logOut();
     expect(accounts.getSnapshot()).toBeUndefined();
     expect(window.localStorage.getItem(ACCOUNT_KEY)).toBeNull();
+  });
+
+  it('forgets a page kept for after logging in when logging out (#120)', async () => {
+    stored(NOW + 3_600_000);
+    window.sessionStorage.setItem(RETURN_TO_KEY, `#/history/${'a'.repeat(32)}`);
+    const accounts = new AccountService({ fetch: vi.fn(async () => json(204)) });
+    await accounts.logOut();
+    expect(window.sessionStorage.getItem(RETURN_TO_KEY)).toBeNull();
   });
 
   it('follows logins and logouts made in other tabs', () => {
