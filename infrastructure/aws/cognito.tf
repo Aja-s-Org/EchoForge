@@ -3,7 +3,8 @@
 # The Lite tier is free up to 10,000 monthly active users, and the pool is
 # billed per active user only, so it adds no always-on cost. Emails (sign-up
 # codes and password resets) use Cognito's built-in sender, which allows about
-# 50 messages a day; moving to SES is a later issue.
+# 50 messages a day. The "clone finished" emails (#120, notify.tf) use SES;
+# moving these onto the same SES identity is a later issue.
 #
 # The browser never calls Cognito directly. The app client has a secret, so
 # Cognito refuses SignUp, InitiateAuth, ForgotPassword and the other public
@@ -83,6 +84,23 @@ resource "aws_cognito_user_pool" "accounts" {
     }
   }
 
+  # "Email me when long clones finish" (#120): `on` or `off`, set from the
+  # settings page; no value means on. Added the same way as custom:theme,
+  # with AddCustomAttributes, in place. The same rule applies: never change
+  # or remove this block once it is applied.
+  schema {
+    name                     = "notify_long"
+    attribute_data_type      = "String"
+    mutable                  = true
+    developer_only_attribute = false
+    required                 = false
+
+    string_attribute_constraints {
+      min_length = 1
+      max_length = 8
+    }
+  }
+
   # Admin bootstrap (#117, admin.tf): adds accounts listed in admin_emails to
   # the admin group when they confirm. lambda_config is updated in place
   # (UpdateUserPool), so adding or changing it never replaces the pool.
@@ -126,9 +144,10 @@ resource "aws_cognito_user_pool_client" "web" {
     refresh_token = "days"
   }
 
-  # The settings page (#116) changes name, email and custom:theme with the
-  # user's own access token, so the client must be allowed to write them.
-  # custom:theme is readable so it appears in the ID token at log-in.
-  read_attributes  = ["email", "email_verified", "name", "custom:theme"]
-  write_attributes = ["email", "name", "custom:theme"]
+  # The settings page (#116) changes name, email, custom:theme and
+  # custom:notify_long (#120) with the user's own access token, so the client
+  # must be allowed to write them. Both custom attributes are readable so they
+  # appear in the ID token at log-in.
+  read_attributes  = ["email", "email_verified", "name", "custom:theme", "custom:notify_long"]
+  write_attributes = ["email", "name", "custom:theme", "custom:notify_long"]
 }

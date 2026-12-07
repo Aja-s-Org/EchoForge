@@ -122,6 +122,20 @@ The user sees the change after logging in again. Adding the trigger updates the
 user pool in place; it is never replaced. Details:
 [AWS accounts › Admins](../../docs/deploy/aws/accounts.md#admins).
 
+### Clone-finished emails
+
+Optional (#120). Set the `NOTIFY_SENDER_EMAIL` GitHub secret (or variable), or
+`notify_sender_email` in a gitignored `secrets.auto.tfvars`, to the address the
+emails come from, and deploy. Then, by hand:
+
+1. Click the verification link SES emails to that address.
+2. Request SES production access in the SES console. Until AWS grants it, SES
+   only delivers to verified addresses.
+
+Empty (the default) creates nothing and sends nothing. The `custom:notify_long`
+attribute it adds to the user pool is added in place. Details:
+[AWS clone-finished emails](../../docs/deploy/aws/notifications.md).
+
 ## Deploy identity
 
 `terraform output -raw deploy_role_arn` is the role GitHub Actions assumes. Its

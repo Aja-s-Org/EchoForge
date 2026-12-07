@@ -32,7 +32,8 @@ locals {
     VOICE_CLONE_STARTUP_SECONDS             = tostring(var.voice_clone_startup_seconds)
     VOICE_CLONE_SECONDS_PER_CHAR            = tostring(var.voice_clone_seconds_per_char)
     # #132: the jobs table stream (job_failures mapping below) triggers
-    # failure cleanup, so the API's own failure writes don't run it inline.
+    # failure cleanup, and the "clone finished" emails (#120, notify.tf), so
+    # the API's own terminal writes don't run either inline.
     JOB_FAILURE_CLEANUP         = "stream"
     VOICE_JOB_HEARTBEAT_SECONDS = tostring(local.voice_job_heartbeat_seconds)
     # Accounts (#114).
@@ -196,7 +197,7 @@ resource "aws_lambda_function" "api" {
   architectures = ["arm64"]
 
   environment {
-    variables = merge(local.api_env, local.api_gpu_env, {
+    variables = merge(local.api_env, local.api_gpu_env, local.notify_env, {
       WEB_SESSION_SIGNING_KEY_SECRET_ARN = aws_secretsmanager_secret.web_session_signing_key.arn
       ECHOFORGE_API_KEYS_SECRET_ARN      = aws_secretsmanager_secret.api_keys.arn
       TURNSTILE_SECRET_KEY_SECRET_ARN    = aws_secretsmanager_secret.turnstile_secret_key.arn
@@ -271,13 +272,21 @@ resource "aws_lambda_event_source_mapping" "job_events" {
   function_response_types = ["ReportBatchItemFailures"]
 }
 
-# Event-driven failure cleanup (#132). The filter passes only MODIFY records
-# that move a job item's status to `failed` from anything else, so the Lambda
-# runs once per failed job (plus retries) and never for progress writes, and
-# filtered-out records are not billed. The handler (job-failure-stream.ts)
-# repeats the test, stops the job's ECS tasks, deletes voice_results/<job>-*
-# and frees a slot a worker's own fallback write left behind. Cleanup is
-# idempotent, so retries and a bisected batch are harmless.
+# Event-driven work when a job finishes (#132, #120). The filters (any one
+# may match) pass only MODIFY records that move a job item's status
+#   - to `failed` from anything else: failure cleanup, then the email;
+#   - to `completed` from anything else, on a job with an ownerSub (a
+#     signed-in user's clone): the email only.
+# So the Lambda runs once per finished job (plus retries) and never for
+# progress writes or anonymous completions, and filtered-out records are not
+# billed. The handler (job-terminal-stream.ts) repeats the test. Cleanup stops
+# the job's ECS tasks, deletes voice_results/<job>-* and frees a slot a
+# worker's own fallback write left behind; the notifier (#120) emails the
+# owner of a long clone once, guarded by a conditional `notifiedAt` claim on
+# the job. Both are idempotent, so retries and a bisected batch are harmless.
+#
+# The resource keeps its #132 name: renaming it would replace the mapping,
+# and a new mapping starting at LATEST could miss records in between.
 resource "aws_lambda_event_source_mapping" "job_failures" {
   event_source_arn                   = aws_dynamodb_table.voice_jobs.stream_arn
   function_name                      = aws_lambda_function.api.arn
@@ -296,6 +305,19 @@ resource "aws_lambda_event_source_mapping" "job_failures" {
         dynamodb = {
           NewImage = { status = { S = ["failed"] } }
           OldImage = { status = { S = [{ "anything-but" = ["failed"] }] } }
+        }
+      })
+    }
+
+    filter {
+      pattern = jsonencode({
+        eventName = ["MODIFY"]
+        dynamodb = {
+          NewImage = {
+            status   = { S = ["completed"] }
+            ownerSub = { S = [{ exists = true }] }
+          }
+          OldImage = { status = { S = [{ "anything-but" = ["completed"] }] } }
         }
       })
     }
