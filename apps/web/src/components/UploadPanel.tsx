@@ -31,10 +31,39 @@ import { AlertIcon, ClockIcon, CloseIcon, NoteIcon, UploadIcon } from './icons';
 
 export const MAX_SCRIPT_CHARS = 5000;
 
+/**
+ * The languages Chatterbox clones in (#121), as the API's CLONE_LANGUAGES:
+ * English first, then by name. Japanese is left out (the worker images
+ * leave out the GPL-3.0 reader it needs).
+ */
 export const LANGUAGES = [
   { code: 'en', label: 'English' },
+  { code: 'ar', label: 'Arabic' },
   { code: 'zh', label: 'Chinese' },
+  { code: 'da', label: 'Danish' },
+  { code: 'nl', label: 'Dutch' },
+  { code: 'fi', label: 'Finnish' },
+  { code: 'fr', label: 'French' },
+  { code: 'de', label: 'German' },
+  { code: 'el', label: 'Greek' },
+  { code: 'he', label: 'Hebrew' },
+  { code: 'hi', label: 'Hindi' },
+  { code: 'it', label: 'Italian' },
+  { code: 'ko', label: 'Korean' },
+  { code: 'ms', label: 'Malay' },
+  { code: 'no', label: 'Norwegian' },
+  { code: 'pl', label: 'Polish' },
+  { code: 'pt', label: 'Portuguese' },
+  { code: 'ru', label: 'Russian' },
+  { code: 'es', label: 'Spanish' },
+  { code: 'sw', label: 'Swahili' },
+  { code: 'sv', label: 'Swedish' },
+  { code: 'tr', label: 'Turkish' },
 ] as const;
+
+/** The two sliders (#121), with the API's ranges and defaults. */
+export const EXPRESSIVENESS = { min: 0.25, max: 2, step: 0.05, default: 0.5 } as const;
+export const PACING = { min: 0, max: 1, step: 0.05, default: 0.5 } as const;
 
 /** A script to put back in the form, for "Try again". */
 export interface Draft {
@@ -55,7 +84,7 @@ function sampleNote(duration: number | undefined): string | undefined {
   if (duration === undefined) return undefined;
   if (duration < 5)
     return 'Under 5 seconds. A longer clip (5 to 30 s) clones more reliably.';
-  if (duration > 30) return 'Only about the first 12 seconds are used.';
+  if (duration > 30) return 'Only about the first 10 seconds are used.';
   return undefined;
 }
 
@@ -108,6 +137,10 @@ export function UploadPanel({
   const ids = {
     script: useId(),
     lang: useId(),
+    expressiveness: useId(),
+    expressivenessHelp: useId(),
+    pacing: useId(),
+    pacingHelp: useId(),
     file: useId(),
     status: useId(),
     consent: useId(),
@@ -117,6 +150,9 @@ export function UploadPanel({
   const [fileError, setFileError] = useState<string>();
   const [script, setScript] = useState('');
   const [language, setLanguage] = useState('en');
+  // Kept between clones, so a voice can be tuned over several tries.
+  const [expressiveness, setExpressiveness] = useState<number>(EXPRESSIVENESS.default);
+  const [pacing, setPacing] = useState<number>(PACING.default);
   const [dragging, setDragging] = useState(false);
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState<string>();
@@ -184,6 +220,8 @@ export function UploadPanel({
         voiceSampleFile: ticket.fileName,
         transcription: trimmed,
         language,
+        expressiveness,
+        pacing,
         ...(needsConsent
           ? { voiceConsent: { accepted: true, version: VOICE_CONSENT_VERSION } }
           : {}),
@@ -385,6 +423,62 @@ export function UploadPanel({
               characters
             </span>
           </div>
+          <div className="voice-sliders">
+            <div className="slider-field">
+              <div className="row-between">
+                <label htmlFor={ids.expressiveness} className="small">
+                  Expressiveness
+                </label>
+                <output htmlFor={ids.expressiveness} className="mono small subtle">
+                  {expressiveness.toFixed(2)}
+                </output>
+              </div>
+              <input
+                id={ids.expressiveness}
+                type="range"
+                className="slider"
+                min={EXPRESSIVENESS.min}
+                max={EXPRESSIVENESS.max}
+                step={EXPRESSIVENESS.step}
+                value={expressiveness}
+                disabled={busy}
+                aria-describedby={ids.expressivenessHelp}
+                onChange={(event) => setExpressiveness(Number(event.target.value))}
+              />
+              <p id={ids.expressivenessHelp} className="field-note">
+                Higher sounds more emotional and dramatic; lower, calmer. Default 0.50.
+              </p>
+            </div>
+            <div className="slider-field">
+              <div className="row-between">
+                <label htmlFor={ids.pacing} className="small">
+                  Pacing
+                </label>
+                <output htmlFor={ids.pacing} className="mono small subtle">
+                  {pacing.toFixed(2)}
+                </output>
+              </div>
+              <input
+                id={ids.pacing}
+                type="range"
+                className="slider"
+                min={PACING.min}
+                max={PACING.max}
+                step={PACING.step}
+                value={pacing}
+                disabled={busy}
+                aria-describedby={ids.pacingHelp}
+                onChange={(event) => setPacing(Number(event.target.value))}
+              />
+              <p id={ids.pacingHelp} className="field-note">
+                Lower is slower and more deliberate, and copies less of the sample’s accent.
+                Default 0.50.
+              </p>
+            </div>
+          </div>
+          <p className="field-note subtle">
+            Every clone carries an inaudible watermark that marks it as AI-generated.
+          </p>
           <CreditBalance
             credits={credits}
             signedIn={signedIn}
