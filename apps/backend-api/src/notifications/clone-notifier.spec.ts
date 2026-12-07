@@ -1,0 +1,354 @@
+import { describe, expect, it, vi } from 'vitest';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store';
+import { JobEventsService } from '../jobs/job-events.service';
+import { JobStore, NewVoiceJob } from '../jobs/job-store';
+import {
+  CloneNotifier,
+  InlineCloneFinishedHook,
+  StreamCloneFinishedHook,
+  notifySkipReason,
+} from './clone-notifier';
+import { MailMessage, MailSendError, Mailer } from './mailer';
+import { VoiceNotifyConfig } from './notify.config';
+import { NotifyRecipient, NotifyRecipientLookup } from './notify-recipients';
+
+const SITE = 'https://echoforge.example';
+const OWNER = 'sub-owner';
+
+/** Collects messages instead of sending them: CI never sends real email. */
+class FakeMailer implements Mailer {
+  readonly kind = 'fake';
+  readonly sent: MailMessage[] = [];
+  failWith: Error | undefined;
+
+  async send(message: MailMessage): Promise<void> {
+    if (this.failWith) throw this.failWith;
+    this.sent.push(message);
+  }
+}
+
+class FakeRecipients implements NotifyRecipientLookup {
+  readonly enabled = true;
+  readonly users = new Map<string, NotifyRecipient>([
+    [OWNER, { email: 'owner@example.test', name: 'Ada', notifyLongClones: true }],
+  ]);
+  readonly find = vi.fn(async (sub: string) => this.users.get(sub) ?? null);
+}
+
+const config: VoiceNotifyConfig = { minSeconds: 300, mailer: 'ses', from: 'x', siteUrl: SITE };
+
+function setup(
+  overrides: { config?: VoiceNotifyConfig; store?: JobStore; mode?: 'inline' | 'stream' } = {}
+) {
+  const store = overrides.store ?? new InMemoryJobStore();
+  const mailer = new FakeMailer();
+  const recipients = new FakeRecipients();
+  const notifier = new CloneNotifier(
+    store,
+    mailer,
+    recipients,
+    overrides.config ?? config,
+    undefined,
+    overrides.mode ?? 'inline'
+  );
+  return { store, mailer, recipients, notifier };
+}
+
+const longJob: NewVoiceJob = {
+  voiceSampleFile: 'uploads/sample.wav',
+  transcription: 'A long script that must never appear in the email.',
+  ownerSub: OWNER,
+  webSessionId: 'w'.repeat(32),
+  estimatedTime: 600,
+};
+
+async function finished(
+  store: JobStore,
+  status: 'completed' | 'failed',
+  job: Partial<NewVoiceJob> = {}
+) {
+  const created = await store.create({ ...longJob, ...job });
+  await store.update(created.id, {
+    status,
+    completedAt: new Date('2026-12-07T10:00:00.000Z'),
+    ...(status === 'failed' ? { error: 'boom' } : { outputFile: 'voice_results/x.wav' }),
+  });
+  return created.id;
+}
+
+describe('CloneNotifier (#120)', () => {
+  it('sends one email for a long completed clone, linking to History', async () => {
+    const { store, mailer, notifier } = setup();
+    const id = await finished(store, 'completed');
+
+    expect(await notifier.notify(id)).toEqual({ outcome: 'sent', retry: false });
+
+    expect(mailer.sent).toHaveLength(1);
+    const [email] = mailer.sent;
+    expect(email?.to).toBe('owner@example.test');
+    expect(email?.subject).toBe('Your EchoForge clone is ready');
+    expect(email?.text).toContain(`${SITE}/#/history/${id}`);
+    expect(email?.text).toContain('24 hours');
+    expect(email?.text).not.toContain('A long script');
+    expect(email?.html).not.toContain('A long script');
+    expect(email?.text).not.toContain('voice_results');
+    expect((await store.get(id))?.notifiedAt).toBeInstanceOf(Date);
+  });
+
+  it('sends one email for a long failed clone', async () => {
+    const { store, mailer, notifier } = setup();
+    const id = await finished(store, 'failed');
+
+    expect((await notifier.notify(id)).outcome).toBe('sent');
+    expect(mailer.sent[0]?.subject).toBe("Your EchoForge clone didn't finish");
+    expect(mailer.sent[0]?.text).toContain(`${SITE}/#/history/${id}`);
+  });
+
+  it('never sends a second email for a redelivered or replayed record', async () => {
+    const { store, mailer, notifier } = setup();
+    const id = await finished(store, 'completed');
+
+    await notifier.notify(id);
+    expect(await notifier.notify(id)).toEqual({ outcome: 'already-notified', retry: false });
+    expect(await notifier.notify(id)).toEqual({ outcome: 'already-notified', retry: false });
+    expect(mailer.sent).toHaveLength(1);
+  });
+
+  it('sends one email when two deliveries race', async () => {
+    const { store, mailer, notifier } = setup();
+    const id = await finished(store, 'completed');
+
+    const results = await Promise.all([notifier.notify(id), notifier.notify(id)]);
+    expect(results.map((result) => result.outcome).sort()).toEqual(['already-notified', 'sent']);
+    expect(mailer.sent).toHaveLength(1);
+  });
+
+  it.each([
+    ['short', { estimatedTime: 120 }],
+    ['short', { estimatedTime: 300 }],
+    ['short', { estimatedTime: undefined }],
+    ['anonymous', { ownerSub: undefined }],
+    ['admin', { voiceConsentExempt: 'admin' as const }],
+    ['api-key', { voiceConsentExempt: 'api-key' as const, ownerSub: undefined }],
+  ])('sends nothing for a %s clone', async (outcome, job) => {
+    const { store, mailer, recipients, notifier } = setup();
+    const id = await finished(store, 'completed', job);
+
+    expect(await notifier.notify(id)).toEqual({ outcome, retry: false });
+    expect(mailer.sent).toHaveLength(0);
+    expect(recipients.find).not.toHaveBeenCalled();
+    expect((await store.get(id))?.notifiedAt).toBeUndefined();
+  });
+
+  it('sends nothing to a user who turned the emails off', async () => {
+    const { store, mailer, recipients, notifier } = setup();
+    recipients.users.set(OWNER, { email: 'owner@example.test', notifyLongClones: false });
+    const id = await finished(store, 'completed');
+
+    expect(await notifier.notify(id)).toEqual({ outcome: 'opted-out', retry: false });
+    expect(mailer.sent).toHaveLength(0);
+    // Nothing claimed, so turning the setting back on still works for later clones.
+    expect((await store.get(id))?.notifiedAt).toBeUndefined();
+  });
+
+  it('sends nothing when the owner is gone, disabled or has no verified email', async () => {
+    const { store, mailer, recipients, notifier } = setup();
+    recipients.users.delete(OWNER);
+    const id = await finished(store, 'completed');
+
+    expect(await notifier.notify(id)).toEqual({ outcome: 'no-recipient', retry: false });
+    expect(mailer.sent).toHaveLength(0);
+  });
+
+  it('sends nothing for a job still running or one that no longer exists', async () => {
+    const { store, mailer, notifier } = setup();
+    const running = await store.create({ ...longJob, status: 'running' });
+
+    expect((await notifier.notify(running.id)).outcome).toBe('not-finished');
+    expect((await notifier.notify('f'.repeat(32))).outcome).toBe('not-found');
+    expect(mailer.sent).toHaveLength(0);
+  });
+
+  it('uses VOICE_NOTIFY_MIN_SECONDS as the threshold', async () => {
+    const { store, mailer, notifier } = setup({ config: { ...config, minSeconds: 60 } });
+    const id = await finished(store, 'completed', { estimatedTime: 90 });
+
+    expect((await notifier.notify(id)).outcome).toBe('sent');
+    expect(mailer.sent[0]?.text).toContain('over 1 minute');
+  });
+
+  it('is off without a site URL or with the mailer off', async () => {
+    for (const off of [
+      { ...config, siteUrl: undefined },
+      { ...config, mailer: 'off' as const },
+    ]) {
+      const { store, mailer, recipients, notifier } = setup({ config: off });
+      const id = await finished(store, 'completed');
+      expect(await notifier.notify(id)).toEqual({ outcome: 'disabled', retry: false });
+      expect(mailer.sent).toHaveLength(0);
+      expect(recipients.find).not.toHaveBeenCalled();
+    }
+  });
+
+  it('is unsupported on a store without the claim (Firestore)', async () => {
+    const store = new InMemoryJobStore() as JobStore;
+    Object.defineProperty(store, 'claimNotification', { value: undefined });
+    const { mailer, notifier } = setup({ store });
+    const id = await finished(store, 'completed');
+    expect((await notifier.notify(id)).outcome).toBe('unsupported');
+    expect(mailer.sent).toHaveLength(0);
+  });
+
+  it('gives the claim back and asks for a retry after a transient send failure', async () => {
+    const { store, mailer, notifier } = setup();
+    const id = await finished(store, 'completed');
+    mailer.failWith = new MailSendError('throttled', true);
+
+    expect(await notifier.notify(id)).toEqual({ outcome: 'send-failed', retry: true });
+    expect((await store.get(id))?.notifiedAt).toBeUndefined();
+
+    // The stream's retry sends it, once.
+    mailer.failWith = undefined;
+    expect((await notifier.notify(id)).outcome).toBe('sent');
+    expect((await notifier.notify(id)).outcome).toBe('already-notified');
+    expect(mailer.sent).toHaveLength(1);
+  });
+
+  it('does not ask for a retry after a permanent send failure', async () => {
+    const { store, mailer, notifier } = setup();
+    const id = await finished(store, 'failed');
+    mailer.failWith = new MailSendError('MessageRejected', false);
+
+    expect(await notifier.notify(id)).toEqual({ outcome: 'send-failed', retry: false });
+    expect(mailer.sent).toHaveLength(0);
+  });
+
+  it('asks for a retry when Cognito cannot be reached, without claiming', async () => {
+    const { store, recipients, notifier } = setup();
+    recipients.find.mockRejectedValueOnce(new Error('TooManyRequestsException'));
+    const id = await finished(store, 'completed');
+
+    expect(await notifier.notify(id)).toEqual({ outcome: 'lookup-failed', retry: true });
+    expect((await store.get(id))?.notifiedAt).toBeUndefined();
+  });
+
+  it('asks for a retry when the claim cannot be written', async () => {
+    const store = new InMemoryJobStore();
+    vi.spyOn(store, 'claimNotification').mockRejectedValueOnce(new Error('throttled'));
+    const { mailer, notifier } = setup({ store });
+    const id = await finished(store, 'completed');
+
+    expect(await notifier.notify(id)).toEqual({ outcome: 'claim-failed', retry: true });
+    expect(mailer.sent).toHaveLength(0);
+  });
+});
+
+describe('notifySkipReason (#120)', () => {
+  const base = {
+    id: 'a'.repeat(32),
+    voiceSampleFile: 'uploads/a.wav',
+    transcription: 'Hello',
+    status: 'completed' as const,
+    ownerSub: OWNER,
+    estimatedTime: 301,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    expiresAt: new Date(),
+  };
+
+  it('qualifies only a finished, owned, long, non-admin clone not yet notified', () => {
+    expect(notifySkipReason(base, 300)).toBeNull();
+    expect(notifySkipReason({ ...base, status: 'failed' }, 300)).toBeNull();
+    expect(notifySkipReason({ ...base, status: 'generating' }, 300)).toBe('not-finished');
+    expect(notifySkipReason({ ...base, notifiedAt: new Date() }, 300)).toBe('already-notified');
+    expect(notifySkipReason({ ...base, estimatedTime: 300 }, 300)).toBe('short');
+  });
+});
+
+describe('clone finished hooks (#120)', () => {
+  it('emails from the API write inline, and leaves it to the stream on AWS', async () => {
+    expect(setup({ mode: 'inline' }).notifier.hook).toBeInstanceOf(InlineCloneFinishedHook);
+    expect(setup({ mode: 'stream' }).notifier.hook).toBeInstanceOf(StreamCloneFinishedHook);
+
+    const notify = vi.fn().mockResolvedValue({ outcome: 'sent', retry: false });
+    await new InlineCloneFinishedHook({ notify }).jobFinished({ id: 'a'.repeat(32) });
+    expect(notify).toHaveBeenCalledWith('a'.repeat(32));
+  });
+
+  it('sends one email when a worker event completes a long clone locally', async () => {
+    const store = new InMemoryJobStore();
+    const events = new JobEventsService(store);
+    const mailer = new FakeMailer();
+    const notifier = new CloneNotifier(
+      store,
+      mailer,
+      new FakeRecipients(),
+      config,
+      events,
+      'inline'
+    );
+    notifier.onModuleInit();
+
+    const id = await runningJob(store);
+    await events.handle(completedEvent(id));
+    // The same event redelivered: ignored by the store, and no second email.
+    await events.handle(completedEvent(id));
+
+    expect(mailer.sent).toHaveLength(1);
+    expect(mailer.sent[0]?.text).toContain(`${SITE}/#/history/${id}`);
+  });
+
+  it('sends one email when a worker event fails a long clone locally', async () => {
+    const store = new InMemoryJobStore();
+    const events = new JobEventsService(store);
+    const mailer = new FakeMailer();
+    new CloneNotifier(store, mailer, new FakeRecipients(), config, events, 'inline').onModuleInit();
+
+    const id = await runningJob(store);
+    await events.handle({
+      jobId: id,
+      executionName: 'exec-1',
+      seq: 1,
+      type: 'failed',
+      at: new Date().toISOString(),
+      error: 'boom',
+    });
+
+    expect(mailer.sent.map((email) => email.subject)).toEqual([
+      "Your EchoForge clone didn't finish",
+    ]);
+  });
+
+  it('sends nothing from the API write when the stream handles it', async () => {
+    const store = new InMemoryJobStore();
+    const events = new JobEventsService(store);
+    const mailer = new FakeMailer();
+    new CloneNotifier(store, mailer, new FakeRecipients(), config, events, 'stream').onModuleInit();
+
+    const id = await runningJob(store);
+    expect((await events.handle(completedEvent(id))).outcome).toBe('applied');
+    expect(mailer.sent).toHaveLength(0);
+  });
+});
+
+async function runningJob(store: JobStore): Promise<string> {
+  const job = await store.create({ ...longJob, status: 'queued' });
+  await store.reserveDispatch({
+    jobId: job.id,
+    maxConcurrent: 1,
+    leaseUntil: new Date(Date.now() + 600_000),
+  });
+  expect(await store.claim(job.id, 'exec-1')).toBe(true);
+  return job.id;
+}
+
+function completedEvent(jobId: string) {
+  return {
+    jobId,
+    executionName: 'exec-1',
+    seq: 1,
+    type: 'completed' as const,
+    at: new Date().toISOString(),
+    outputFile: `voice_results/${jobId}.wav`,
+  };
+}
