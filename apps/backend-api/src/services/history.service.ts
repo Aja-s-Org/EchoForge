@@ -7,7 +7,7 @@ import {
   NotImplementedException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { isResultAudioExpired } from '../config/voice-constants';
+import { EnhanceMode, isResultAudioExpired } from '../config/voice-constants';
 import {
   InvalidCursorError,
   isTerminalStatus,
@@ -30,7 +30,11 @@ export interface HistoryEntry {
   status: VoiceJobStatus;
   /** For a failed clone, a short friendly message (#132); never the raw worker error. */
   error?: string;
-  /** Characters in the text that was cloned. */
+  /** An enhancement job (#162); missing for a clone. */
+  kind?: 'enhance';
+  /** An enhancement job's mode and the recording's length in seconds (#162). */
+  enhancement?: { mode: EnhanceMode; durationSeconds: number };
+  /** Characters in the text that was cloned; 0 for an enhancement job. */
   textLength: number;
   /** The first non-empty line of that text, shortened to 120 characters. */
   firstLine: string;
@@ -175,8 +179,17 @@ export class HistoryService {
       status: job.status,
       // A short friendly message; the raw worker error stays in logs and admin views (#132).
       ...(job.status === 'failed' ? { error: userFacingJobError(job.error) } : {}),
-      textLength: job.transcription.length,
-      firstLine: firstLine(job.transcription),
+      textLength: job.transcription?.length ?? 0,
+      firstLine: firstLine(job.transcription ?? ''),
+      ...(job.kind === 'enhance' && job.enhancement
+        ? {
+            kind: 'enhance' as const,
+            enhancement: {
+              mode: job.enhancement.mode,
+              durationSeconds: job.enhancement.durationSeconds,
+            },
+          }
+        : {}),
       backend: job.backend ?? 'cpu',
       ...(download
         ? {

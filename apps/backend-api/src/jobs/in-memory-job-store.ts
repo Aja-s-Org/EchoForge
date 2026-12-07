@@ -40,6 +40,7 @@ import {
   CreditBalance,
   OWNED_VOICE_JOB_TTL_MS,
   creditChargeFor,
+  isEnhanceJob,
   creditShortfall,
   AccountAllowanceInput,
   AccountAllowanceResult,
@@ -525,7 +526,7 @@ export class InMemoryJobStore implements JobStore {
   }
 
   /** Add a settled charge to its day's usage aggregate (#117). */
-  private recordUsage(accountIds: string[], seconds: number): void {
+  private recordUsage(accountIds: string[], seconds: number, enhance = false): void {
     if (seconds <= 0) return;
     const day = usageDay();
     const usage = this.usage.get(day) ?? {
@@ -541,6 +542,7 @@ export class InMemoryJobStore implements JobStore {
     } else {
       usage.anonymousSeconds += seconds;
     }
+    if (enhance) usage.enhanceSeconds = (usage.enhanceSeconds ?? 0) + seconds;
     this.usage.set(day, usage);
   }
 
@@ -562,7 +564,7 @@ export class InMemoryJobStore implements JobStore {
     for (const id of hold.accountIds) {
       this.addUsage(id, charged - hold.seconds);
     }
-    this.recordUsage(hold.accountIds, charged);
+    this.recordUsage(hold.accountIds, charged, isEnhanceJob(job));
     if (!job) return job;
     return {
       ...job,

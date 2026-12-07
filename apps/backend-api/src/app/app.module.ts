@@ -2,6 +2,7 @@ import { Module, MiddlewareConsumer, RequestMethod } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { AppController } from './app.controller';
 import { VoiceController } from './voice.controller';
+import { EnhanceController } from './enhance.controller';
 import { VoiceAdminController } from './voice-admin.controller';
 import { AdminController } from './admin.controller';
 import { AdminService } from '../admin/admin.service';
@@ -63,6 +64,8 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
   controllers: [
     AppController,
     VoiceController,
+    // Standalone voice enhancement (#162).
+    EnhanceController,
     VoiceAdminController,
     AdminController,
     WebSessionController,

@@ -31,6 +31,11 @@ locals {
     WEB_SESSION_REQUIRE_TURNSTILE           = tostring(var.web_session_require_turnstile)
     VOICE_CLONE_STARTUP_SECONDS             = tostring(var.voice_clone_startup_seconds)
     VOICE_CLONE_SECONDS_PER_CHAR            = tostring(var.voice_clone_seconds_per_char)
+    # Voice enhancement (#162): estimates, the longest recording and the price.
+    VOICE_ENHANCE_STARTUP_SECONDS            = tostring(var.voice_enhance_startup_seconds)
+    VOICE_ENHANCE_DENOISE_SECONDS_PER_SECOND = tostring(var.voice_enhance_denoise_seconds_per_second)
+    VOICE_ENHANCE_MAX_PROCESSING_SECONDS     = tostring(var.voice_enhance_max_processing_seconds)
+    VOICE_ENHANCE_DENOISE_CREDIT_RATE        = tostring(var.voice_enhance_denoise_credit_rate)
     # #132: the jobs table stream (job_failures mapping below) triggers
     # failure cleanup, and the "clone finished" emails (#120, notify.tf), so
     # the API's own terminal writes don't run either inline.

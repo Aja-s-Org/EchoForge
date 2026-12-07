@@ -68,6 +68,27 @@ describe('buildCloneEmail (#120)', () => {
     expect(email.text).not.toContain('24 hours');
   });
 
+  it('names an enhancement job as one (#162)', () => {
+    const ready = buildCloneEmail({
+      job: { id: ID, kind: 'enhance', status: 'completed', createdAt, completedAt },
+      siteUrl: SITE,
+      minSeconds: 300,
+    });
+    expect(ready.subject).toBe('Your EchoForge enhancement is ready');
+    expect(ready.text).toContain('Your enhanced recording from 7 Dec 2026, 09:30 UTC is ready.');
+    expect(ready.text).toContain('the enhancement was expected to take over 5 minutes');
+    expect(ready.text).not.toContain('clone');
+
+    const failed = buildCloneEmail({
+      job: { id: ID, kind: 'enhance', status: 'failed', createdAt, completedAt },
+      siteUrl: SITE,
+      minSeconds: 300,
+    });
+    expect(failed.subject).toBe("Your EchoForge enhancement didn't finish");
+    expect(failed.text).toContain('Enhance page');
+    expect(failed.text).not.toContain('clone');
+  });
+
   it('escapes the name in the HTML', () => {
     const email = buildCloneEmail({
       job: { id: ID, status: 'completed', createdAt, completedAt },

@@ -341,8 +341,9 @@ describe('AdminService (#117)', () => {
       day: TODAY,
       accountSeconds: 120,
       anonymousSeconds: 0,
+      enhanceSeconds: 0,
     });
-    expect(report.totals).toEqual({ accountSeconds: 120, anonymousSeconds: 0 });
+    expect(report.totals).toEqual({ accountSeconds: 120, anonymousSeconds: 0, enhanceSeconds: 0 });
     expect(report.topUsers).toEqual([
       { sub: ROOT, email: 'root@example.com', seconds: 90 },
       { sub: ADA, email: 'ada@example.com', seconds: 30 },

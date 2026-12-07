@@ -58,6 +58,7 @@ import {
   CreditBalance,
   OWNED_VOICE_JOB_TTL_MS,
   creditChargeFor,
+  isEnhanceJob,
   creditShortfall,
   AccountAllowanceInput,
   AccountAllowanceResult,
@@ -1760,10 +1761,12 @@ export class DynamoDBJobStore implements JobStore {
           }
         }
       }
+      const enhanceSeconds = this.numberValue(totals['enhanceSeconds']);
       return {
         day,
         accountSeconds: this.numberValue(totals['accountSeconds']) ?? 0,
         anonymousSeconds: this.numberValue(totals['anonymousSeconds']) ?? 0,
+        ...(enhanceSeconds !== undefined ? { enhanceSeconds } : {}),
         users,
       };
     });
@@ -2538,14 +2541,18 @@ export class DynamoDBJobStore implements JobStore {
    * balance is written even when the charge equals the reservation, to
    * drop the job from its open-hold set.
    */
-  private settlementItems(hold: HoldRecord, charged: number): TransactItem[] {
+  private settlementItems(
+    hold: HoldRecord,
+    charged: number,
+    enhance = false
+  ): TransactItem[] {
     const delta = charged - hold.seconds;
     return [
       this.holdDelete(hold),
       ...hold.accounts.map((account) =>
         this.creditAdd(account, delta, { remove: [hold.jobId] })
       ),
-      ...(charged > 0 ? this.usageAdd(hold, charged) : []),
+      ...(charged > 0 ? this.usageAdd(hold, charged, enhance) : []),
     ];
   }
 
@@ -2557,7 +2564,7 @@ export class DynamoDBJobStore implements JobStore {
    * They are written once per finished clone, which the global concurrency
    * caps keep to a handful a minute; a rare conflict just retries.
    */
-  private usageAdd(hold: HoldRecord, charged: number): TransactItem[] {
+  private usageAdd(hold: HoldRecord, charged: number, enhance = false): TransactItem[] {
     const now = new Date();
     const day = usageDay(now);
     const { scope, ownerSub } = creditUsageOf(
@@ -2574,11 +2581,13 @@ export class DynamoDBJobStore implements JobStore {
           Key: { id: this.usageTotalsId(day) },
           UpdateExpression:
             'SET #day = :day, #expiresAt = if_not_exists(#expiresAt, :expiresAt) ' +
-            'ADD #scope :seconds',
+            // Enhancement charges (#162) also count in their own total.
+            (enhance ? 'ADD #scope :seconds, #enhance :seconds' : 'ADD #scope :seconds'),
           ExpressionAttributeNames: {
             '#day': 'day',
             '#expiresAt': 'expiresAt',
             '#scope': scope === 'account' ? 'accountSeconds' : 'anonymousSeconds',
+            ...(enhance ? { '#enhance': 'enhanceSeconds' } : {}),
           },
           ExpressionAttributeValues: {
             ':day': day,
@@ -2637,7 +2646,7 @@ export class DynamoDBJobStore implements JobStore {
     if (!hold) return null;
     const charged = creditChargeFor(jobAfter, hold.seconds);
     return {
-      items: this.settlementItems(hold, charged),
+      items: this.settlementItems(hold, charged, isEnhanceJob(jobAfter)),
       patch: {
         credits: { reservedSeconds: hold.seconds, chargedSeconds: charged },
       },
@@ -2652,7 +2661,7 @@ export class DynamoDBJobStore implements JobStore {
       const record = await this.getJobRecord(jobId);
       if (record && !isTerminalStatus(record.job.status)) return false;
       const charged = creditChargeFor(record?.job ?? null, hold.seconds);
-      const items = this.settlementItems(hold, charged);
+      const items = this.settlementItems(hold, charged, isEnhanceJob(record?.job));
       if (record) {
         const update = this.jobUpdate(record, {
           credits: { reservedSeconds: hold.seconds, chargedSeconds: charged },
