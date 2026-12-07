@@ -209,7 +209,7 @@ resource "aws_ecs_task_definition" "voice_inference_gpu" {
   container_definitions = jsonencode([
     {
       name      = "voice-inference"
-      image     = "${aws_ecr_repository.images["voice-inference-gpu"].repository_url}:${var.voice_inference_image_tag}"
+      image     = "${aws_ecr_repository.images["voice-inference-gpu"].repository_url}:${coalesce(var.voice_inference_gpu_image_tag, var.voice_inference_image_tag)}"
       essential = true
       command   = ["python", "-m", "voice_inference.worker"]
       cpu       = 3072

@@ -65,7 +65,7 @@ variable "state_bucket_name" {
 variable "ecr_release_images_to_keep" {
   type        = number
   default     = 3
-  description = "Release images (tags starting with v) kept per ECR repository. Each GPU image is several GB, so keep only enough to roll back a couple of releases"
+  description = "Images kept per ECR repository: the newest N built by the release workflow (inputs-<hash> tags, #143), and the newest N older images that only have a v* release tag. Each GPU image is several GB, so keep only enough to roll back a few image changes"
 
   validation {
     condition     = var.ecr_release_images_to_keep > 0 && floor(var.ecr_release_images_to_keep) == var.ecr_release_images_to_keep
@@ -172,11 +172,22 @@ variable "sweep_schedule_enabled" {
 
 variable "voice_inference_image_tag" {
   type        = string
-  description = "Tag of the voice-inference image in ECR. Set by the release workflow (#80); repositories are immutable so :latest cannot be updated."
+  description = "Tag of the voice-inference (CPU) image in ECR. The release workflow sets the image's inputs-<hash> tag (#143); repositories are immutable so :latest cannot be updated."
 
   validation {
     condition     = length(trimspace(var.voice_inference_image_tag)) > 0 && can(regex("^[A-Za-z0-9_.-]+$", var.voice_inference_image_tag))
-    error_message = "voice_inference_image_tag must be a non-empty image tag (for example a v* release tag)"
+    error_message = "voice_inference_image_tag must be a non-empty image tag (for example inputs-<hash> or a v* release tag)"
+  }
+}
+
+variable "voice_inference_gpu_image_tag" {
+  type        = string
+  default     = null
+  description = "Tag of the voice-inference-gpu image in ECR. The release workflow sets the image's inputs-<hash> tag (#143), which differs from the CPU image's. Null uses voice_inference_image_tag, which works for v* release tags: every release tags both images."
+
+  validation {
+    condition     = var.voice_inference_gpu_image_tag == null ? true : (length(trimspace(var.voice_inference_gpu_image_tag)) > 0 && can(regex("^[A-Za-z0-9_.-]+$", var.voice_inference_gpu_image_tag)))
+    error_message = "voice_inference_gpu_image_tag must be null or a non-empty image tag (for example inputs-<hash> or a v* release tag)"
   }
 }
 
@@ -215,11 +226,11 @@ variable "voice_clone_seconds_per_char" {
 
 variable "backend_api_image_tag" {
   type        = string
-  description = "Tag of the backend-api image in ECR. Set by the release workflow (#80); repositories are immutable so :latest cannot be updated."
+  description = "Tag of the backend-api image in ECR. The release workflow sets the image's inputs-<hash> tag (#143); repositories are immutable so :latest cannot be updated."
 
   validation {
     condition     = length(trimspace(var.backend_api_image_tag)) > 0 && can(regex("^[A-Za-z0-9_.-]+$", var.backend_api_image_tag))
-    error_message = "backend_api_image_tag must be a non-empty image tag (for example a v* release tag)"
+    error_message = "backend_api_image_tag must be a non-empty image tag (for example inputs-<hash> or a v* release tag)"
   }
 }
 
