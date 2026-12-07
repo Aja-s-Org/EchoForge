@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { InMemoryJobStore } from './in-memory-job-store';
 import { sweepStoreContract } from './sweep-store-contract';
+import { notificationStoreContract } from './notification-store-contract';
 import {
   InvalidCursorError,
   OWNED_VOICE_JOB_TTL_MS,
@@ -519,4 +520,8 @@ describe('InMemoryJobStore clone history (#118)', () => {
 
 describe('InMemoryJobStore sweep checks (#132)', () => {
   sweepStoreContract(() => new InMemoryJobStore());
+});
+
+describe('InMemoryJobStore email claim (#120)', () => {
+  notificationStoreContract(() => new InMemoryJobStore());
 });

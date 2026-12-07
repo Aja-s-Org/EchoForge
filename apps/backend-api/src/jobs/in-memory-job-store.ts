@@ -728,6 +728,22 @@ export class InMemoryJobStore implements JobStore {
     return true;
   }
 
+  async claimNotification(jobId: string, now: Date = new Date()): Promise<boolean> {
+    const job = this.jobs.get(jobId);
+    if (!job || job.notifiedAt) return false;
+    if (job.status !== 'completed' && job.status !== 'failed') return false;
+    this.jobs.set(jobId, { ...job, notifiedAt: new Date(now) });
+    return true;
+  }
+
+  async releaseNotification(jobId: string, claimedAt: Date): Promise<void> {
+    const job = this.jobs.get(jobId);
+    if (job?.notifiedAt?.getTime() !== claimedAt.getTime()) return;
+    const released = { ...job };
+    delete released.notifiedAt;
+    this.jobs.set(jobId, released);
+  }
+
   async failStaleRunning(input: {
     jobId: string;
     heartbeatBefore: Date;

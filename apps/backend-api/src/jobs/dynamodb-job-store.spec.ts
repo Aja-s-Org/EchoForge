@@ -15,6 +15,7 @@ import {
 import { DynamoDBJobStore, OWNER_INDEX } from './dynamodb-job-store';
 import { creditStoreContract } from './credit-store-contract';
 import { sweepStoreContract } from './sweep-store-contract';
+import { notificationStoreContract } from './notification-store-contract';
 import {
   InvalidCursorError,
   OWNED_VOICE_JOB_TTL_MS,
@@ -789,6 +790,33 @@ describe.skipIf(!endpoint)('DynamoDBJobStore (DynamoDB Local)', () => {
   // Shared with the in-memory suite.
   describe('sweep checks (#132)', () => {
     sweepStoreContract(makeStore);
+  });
+
+  // The "clone finished" email claim (#120). Shared with the in-memory suite.
+  describe('email claim (#120)', () => {
+    notificationStoreContract(makeStore);
+
+    it('claims a job a worker finished by writing directly, without a version bump', async () => {
+      const store = makeStore();
+      const job = await store.create({ ...newJob, ownerSub: 'sub-direct' });
+      // The worker's fallback write when its `completed` publish failed.
+      await client.send(
+        new UpdateItemCommand({
+          TableName: JOBS_TABLE,
+          Key: { id: { S: job.id } },
+          UpdateExpression: 'SET #status = :completed',
+          ExpressionAttributeNames: { '#status': 'status' },
+          ExpressionAttributeValues: { ':completed': { S: 'completed' } },
+        })
+      );
+      expect(await store.claimNotification(job.id)).toBe(true);
+      expect(await store.claimNotification(job.id)).toBe(false);
+    });
+
+    it('never claims an internal item', async () => {
+      const store = makeStore();
+      expect(await store.claimNotification(`__slot:${'a'.repeat(32)}`)).toBe(false);
+    });
   });
 
   // Reserve, settle, refund, claim and the parallel overspend race (#115),
