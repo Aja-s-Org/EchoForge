@@ -85,7 +85,7 @@ One project at a time:
 Add `-- --watch` to a TypeScript `test` target to rerun on changes, or `-- -k <name>` to the Python one to pick tests.
 
 - **TypeScript** projects use Vitest. Reports go to `coverage/<apps|packages>/<project>/`, with `index.html` to open in a browser.
-- **Python** tests run in their own virtualenv in `dist/tests/voice-inference-venv`, created on first run (needs `python3-venv`). F5-TTS, PyTorch and the cloud clients are stubbed, so no model weights are needed. The report goes to `coverage/apps/voice-inference/`.
+- **Python** tests run in their own virtualenv in `dist/tests/voice-inference-venv`, created on first run (needs `python3-venv`). Chatterbox, PyTorch and the cloud clients are stubbed, so no model weights are needed. The report goes to `coverage/apps/voice-inference/`.
 - **Firestore** store tests need the emulator, and are skipped without it; see [Job store › Tests](/components/job-store#tests).
 
 To see the whole picture locally, as the site shows it:

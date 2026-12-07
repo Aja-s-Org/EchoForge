@@ -2,6 +2,10 @@
 
 Measurements from the Google Cloud and AWS deployments, and the limits and defaults derived from them. All CPU runs used the clone task as configured on `main` at the time: 4 vCPU / 16 GiB, `TORCH_NUM_THREADS=4`, one F5-TTS chunk at a time.
 
+::: info Measured with F5-TTS
+Every figure on this page was measured with F5-TTS, before the switch to Chatterbox (#121). The time settings derived from them (`VOICE_CLONE_*`, `voice_gpu_seconds_per_char`, `voice_gpu_startup_seconds`, the GPU threshold and the split settings) are carried over unchanged, as decided in the [Chatterbox evaluation](./chatterbox-evaluation). They will be measured again only if Chatterbox clones turn out slow. Chatterbox's memory has not been measured either: its weights are about 3.2 GB in fp32 and the estimate is 4 to 7 GB at run time, inside the 16 GiB CPU task and the 16 GB T4.
+:::
+
 The Google Cloud deployment is now [shelved](/deploy/gcp). Its numbers below are kept as a record and are still the code defaults; AWS Terraform sets its own CPU time model from the [AWS Fargate benchmark](#aws-fargate-cpu-x86-or-graviton).
 
 ## Clone time by text length

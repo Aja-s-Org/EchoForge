@@ -19,4 +19,4 @@ Clone a voice from a short recording: upload a few seconds of speech and a scrip
 
 The docs are built from [`docs/`](./docs).
 
-The F5-TTS model weights EchoForge uses are licensed CC-BY-NC-4.0 (non-commercial).
+EchoForge clones voices with [Chatterbox](https://github.com/resemble-ai/chatterbox) (Resemble AI). Its code and model weights are MIT-licensed, so commercial use is allowed. Every clone carries Chatterbox's imperceptible Perth watermark, which marks the audio as AI-generated.

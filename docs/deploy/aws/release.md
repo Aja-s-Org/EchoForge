@@ -30,7 +30,7 @@ Each image is tagged `inputs-<hash>` (#143). The hash covers everything that goe
 | `voice-inference`     | `apps/voice-inference/` (without `Dockerfile.gpu`), `.dockerignore`, `docs/job-schema.json`, `docs/job-event-schema.json`                                                                                                      |
 | `voice-inference-gpu` | `apps/voice-inference/` (without `Dockerfile`), `.dockerignore`, `docs/job-schema.json`, `docs/job-event-schema.json`                                                                                                          |
 
-`apps/voice-inference/` includes `requirements.txt`, `f5-tts.json` (the pinned F5-TTS release) and `scripts/f5-tts.mjs`, which builds its wheel. The lists err on the side of including too much: tests and READMEs count too. The Dockerfiles copy only the two schema files from `docs/`, so other docs changes leave every image alone.
+`apps/voice-inference/` includes `requirements.txt`, `chatterbox.json` (the pinned Chatterbox commit) and `scripts/chatterbox.mjs`, which builds its wheel. The lists err on the side of including too much: tests and READMEs count too. The Dockerfiles copy only the two schema files from `docs/`, so other docs changes leave every image alone.
 
 Every release commit bumps `version` in each workspace `package.json`. No image reads it, so `package.json` files are hashed with `version` and the `@echoforge/*` dependency versions blanked. Any other change to them counts.
 

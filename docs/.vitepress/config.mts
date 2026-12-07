@@ -28,7 +28,7 @@ export default defineConfig({
     outline: { level: [2, 3] },
     footer: {
       message:
-        'Released under the ISC licence. F5-TTS model weights are CC-BY-NC-4.0.',
+        'Released under the ISC licence. Chatterbox code and model weights are MIT.',
     },
     nav: [
       { text: 'Guide', link: '/guide/overview', activeMatch: '/guide/' },

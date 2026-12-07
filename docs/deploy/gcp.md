@@ -54,6 +54,6 @@ Clients poll the public job routes meanwhile. A clone submitted at the cap stays
 - [Sizing and cost](./cost).
 - [Teardown](./teardown).
 
-::: warning Model licences
-The F5-TTS checkpoint (`SWivid/F5-TTS`, `F5TTS_v1_Base`) is licensed **CC-BY-NC-4.0 (non-commercial)**. The Vocos vocoder and Whisper turbo are MIT. Check that non-commercial use is acceptable before deploying these weights. The pinned sources are in `apps/voice-inference/models.json`.
+::: info Model licence and watermark
+The voice-inference image runs [Chatterbox](https://github.com/resemble-ai/chatterbox) Multilingual V3 since #121. Its code and weights are **MIT**, and every clone carries the Perth watermark. The pinned sources are in `apps/voice-inference/models.json`. The shelved Google Cloud deployment was not updated for it.
 :::
