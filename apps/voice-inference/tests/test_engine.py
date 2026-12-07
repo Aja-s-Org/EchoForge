@@ -175,6 +175,25 @@ def test_long_text_is_generated_in_pieces_and_crossfaded(model_settings, fake_ch
     assert result.audio.shape == (3 * 4800 - 2 * fade,)
 
 
+def test_a_sentence_cut_between_words_is_read_on_with_commas(
+    model_settings, fake_chatterbox, tmp_path
+):
+    engine = loaded(replace(model_settings, chunk_max_chars=12))
+
+    engine.clone(
+        CloneRequest(sample_path=sample(tmp_path), text="one two three four five six seven.")
+    )
+
+    tts = FakeChatterboxTTS.instances[0]
+    # Without the commas Chatterbox would add "." to each cut piece.
+    assert [call["text"] for call in tts.calls] == [
+        "one two,",
+        "three four,",
+        "five six,",
+        "seven.",
+    ]
+
+
 def test_a_failing_progress_callback_stops_between_pieces(model_settings, fake_chatterbox, tmp_path):
     engine = loaded(replace(model_settings, chunk_max_chars=5))
 
