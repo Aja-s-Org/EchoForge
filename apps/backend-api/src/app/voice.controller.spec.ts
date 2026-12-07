@@ -15,6 +15,12 @@ import { InMemoryJobStore } from '../jobs/in-memory-job-store';
 import { CreditsService } from '../credits/credits.service';
 import { AdminAccessService } from '../auth/admin-access.service';
 import { VOICE_CONSENT_VERSION } from '../config/voice-consent';
+import type { AuthenticatedRequest } from '../middleware/auth.middleware';
+
+/** A request whose guards set `user` (web session) as given. */
+function requestFor(user: { webSessionId?: string }): AuthenticatedRequest {
+  return { user } as unknown as AuthenticatedRequest;
+}
 
 describe('VoiceController', () => {
   let voiceController: VoiceController;
@@ -164,13 +170,14 @@ describe('VoiceController', () => {
       vi.mocked(voiceService.getOriginalPlayback).mockResolvedValue(link);
 
       await expect(
-        voiceController.playOriginal({ jobId: 'f'.repeat(32) }, {
-          user: { webSessionId: 'a'.repeat(32) },
-        } as any),
+        voiceController.playOriginal(
+          { jobId: 'f'.repeat(32) },
+          requestFor({ webSessionId: 'a'.repeat(32) }),
+        ),
       ).resolves.toBe(link);
       expect(voiceService.getOriginalPlayback).toHaveBeenCalledWith('f'.repeat(32), 'a'.repeat(32));
 
-      await voiceController.playOriginal({ jobId: 'f'.repeat(32) }, { user: {} } as any);
+      await voiceController.playOriginal({ jobId: 'f'.repeat(32) }, requestFor({}));
       expect(voiceService.getOriginalPlayback).toHaveBeenLastCalledWith('f'.repeat(32));
     });
 
@@ -179,9 +186,10 @@ describe('VoiceController', () => {
         new NotFoundException('Job not found'),
       );
       await expect(
-        voiceController.playOriginal({ jobId: 'f'.repeat(32) }, {
-          user: { webSessionId: 'b'.repeat(32) },
-        } as any),
+        voiceController.playOriginal(
+          { jobId: 'f'.repeat(32) },
+          requestFor({ webSessionId: 'b'.repeat(32) }),
+        ),
       ).rejects.toBeInstanceOf(NotFoundException);
     });
   });

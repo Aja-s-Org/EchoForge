@@ -132,10 +132,10 @@ describe('HistoryService (#118)', () => {
         firstLine: '',
         downloadUrl: 'https://signed.example/results/clean.wav',
       });
-      const failed = page.entries.find((entry) => entry.jobId === tooLong.id)!;
+      const failed = page.entries.find((entry) => entry.jobId === tooLong.id);
       expect(failed).toMatchObject({ kind: 'enhance', textLength: 0 });
-      expect(failed.enhancement).toEqual({ mode: 'denoise', durationSeconds: 61.2 });
-      expect(failed.error).toMatch(/longer than your browser reported/);
+      expect(failed?.enhancement).toEqual({ mode: 'denoise', durationSeconds: 61.2 });
+      expect(failed?.error).toMatch(/longer than your browser reported/);
     });
 
     it('marks audio expired 24 hours after completion, with no link', async () => {
