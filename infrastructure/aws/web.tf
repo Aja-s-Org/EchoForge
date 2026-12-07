@@ -177,8 +177,8 @@ resource "aws_cloudfront_response_headers_policy" "web" {
   }
 }
 
-# The same headers plus an immutable Cache-Control for /assets/*, matching
-# Use a one-year cache for hashed Vite files.
+# The same headers and an immutable one-year Cache-Control for /assets/* match
+# Vite's hashed-asset caching.
 resource "aws_cloudfront_response_headers_policy" "web_assets" {
   name    = "${var.app_name}-web-assets-headers"
   comment = "Security and cache headers for hashed EchoForge web assets (#79)"
@@ -332,8 +332,8 @@ resource "aws_cloudfront_distribution" "web" {
     }
   }
 
-  # index.html and any other unhashed files are revalidated every time, like
-  # Disable caching for HTML.
+  # index.html and other unhashed files are revalidated on each visit by
+  # disabling HTML caching.
   default_cache_behavior {
     target_origin_id       = "web"
     viewer_protocol_policy = "redirect-to-https"

@@ -185,10 +185,10 @@ jobs:
       - uses: aws-actions/amazon-ecr-login@v2
         if: steps.exists.outputs.exists != 'true'
         id: ecr
-      # The repositories are immutable, so there is no moving cache tag. Like
-      # reuse the layers of the most recent release image,
-      # which carries inline cache metadata. For the CPU worker that is a
-      # multi-architecture manifest, and BuildKit picks this runner's half.
+      # The repositories are immutable, so there is no moving cache tag. Reuse
+      # layers from the most recent release image, which carries inline cache
+      # metadata. For the CPU worker's multi-architecture manifest, BuildKit
+      # picks this runner's half.
       - name: previous release
         if: steps.exists.outputs.exists != 'true'
         id: previous

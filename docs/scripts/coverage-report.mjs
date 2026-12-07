@@ -21,7 +21,6 @@ const projects = [
   { name: 'web', label: 'Web app', dir: 'apps/web', format: 'istanbul' },
   { name: 'voice-inference', label: 'Voice inference (Python)', dir: 'apps/voice-inference', format: 'coverage.py' },
   { name: 'storage-utils', label: 'Storage utils', dir: 'packages/storage-utils', format: 'istanbul' },
-  { name: 'voice-cloning-addon', label: 'Voice cloning addon', dir: 'packages/voice-cloning-addon', format: 'istanbul' },
 ];
 
 const metric = (covered, total) => ({
