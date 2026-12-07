@@ -180,6 +180,7 @@ resource "aws_ecs_task_definition" "voice_inference_cpu" {
         { name = "AWS_REGION", value = var.aws_region },
         { name = "DYNAMODB_TABLE", value = aws_dynamodb_table.voice_jobs.name },
         { name = "ECHOFORGE_SAMPLES_BUCKET", value = aws_s3_bucket.samples.id },
+        { name = "VOICE_SAMPLE_MAX_BYTES", value = tostring(var.voice_sample_max_bytes) },
         { name = "MODEL_BUCKET", value = local.model_bucket_uri },
         { name = "JOB_EVENTS_QUEUE_URL", value = aws_sqs_queue.job_events.url },
         { name = "VOICE_DEVICE", value = "cpu" },
