@@ -91,6 +91,11 @@ jobs:
         run: |
           images="$(node scripts/image-inputs.mjs matrix)"
           tags="$(node scripts/image-inputs.mjs tags)"
+          # Terraform reads these three keys; fail here rather than at plan.
+          if ! printf '%s' "$tags" | jq -e 'has("backend-api") and has("voice-inference") and has("voice-inference-gpu")' >/dev/null; then
+            echo "Image tags must include backend-api, voice-inference and voice-inference-gpu; got: $tags" >&2
+            exit 1
+          fi
           echo "images=$images" >> "$GITHUB_OUTPUT"
           echo "image_tags=$tags" >> "$GITHUB_OUTPUT"
           printf '%s' "$tags" | jq -r 'to_entries[] | "- \(.key): \(.value)"' >> "$GITHUB_STEP_SUMMARY"
@@ -117,9 +122,18 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
           role-session-name: deploy-images-${{ github.run_id }}
       # Same inputs, same image: skip everything below, including npm ci.
+      # The release tag is checked too: after a partial push and a re-run it
+      # can be in ECR without inputs-<hash>, and pushing it again to an
+      # immutable repository would fail with ImageTagAlreadyExists.
       - name: already pushed?
         id: exists
         run: |
+          if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids imageTag="$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "$REPOSITORY:$RELEASE_TAG already exists; not adding it again"
+            echo "release_exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release_exists=false" >> "$GITHUB_OUTPUT"
+          fi
           if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids imageTag="$TAG" >/dev/null 2>&1; then
             echo "$REPOSITORY:$TAG is already in ECR; reusing it for $RELEASE_TAG" | tee -a "$GITHUB_STEP_SUMMARY"
             echo "exists=true" >> "$GITHUB_OUTPUT"
@@ -133,13 +147,9 @@ jobs:
       # new tags. Terraform doesn't use this tag, so a failure here is only a
       # warning.
       - name: add the release tag
-        if: steps.exists.outputs.exists == 'true'
+        if: steps.exists.outputs.exists == 'true' && steps.exists.outputs.release_exists != 'true'
         continue-on-error: true
         run: |
-          if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids imageTag="$RELEASE_TAG" >/dev/null 2>&1; then
-            echo "$REPOSITORY:$RELEASE_TAG already exists"
-            exit 0
-          fi
           image="$(aws ecr batch-get-image --repository-name "$REPOSITORY" --image-ids imageTag="$TAG" \
             --accepted-media-types application/vnd.docker.distribution.manifest.v2+json \
               application/vnd.docker.distribution.manifest.list.v2+json \
@@ -212,9 +222,11 @@ jobs:
           platforms: ${{ matrix.platforms }}
           push: true
           provenance: false
+          # The release tag only when it isn't in ECR yet (see "already
+          # pushed?"); otherwise the line is empty, which the action skips.
           tags: |
             ${{ steps.ecr.outputs.registry }}/${{ env.REPOSITORY }}:${{ env.TAG }}
-            ${{ steps.ecr.outputs.registry }}/${{ env.REPOSITORY }}:${{ env.RELEASE_TAG }}
+            ${{ steps.exists.outputs.release_exists != 'true' && format('{0}/{1}:{2}', steps.ecr.outputs.registry, env.REPOSITORY, env.RELEASE_TAG) || '' }}
           cache-from: ${{ steps.previous.outputs.ref && format('type=registry,ref={0}', steps.previous.outputs.ref) || '' }}
           cache-to: type=inline
 
