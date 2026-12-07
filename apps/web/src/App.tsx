@@ -8,11 +8,12 @@ import { JobDetail } from './components/JobDetail';
 import { JobList } from './components/JobList';
 import { SettingsPage } from './components/SettingsPage';
 import { UploadPanel, type Draft } from './components/UploadPanel';
+import { EnhancePanel } from './components/EnhancePanel';
 import { useServices } from './state/AppContext';
-import type { StoredJob } from './state/jobStore';
+import { isEnhanceJob, type StoredJob } from './state/jobStore';
 import { useCredits } from './state/useCredits';
 import { useJobStatuses } from './state/useJobStatuses';
-import { useRoute } from './state/useRoute';
+import { ENHANCE_HREF, useRoute } from './state/useRoute';
 
 /** Delays before claiming this tab's clones again after a partial claim (#115). */
 const CLAIM_RETRY_DELAYS_MS = [3_000, 10_000, 30_000];
@@ -112,6 +113,11 @@ export function App() {
   }, [finished, list.length, refreshCredits]);
 
   const retry = useCallback((job: StoredJob) => {
+    // An enhancement (#162) starts again from its own page, with a new upload.
+    if (isEnhanceJob(job)) {
+      window.location.hash = ENHANCE_HREF;
+      return;
+    }
     setDraft({ script: job.script, language: job.language, nonce: Date.now() });
     if (window.location.hash && window.location.hash !== '#/') window.location.hash = '#/';
   }, []);
@@ -121,9 +127,14 @@ export function App() {
   return (
     <div className="app">
       <a className="skip-link" href="#main">Skip to content</a>
-      <Header fileCount={list.length} />
+      <Header fileCount={list.length} tool={route.name === 'enhance' ? 'enhance' : route.name === 'home' ? 'clone' : undefined} />
       <main id="main" className="page">
-        {route.name === 'account' ? (
+        {route.name === 'enhance' ? (
+          <>
+            <EnhancePanel credits={credits} onCreditsChanged={() => void refreshCredits()} />
+            <JobList jobs={list} statuses={statuses} now={now} onRetry={retry} onForget={forget} />
+          </>
+        ) : route.name === 'account' ? (
           <AccountPages page={route.page} />
         ) : route.name === 'history' ? (
           <HistoryPage focusJobId={route.jobId} />

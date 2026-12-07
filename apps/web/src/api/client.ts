@@ -4,6 +4,10 @@ import type {
   CloneAccepted,
   CloneRequest,
   CreditSummary,
+  EnhanceAccepted,
+  EnhanceEstimate,
+  EnhanceMode,
+  EnhanceRequest,
   JobStatusResponse,
   ResultDownload,
   ResultPlayback,
@@ -97,6 +101,26 @@ export class ApiClient {
         ...headers,
       }),
     );
+  }
+
+  /**
+   * Starts an enhancement (#162). Like a clone, a logged-in user's job is
+   * saved to their history and draws on the account's minutes.
+   */
+  async enhance(request: EnhanceRequest): Promise<EnhanceAccepted> {
+    return this.withAccount((headers) =>
+      this.authed<EnhanceAccepted>('/voice/enhance', {
+        method: 'POST',
+        body: JSON.stringify(request),
+        ...headers,
+      }),
+    );
+  }
+
+  /** What enhancing a recording this long takes and costs (#162). */
+  enhanceEstimate(mode: EnhanceMode, durationSeconds: number): Promise<EnhanceEstimate> {
+    const query = new URLSearchParams({ mode, durationSeconds: String(durationSeconds) });
+    return this.authed<EnhanceEstimate>(`/voice/enhance/estimate?${query.toString()}`);
   }
 
   /**

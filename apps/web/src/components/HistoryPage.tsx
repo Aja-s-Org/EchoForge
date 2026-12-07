@@ -6,7 +6,7 @@ import {
   type HistoryEntry,
   type HistoryStatus,
 } from '../api/history';
-import { formatCount } from '../lib/format';
+import { formatClock, formatCount } from '../lib/format';
 import { failureReason, type Tone } from '../lib/jobView';
 import { useServices } from '../state/AppContext';
 import {
@@ -83,9 +83,12 @@ function HistoryRow({
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string>();
   const finished = entry.status === 'completed' || entry.status === 'failed';
+  const enhancement = entry.kind === 'enhance' ? entry.enhancement : undefined;
   const meta = [
     formatWhen(entry.createdAt),
-    `${formatCount(entry.textLength)} characters`,
+    enhancement
+      ? `Enhance · noise removed · ${formatClock(enhancement.durationSeconds)}`
+      : `${formatCount(entry.textLength)} characters`,
     entry.backend === 'gpu' ? 'GPU' : 'CPU',
     entry.minutesCharged !== undefined
       ? `${formatCount(entry.minutesCharged)} min charged`
@@ -125,7 +128,11 @@ function HistoryRow({
       <StatusIcon tone={tone(entry.status)} />
       <div className="job-main">
         <span className="job-title">
-          {entry.firstLine ? `“${entry.firstLine}”` : '(no text)'}
+          {entry.kind === 'enhance'
+            ? 'Enhanced recording'
+            : entry.firstLine
+              ? `“${entry.firstLine}”`
+              : '(no text)'}
         </span>
         <span className="job-meta">{meta}</span>
       </div>

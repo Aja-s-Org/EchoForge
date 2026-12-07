@@ -43,6 +43,9 @@ export interface AdminClone {
   createdAt: string;
   startedAt?: string;
   completedAt?: string;
+  /** `enhance` for an enhancement job (#162). Older APIs leave it out (a clone). */
+  kind?: 'clone' | 'enhance';
+  enhancement?: { mode: string; durationSeconds: number; creditRate: number };
   textLength: number;
   parts?: number;
   reservedSeconds?: number;
@@ -73,8 +76,9 @@ export interface AdminUserDetail {
 }
 
 export interface AdminUsage {
-  days: Array<{ day: string; accountSeconds: number; anonymousSeconds: number }>;
-  totals: { accountSeconds: number; anonymousSeconds: number };
+  /** `enhanceSeconds` (#162) is the part of the other two used by enhancements; older APIs leave it out. */
+  days: Array<{ day: string; accountSeconds: number; anonymousSeconds: number; enhanceSeconds?: number }>;
+  totals: { accountSeconds: number; anonymousSeconds: number; enhanceSeconds?: number };
   topUsers: Array<{ sub: string; email?: string; seconds: number }>;
 }
 
