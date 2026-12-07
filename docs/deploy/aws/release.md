@@ -37,7 +37,7 @@ Every release commit bumps `version` in each workspace `package.json`. No image 
 In the workflow:
 
 1. The `release` job computes the three tags and writes them to the run summary.
-2. Each `images` job checks ECR for its `inputs-<hash>` tag. If it's there, the job only adds the release tag to that image with `aws ecr put-image` (no push or rebuild) and stops: no checkout, `npm ci`, QEMU or build. That takes seconds. Otherwise it builds and pushes the image with both tags, as before; the release tag is left out if it's already in ECR, for example from a partial push before a re-run, because an immutable repository refuses to push an existing tag again.
+2. Each `images` job checks ECR for its `inputs-<hash>` tag. If it's there, the job only adds the release tag to that image with `aws ecr put-image` (no push or rebuild) and stops: no checkout, `npm ci`, QEMU or build. That takes seconds. Otherwise it builds and pushes the image with both tags, as before; the release tag is left out if it's already in ECR, for example from a partial push before a re-run, because an immutable repository refuses to push an existing tag again. Only a "not found" answer from ECR counts as a missing tag: any other error, such as denied access or a missing repository, fails the job instead of starting a rebuild, and throttling is retried a few times first.
 3. Terraform gets each image's `inputs-<hash>` tag. An unchanged image keeps its URI, so its ECS task definition and the API Lambda stay as they are; the plan only shows changes for the images that were rebuilt.
 
 The release tag on each image shows in ECR which releases shipped it; Terraform doesn't use it.

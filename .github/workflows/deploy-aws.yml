@@ -128,19 +128,46 @@ jobs:
       - name: already pushed?
         id: exists
         run: |
-          if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids imageTag="$RELEASE_TAG" >/dev/null 2>&1; then
+          # Sets $found to true or false. Only ImageNotFoundException means the
+          # tag is missing; any other error (AccessDenied, RepositoryNotFound
+          # and so on) fails the step. Throttling is retried a few times.
+          tag_in_ecr() {
+            local err attempt
+            for attempt in 1 2 3 4; do
+              if err="$(aws ecr describe-images --repository-name "$REPOSITORY" --image-ids imageTag="$1" 2>&1 >/dev/null)"; then
+                found=true
+                return 0
+              fi
+              case "$err" in
+                *ImageNotFoundException*)
+                  found=false
+                  return 0
+                  ;;
+                *ThrottlingException* | *TooManyRequestsException* | *RequestLimitExceeded*)
+                  echo "Throttled checking $REPOSITORY:$1 (attempt $attempt); retrying" >&2
+                  sleep $((attempt * 5))
+                  ;;
+                *)
+                  echo "Could not check $REPOSITORY:$1 in ECR: $err" >&2
+                  return 1
+                  ;;
+              esac
+            done
+            echo "Could not check $REPOSITORY:$1 in ECR, still throttled: $err" >&2
+            return 1
+          }
+          tag_in_ecr "$RELEASE_TAG"
+          if [ "$found" = true ]; then
             echo "$REPOSITORY:$RELEASE_TAG already exists; not adding it again"
-            echo "release_exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "release_exists=false" >> "$GITHUB_OUTPUT"
           fi
-          if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids imageTag="$TAG" >/dev/null 2>&1; then
+          echo "release_exists=$found" >> "$GITHUB_OUTPUT"
+          tag_in_ecr "$TAG"
+          if [ "$found" = true ]; then
             echo "$REPOSITORY:$TAG is already in ECR; reusing it for $RELEASE_TAG" | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "$REPOSITORY:$TAG is new; building it" | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
+          echo "exists=$found" >> "$GITHUB_OUTPUT"
       # Add the release tag to the reused image, so ECR shows which releases
       # shipped it. PutImage with the exact manifest bytes and digest only adds
       # a tag; nothing is pushed or rebuilt, and immutable repositories allow
@@ -206,6 +233,24 @@ jobs:
             echo "ref=${{ steps.ecr.outputs.registry }}/$REPOSITORY:$prev" >> "$GITHUB_OUTPUT"
             echo "Reusing layers from $prev"
           fi
+      # inputs-<hash>, plus the release tag only when it isn't in ECR yet (see
+      # "already pushed?"): an immutable repository refuses to push an
+      # existing tag again.
+      - name: image tags
+        if: steps.exists.outputs.exists != 'true'
+        id: tags
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          RELEASE_EXISTS: ${{ steps.exists.outputs.release_exists }}
+        run: |
+          {
+            echo "tags<<EOF"
+            echo "$REGISTRY/$REPOSITORY:$TAG"
+            if [ "$RELEASE_EXISTS" != true ]; then
+              echo "$REGISTRY/$REPOSITORY:$RELEASE_TAG"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
       # The arm64 layers only install prebuilt wheels and pure-JS npm
       # packages, so emulation is enough.
       - uses: docker/setup-qemu-action@v4
@@ -222,11 +267,7 @@ jobs:
           platforms: ${{ matrix.platforms }}
           push: true
           provenance: false
-          # The release tag only when it isn't in ECR yet (see "already
-          # pushed?"); otherwise the line is empty, which the action skips.
-          tags: |
-            ${{ steps.ecr.outputs.registry }}/${{ env.REPOSITORY }}:${{ env.TAG }}
-            ${{ steps.exists.outputs.release_exists != 'true' && format('{0}/{1}:{2}', steps.ecr.outputs.registry, env.REPOSITORY, env.RELEASE_TAG) || '' }}
+          tags: ${{ steps.tags.outputs.tags }}
           cache-from: ${{ steps.previous.outputs.ref && format('type=registry,ref={0}', steps.previous.outputs.ref) || '' }}
           cache-to: type=inline
 
