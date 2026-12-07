@@ -1,4 +1,4 @@
-"""ECS job entrypoint: one voice clone per task.
+"""ECS job entrypoint: one voice clone, or one enhancement (#162), per task.
 
     python -m voice_inference.worker
 
@@ -29,6 +29,17 @@ from .engine import (
     ChatterboxEngine,
     CloneRequest,
     Engine,
+    cpu_limit,
+)
+from .enhance import (
+    DEEPFILTERNET_DIR,
+    DEFAULT_MODE,
+    ENHANCE_MODES,
+    MODEL_SAMPLE_RATE,
+    Denoiser,
+    create_denoiser,
+    duration_limit_seconds,
+    enhance_file,
 )
 from .events import EventEmitter, JobEvent, JobEventPublisher, create_event_publisher
 from .heartbeat import Heartbeat
@@ -40,6 +51,8 @@ from .sample_store import SampleStorage, sample_storage_from_env
 logger = logging.getLogger(__name__)
 
 EngineFactory = Callable[[], Engine]
+# Loads the enhancement model for a mode (#162).
+EnhancerFactory = Callable[[str], Denoiser]
 
 
 def _safe_error(error: BaseException, secrets: list[str]) -> str:
@@ -272,6 +285,106 @@ def prepare_engine(
     return engine
 
 
+def prepare_enhancer(
+    settings: Settings,
+    mode: str,
+    sync: Callable[[str, Path], int] = sync_models,
+) -> Denoiser:
+    """Copy and load only the enhancement model (#162), never Chatterbox.
+
+    Only ``deepfilternet/`` of the models prefix is copied: 8 MB instead of
+    the 3 GB the clone worker needs.
+    """
+    if mode not in ENHANCE_MODES:
+        raise ValueError(f"Unknown enhancement mode: {mode}")
+    subdir = DEEPFILTERNET_DIR.parts[0]
+    if settings.model_bucket:
+        uri = f"{settings.model_bucket.rstrip('/')}/{subdir}"
+        count = sync(uri, settings.model_dir / subdir)
+        logger.info("Synced %d enhancement model files from %s", count, uri)
+    denoiser = create_denoiser(settings.model_dir, device=settings.device, threads=cpu_limit())
+    denoiser.load()
+    return denoiser
+
+
+def _run_enhancement(
+    job_id: str,
+    current: Mapping[str, Any],
+    emitter: EventEmitter,
+    store: JobStore,
+    samples: SampleStorage,
+    watch: JobWatch,
+    guard: TerminalGuard,
+    settings: Settings,
+    enhancer_factory: EnhancerFactory,
+    progress_interval_seconds: float,
+) -> int:
+    """The enhancement job kind (#162): clean up ``voiceSampleFile`` and upload it.
+
+    Progress is reported in chunks like a clone's. Credits settle to the
+    recording's length (``durationMs`` on completed), and a recording much
+    longer than the length credits were reserved for fails instead.
+    """
+    options = current.get("enhancement")
+    if not isinstance(options, Mapping):
+        raise ValueError("Enhancement job has no enhancement settings")
+    mode = str(options.get("mode") or DEFAULT_MODE)
+    if mode not in ENHANCE_MODES:
+        raise ValueError(f"Unknown enhancement mode: {mode}")
+    declared = float(options.get("durationSeconds") or 0)
+    if declared <= 0:
+        raise ValueError("Enhancement job has no durationSeconds")
+    output_rate = int(options.get("sampleRate") or MODEL_SAMPLE_RATE)
+
+    denoiser = enhancer_factory(mode)
+    watch.check(force=True)
+
+    with tempfile.TemporaryDirectory(prefix="voice-enhance-") as work_dir:
+        key = current.get("voiceSampleFile")
+        if not key:
+            raise ValueError("Job has no voiceSampleFile")
+        suffix = Path(str(key)).suffix.lower() or ".wav"
+        path = Path(work_dir) / f"recording{suffix}"
+        data = samples.download(str(key))
+        if len(data) > settings.max_sample_bytes:
+            raise ValueError("Recording exceeds the configured limit")
+        path.write_bytes(data)
+        del data
+
+        progress = ProgressReporter(emitter, progress_interval_seconds)
+
+        def on_chunk(done: int, total: int) -> None:
+            # Between chunks: stop here if the job failed elsewhere (#132).
+            watch.check()
+            progress.report(done, total)
+
+        result = enhance_file(
+            path,
+            denoiser,
+            output_sample_rate=output_rate,
+            progress=on_chunk,
+            max_duration_seconds=duration_limit_seconds(declared),
+        )
+    if guard.owner is not None:
+        guard.timed_out_done.wait()
+        return 1
+    watch.check(force=True)
+    progress.finish()
+
+    _set_stage(emitter, "uploading")
+    output_file = f"voice_results/{job_id}-{int(time.time() * 1000)}.wav"
+    _upload_while_alive(
+        watch, samples, job_id, output_file, wav_bytes(result.audio, result.sample_rate)
+    )
+    if not guard.take("worker"):
+        guard.timed_out_done.wait()
+        return 1
+    _report_completed(
+        emitter, store, job_id, output_file, result.input_duration_ms, samples
+    )
+    return 0
+
+
 def _execute_claimed_job(
     job_id: str,
     execution_name: str,
@@ -289,6 +402,7 @@ def _execute_claimed_job(
     exit_process: Callable[[int], None] = _exit_process,
     part: int | None = None,
     status_check_seconds: float = 10.0,
+    enhancer_factory: EnhancerFactory | None = None,
 ) -> int:
     watch = JobWatch(store, job_id, min_interval_seconds=status_check_seconds)
     emitter = EventEmitter(
@@ -338,6 +452,25 @@ def _execute_claimed_job(
         except Exception:
             # A schema error can echo the document, including request text.
             raise RuntimeError("Voice job document could not be read") from None
+        if current.get("kind") == "enhance":
+            # The enhancement job kind (#162): same claim, heartbeat, deadline,
+            # events and failure handling, but no Chatterbox.
+            if part is not None:
+                raise ValueError("An enhancement job has no parts")
+            _set_stage(emitter, "running")
+            exit_code = _run_enhancement(
+                job_id,
+                current,
+                emitter,
+                store,
+                samples,
+                watch,
+                guard,
+                settings,
+                enhancer_factory or (lambda mode: prepare_enhancer(settings, mode)),
+                progress_interval_seconds,
+            )
+            return exit_code
         text = str(current.get("transcription") or "")
         if part is not None:
             part_texts = current.get("partTexts") or []
