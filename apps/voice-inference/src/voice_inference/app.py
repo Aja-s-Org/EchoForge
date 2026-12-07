@@ -2,8 +2,9 @@
 
 GET  /health     200 once the model is loaded, 503 while loading or after a failed load
 POST /v1/clone   multipart form: voice_sample (audio file), text, optional
-                 sample_transcript, optional speed. Returns the generated speech
-                 as a 16-bit WAV file.
+                 language, expressiveness and pacing. Returns the generated
+                 speech as a 16-bit WAV file. sample_transcript and speed are
+                 still accepted from older callers but have no effect (#121).
 """
 
 from __future__ import annotations
@@ -23,11 +24,13 @@ from fastapi.responses import JSONResponse, Response
 
 from .config import Settings
 from .engine import (
+    DEFAULT_CFG_WEIGHT,
+    DEFAULT_EXAGGERATION,
+    ChatterboxEngine,
     CloneRequest,
     Engine,
     EngineNotReadyError,
-    F5Engine,
-    transcript_for_reference,
+    check_clone_settings,
 )
 from .model_store import sync_models
 
@@ -65,7 +68,7 @@ def create_app(
     load_in_background: bool = True,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
-    engine = engine or F5Engine(settings)
+    engine = engine or ChatterboxEngine(settings)
     state = ModelState()
 
     @asynccontextmanager
@@ -93,7 +96,11 @@ def create_app(
         text: str = Form(...),
         sample_transcript: str | None = Form(None),
         speed: float = Form(1.0),
+        language: str = Form("en"),
+        expressiveness: float = Form(DEFAULT_EXAGGERATION),
+        pacing: float = Form(DEFAULT_CFG_WEIGHT),
     ) -> Response:
+        del sample_transcript  # Chatterbox needs no transcript of the sample
         if not engine.ready:
             raise HTTPException(status_code=503, detail="Model is still loading", headers={"Retry-After": "30"})
 
@@ -104,6 +111,11 @@ def create_app(
             raise HTTPException(status_code=400, detail=f"text must be at most {settings.max_text_chars} characters")
         if not MIN_SPEED <= speed <= MAX_SPEED:
             raise HTTPException(status_code=400, detail=f"speed must be between {MIN_SPEED} and {MAX_SPEED}")
+        language = language.strip().lower() or "en"
+        try:
+            check_clone_settings(language, expressiveness, pacing)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
         sample = await voice_sample.read(settings.max_sample_bytes + 1)
         if len(sample) > settings.max_sample_bytes:
             raise HTTPException(
@@ -118,12 +130,12 @@ def create_app(
         with tempfile.TemporaryDirectory(prefix="voice-sample-") as work_dir:
             sample_path = Path(work_dir) / f"sample{suffix}"
             sample_path.write_bytes(sample)
-            transcript = transcript_for_reference(sample_path, sample_transcript or "")
             request = CloneRequest(
                 sample_path=sample_path,
                 text=text,
-                sample_transcript=transcript or None,
-                speed=speed,
+                language=language,
+                exaggeration=expressiveness,
+                cfg_weight=pacing,
             )
             try:
                 result = await run_in_threadpool(engine.clone, request)

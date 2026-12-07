@@ -1,4 +1,4 @@
-"""Cloud Run job worker tests with fake F5-TTS, store, publisher and storage."""
+"""Cloud Run / ECS job worker tests with fake Chatterbox, store, publisher and storage."""
 
 from __future__ import annotations
 
@@ -9,28 +9,38 @@ import pytest
 
 from voice_inference import worker
 from voice_inference.config import Settings
-from voice_inference.engine import F5Engine
+from voice_inference.engine import ChatterboxEngine
 from voice_inference.job_schema import validate_event, validate_job
 from voice_inference.worker import run_job
 
-from .conftest import FakeEngine, FakePublisher, FakeSampleStorage, FakeStore, FakeF5TTS, wav_bytes
+from .conftest import (
+    FakeChatterboxTTS,
+    FakeEngine,
+    FakePublisher,
+    FakeSampleStorage,
+    FakeStore,
+    wav_bytes,
+    write_model_files,
+)
 
 
 @pytest.fixture
 def worker_settings(tmp_path: Path) -> Settings:
+    # Pieces of at most 8 characters: "secret request words" is three pieces.
     settings = Settings.from_env(
-        {"MODEL_DIR": str(tmp_path / "models"), "VOICE_SAMPLE_MAX_BYTES": "2000000"}
+        {
+            "MODEL_DIR": str(tmp_path / "models"),
+            "VOICE_SAMPLE_MAX_BYTES": "2000000",
+            "VOICE_CHUNK_MAX_CHARS": "8",
+        }
     )
-    settings.ckpt_file.parent.mkdir(parents=True)
-    settings.ckpt_file.write_bytes(b"weights")
-    settings.vocab_file.write_text("a\nb\n")
-    settings.vocoder_dir.mkdir(parents=True)
+    write_model_files(settings)
     return settings
 
 
 def engine_factory(settings: Settings):
-    def create() -> F5Engine:
-        engine = F5Engine(settings)
+    def create() -> ChatterboxEngine:
+        engine = ChatterboxEngine(settings)
         engine.load()
         return engine
 
@@ -151,7 +161,7 @@ def test_success_emits_ordered_events_without_writing_stages_to_firestore(
     fake_samples: FakeSampleStorage,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     assert run(
@@ -162,8 +172,8 @@ def test_success_emits_ordered_events_without_writing_stages_to_firestore(
         engine_factory(worker_settings),
     ) == 0
 
-    # The fake F5-TTS prints gen_text like the real one; the engine must keep it
-    # off stdout so request text never reaches Cloud Logging.
+    # The fake model prints the text it speaks; the engine must keep it off
+    # stdout so request text never reaches the logs.
     assert "secret request words" not in capsys.readouterr().out
 
     events = fake_publisher.events
@@ -171,7 +181,6 @@ def test_success_emits_ordered_events_without_writing_stages_to_firestore(
     types = [event["type"] for event in events]
     assert types == [
         "running",
-        "transcribing",
         "generating",
         "generating",
         "generating",
@@ -179,7 +188,7 @@ def test_success_emits_ordered_events_without_writing_stages_to_firestore(
         "uploading",
         "completed",
     ]
-    # Finished chunks only (#132): 0 before the first chunk is done.
+    # Finished pieces only (#132): 0 before the first piece is done.
     progress = [event for event in events if event["type"] == "generating"]
     assert [(event["current"], event["total"]) for event in progress] == [
         (0, 3),
@@ -208,38 +217,24 @@ def test_success_emits_ordered_events_without_writing_stages_to_firestore(
     assert fake_publisher.closed is True
 
 
-def test_reference_is_clipped_before_whisper_transcribes_it(
+def test_the_sample_language_and_sliders_reach_the_model(
     fake_store: FakeStore,
     fake_publisher: FakePublisher,
     fake_samples: FakeSampleStorage,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
 ) -> None:
-    assert run(
-        fake_store,
-        fake_publisher,
-        fake_samples,
-        worker_settings,
-        engine_factory(worker_settings),
-    ) == 0
-
-    f5 = FakeF5TTS.instances[0]
-    assert len(f5.transcriptions) == 1
-    assert f5.transcriptions[0][0].endswith("sample.clipped.wav")
-    assert f5.calls[0]["ref_file"].endswith("sample.clipped.wav")
-    assert f5.calls[0]["ref_text"] == "sample words."
-
-
-def test_supplied_reference_text_is_kept_on_the_clipped_audio(
-    fake_store: FakeStore,
-    fake_publisher: FakePublisher,
-    fake_samples: FakeSampleStorage,
-    worker_settings: Settings,
-    worker_job: dict[str, Any],
-    fake_f5_tts: Any,
-) -> None:
-    fake_store.update(worker_job["id"], {"sampleTranscript": "User supplied"})
+    fake_store.update(
+        worker_job["id"],
+        {
+            "language": "fr",
+            "expressiveness": 1.5,
+            "pacing": 0,
+            # Still accepted from older clients, but Chatterbox needs no transcript.
+            "sampleTranscript": "User supplied",
+        },
+    )
 
     assert run(
         fake_store,
@@ -249,24 +244,27 @@ def test_supplied_reference_text_is_kept_on_the_clipped_audio(
         engine_factory(worker_settings),
     ) == 0
 
-    f5 = FakeF5TTS.instances[0]
-    assert f5.transcriptions == []
-    assert f5.calls[0]["ref_file"].endswith("sample.clipped.wav")
-    assert f5.calls[0]["ref_text"] == "User supplied."
-    # No Whisper runs, so there is no transcribing stage to report.
+    tts = FakeChatterboxTTS.instances[0]
+    [(reference, exaggeration)] = tts.conditionals
+    assert reference.endswith("sample.wav")
+    assert exaggeration == 1.5
+    assert {(call["language_id"], call["exaggeration"], call["cfg_weight"]) for call in tts.calls} == {
+        ("fr", 1.5, 0)
+    }
+    assert [call["text"] for call in tts.calls] == ["secret", "request", "words"]
+    # No Whisper any more, so there is never a transcribing stage.
     assert "transcribing" not in [event["type"] for event in fake_publisher.events]
 
 
-def test_long_sample_drops_the_supplied_transcript(
+def test_jobs_from_before_the_sliders_use_the_defaults(
     fake_store: FakeStore,
     fake_publisher: FakePublisher,
     fake_samples: FakeSampleStorage,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
 ) -> None:
-    fake_samples.sample = wav_bytes(seconds=15, sample_rate=8000)
-    fake_store.update(worker_job["id"], {"sampleTranscript": "A much longer transcript"})
+    assert "expressiveness" not in worker_job and "language" not in worker_job
 
     assert run(
         fake_store,
@@ -276,21 +274,19 @@ def test_long_sample_drops_the_supplied_transcript(
         engine_factory(worker_settings),
     ) == 0
 
-    f5 = FakeF5TTS.instances[0]
-    assert len(f5.transcriptions) == 1
-    assert f5.calls[0]["ref_text"] == "sample words."
-    assert "transcribing" in [event["type"] for event in fake_publisher.events]
+    call = FakeChatterboxTTS.instances[0].calls[0]
+    assert (call["language_id"], call["exaggeration"], call["cfg_weight"]) == ("en", 0.5, 0.5)
 
 
-def test_long_sample_without_a_transcript_still_transcribes_once(
+def test_an_unsupported_language_fails_the_job_without_generating(
     fake_store: FakeStore,
     fake_publisher: FakePublisher,
     fake_samples: FakeSampleStorage,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
 ) -> None:
-    fake_samples.sample = wav_bytes(seconds=15, sample_rate=8000)
+    fake_store.update(worker_job["id"], {"language": "xx"})
 
     assert run(
         fake_store,
@@ -298,11 +294,12 @@ def test_long_sample_without_a_transcript_still_transcribes_once(
         fake_samples,
         worker_settings,
         engine_factory(worker_settings),
-    ) == 0
+    ) == 1
 
-    f5 = FakeF5TTS.instances[0]
-    assert len(f5.transcriptions) == 1
-    assert f5.calls[0]["ref_text"] == "sample words."
+    assert FakeChatterboxTTS.instances[0].calls == []
+    failed = fake_publisher.events[-1]
+    assert failed["type"] == "failed"
+    assert "Unsupported language" in failed["error"]
 
 
 def test_oversized_sample_fails_before_inference(
@@ -311,7 +308,7 @@ def test_oversized_sample_fails_before_inference(
     fake_samples: FakeSampleStorage,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
 ) -> None:
     fake_samples.sample = b"x" * (worker_settings.max_sample_bytes + 1)
 
@@ -323,36 +320,9 @@ def test_oversized_sample_fails_before_inference(
         engine_factory(worker_settings),
     ) == 1
 
-    assert FakeF5TTS.instances[0].calls == []
-    assert FakeF5TTS.instances[0].transcriptions == []
+    assert FakeChatterboxTTS.instances[0].calls == []
     assert fake_samples.uploads == []
     assert [event["type"] for event in fake_publisher.events][-1] == "failed"
-
-
-def test_language_transcribes_the_clip_once_in_the_worker(
-    fake_store: FakeStore,
-    fake_publisher: FakePublisher,
-    fake_samples: FakeSampleStorage,
-    worker_settings: Settings,
-    worker_job: dict[str, Any],
-    fake_f5_tts: Any,
-) -> None:
-    fake_store.update(worker_job["id"], {"language": "en"})
-
-    assert run(
-        fake_store,
-        fake_publisher,
-        fake_samples,
-        worker_settings,
-        engine_factory(worker_settings),
-    ) == 0
-
-    f5 = FakeF5TTS.instances[0]
-    assert len(f5.transcriptions) == 1
-    assert f5.transcriptions[0][0].endswith("sample.clipped.wav")
-    assert f5.transcriptions[0][1] == "en"
-    # The API always sets a language, so Whisper still runs for the event.
-    assert "transcribing" in [event["type"] for event in fake_publisher.events]
 
 
 def test_inference_failure_redacts_request_text_and_publishes_failed(
@@ -361,14 +331,14 @@ def test_inference_failure_redacts_request_text_and_publishes_failed(
     fake_samples: FakeSampleStorage,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    def fail(self: FakeF5TTS, **kwargs: Any) -> None:
-        raise RuntimeError(f"inference failed for {kwargs['gen_text']}")
+    def fail(self: FakeChatterboxTTS, text: str, **kwargs: Any) -> None:
+        raise RuntimeError(f"inference failed for {fake_store.get(worker_job['id'])['transcription']}")
 
-    monkeypatch.setattr(FakeF5TTS, "infer", fail)
+    monkeypatch.setattr(FakeChatterboxTTS, "generate", fail)
 
     assert run(
         fake_store,
@@ -393,13 +363,13 @@ def test_failed_terminal_publish_falls_back_to_firestore(
     fake_samples: FakeSampleStorage,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def fail(self: FakeF5TTS, **kwargs: Any) -> None:
+    def fail(self: FakeChatterboxTTS, text: str, **kwargs: Any) -> None:
         raise RuntimeError("inference failed")
 
-    monkeypatch.setattr(FakeF5TTS, "infer", fail)
+    monkeypatch.setattr(FakeChatterboxTTS, "generate", fail)
 
     assert run(
         fake_store,
@@ -449,7 +419,7 @@ def test_terminal_publish_failure_still_writes_completed_status(
     fake_samples: FakeSampleStorage,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
 ) -> None:
     publisher = FakePublisher({"completed"})
 
@@ -478,16 +448,16 @@ def test_heartbeat_runs_while_generation_is_blocked(
     fake_samples: FakeSampleStorage,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    original_infer = FakeF5TTS.infer
+    original_generate = FakeChatterboxTTS.generate
 
-    def wait_for_heartbeat(self: FakeF5TTS, **kwargs: Any):
+    def wait_for_heartbeat(self: FakeChatterboxTTS, text: str, **kwargs: Any):
         assert fake_store.heartbeat_event.wait(timeout=5), "heartbeat never ran"
-        return original_infer(self, **kwargs)
+        return original_generate(self, text, **kwargs)
 
-    monkeypatch.setattr(FakeF5TTS, "infer", wait_for_heartbeat)
+    monkeypatch.setattr(FakeChatterboxTTS, "generate", wait_for_heartbeat)
 
     assert run(
         fake_store,
@@ -508,7 +478,7 @@ def test_progress_events_are_throttled_but_always_end_at_n_over_n(
     fake_samples: FakeSampleStorage,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
 ) -> None:
     assert run(
         fake_store,
@@ -548,12 +518,10 @@ def test_main_uses_the_same_claim_and_execution_path(
     assert fake_publisher.events[0]["executionName"] == "exec-main"
     assert [event["type"] for event in fake_publisher.events] == [
         "running",
-        "transcribing",
         "generating",
         "uploading",
         "completed",
     ]
-    assert engine.references
     assert engine.requests
     assert fake_store.updates == []
 
@@ -564,25 +532,25 @@ def test_deadline_reports_a_timeout_failure_instead_of_being_killed(
     fake_samples: FakeSampleStorage,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import threading
 
     exited: list[int] = []
     exit_called = threading.Event()
-    original_infer = FakeF5TTS.infer
+    original_generate = FakeChatterboxTTS.generate
 
-    def slow_infer(self: FakeF5TTS, **kwargs: Any):
+    def slow_infer(self: FakeChatterboxTTS, text: str, **kwargs: Any):
         # Generation outlives the deadline, as a long text does on CPU.
         assert exit_called.wait(timeout=5), "deadline never fired"
-        return original_infer(self, **kwargs)
+        return original_generate(self, text, **kwargs)
 
     def fake_exit(code: int) -> None:
         exited.append(code)
         exit_called.set()
 
-    monkeypatch.setattr(FakeF5TTS, "infer", slow_infer)
+    monkeypatch.setattr(FakeChatterboxTTS, "generate", slow_infer)
 
     assert run(
         fake_store,
@@ -617,19 +585,19 @@ def test_deadline_falls_back_to_firestore_when_publish_fails(
     fake_samples: FakeSampleStorage,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import threading
 
     exit_called = threading.Event()
-    original_infer = FakeF5TTS.infer
+    original_generate = FakeChatterboxTTS.generate
 
-    def slow_infer(self: FakeF5TTS, **kwargs: Any):
+    def slow_infer(self: FakeChatterboxTTS, text: str, **kwargs: Any):
         assert exit_called.wait(timeout=5)
-        return original_infer(self, **kwargs)
+        return original_generate(self, text, **kwargs)
 
-    monkeypatch.setattr(FakeF5TTS, "infer", slow_infer)
+    monkeypatch.setattr(FakeChatterboxTTS, "generate", slow_infer)
     fake_publisher.fail_on = {"failed"}
 
     assert run(
@@ -655,7 +623,7 @@ def test_a_job_that_finishes_in_time_cancels_its_deadline(
     fake_samples: FakeSampleStorage,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
 ) -> None:
     import time
 
@@ -885,7 +853,7 @@ def test_split_parts_run_per_task_and_the_last_one_joins(
     fake_store: FakeStore,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
 ) -> None:
     job = split_job(fake_store, worker_job)
     samples = PartStorage(wav_bytes())
@@ -974,23 +942,22 @@ def test_a_part_stops_between_chunks_once_another_part_failed(
     fake_publisher: FakePublisher,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """#132: the API failed the job; this part must not run its other chunks."""
     job = split_job(fake_store, worker_job)
     samples = PartStorage(wav_bytes())
-    chunks_run: list[int] = []
+    chunks_run: list[str] = []
 
-    def infer_while_part_1_fails(self: FakeF5TTS, **kwargs: Any):
-        for chunk in kwargs["progress"].tqdm(range(3)):
-            chunks_run.append(chunk)
-            if chunk == 0:
-                # Part 1 fails while this part works on its first chunk.
-                fake_store.update(job["id"], {"status": "failed", "error": "part 1 failed"})
-        raise AssertionError("the part should have stopped between chunks")
+    def generate_while_part_1_fails(self: FakeChatterboxTTS, text: str, **kwargs: Any):
+        chunks_run.append(text)
+        # Part 1 fails while this part works on its first piece.
+        fake_store.update(job["id"], {"status": "failed", "error": "part 1 failed"})
+        return original_generate(self, text, **kwargs)
 
-    monkeypatch.setattr(FakeF5TTS, "infer", infer_while_part_1_fails)
+    original_generate = FakeChatterboxTTS.generate
+    monkeypatch.setattr(FakeChatterboxTTS, "generate", generate_while_part_1_fails)
 
     assert run(
         fake_store,
@@ -1002,7 +969,8 @@ def test_a_part_stops_between_chunks_once_another_part_failed(
         status_check_seconds=0.0,
     ) == 0
 
-    assert chunks_run == [0]
+    # Part 0 is "secret request.": two pieces, and the second never starts.
+    assert chunks_run == ["secret"]
     # No failed event of its own, no part file, no partCompleted.
     types = [event["type"] for event in fake_publisher.events]
     assert "failed" not in types and "partCompleted" not in types
@@ -1037,7 +1005,7 @@ def test_split_parts_write_their_own_heartbeat(
     fake_store: FakeStore,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     job = split_job(fake_store, worker_job)
@@ -1049,18 +1017,18 @@ def test_split_parts_write_their_own_heartbeat(
         return original(self, job_id, part)
 
     monkeypatch.setattr(FakeStore, "record_part_heartbeat", record, raising=False)
-    original_infer = FakeF5TTS.infer
+    original_generate = FakeChatterboxTTS.generate
 
-    def wait_for_a_beat(self: FakeF5TTS, **kwargs: Any):
+    def wait_for_a_beat(self: FakeChatterboxTTS, text: str, **kwargs: Any):
         for _ in range(500):
             if beats:
                 break
             import time
 
             time.sleep(0.01)
-        return original_infer(self, **kwargs)
+        return original_generate(self, text, **kwargs)
 
-    monkeypatch.setattr(FakeF5TTS, "infer", wait_for_a_beat)
+    monkeypatch.setattr(FakeChatterboxTTS, "generate", wait_for_a_beat)
 
     assert run(
         fake_store,
@@ -1085,7 +1053,7 @@ def test_a_job_that_fails_during_the_result_upload_deletes_the_result(
     fake_samples: FakeSampleStorage,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
 ) -> None:
     """#132: the API's cleanup may have listed the files before this upload."""
     fake_samples.on_upload = lambda key: _fail_job(fake_store, worker_job["id"])
@@ -1105,7 +1073,7 @@ def test_a_part_skips_its_upload_for_a_job_that_failed_after_generation(
     fake_publisher: FakePublisher,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     job = split_job(fake_store, worker_job)
@@ -1132,7 +1100,7 @@ def test_a_part_deletes_its_part_file_when_the_job_fails_during_the_upload(
     fake_publisher: FakePublisher,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
 ) -> None:
     job = split_job(fake_store, worker_job)
     samples = PartStorage(wav_bytes())
@@ -1152,7 +1120,7 @@ def test_the_joining_part_deletes_the_joined_result_of_a_job_that_failed_meanwhi
     fake_store: FakeStore,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
 ) -> None:
     job = split_job(fake_store, worker_job)
     samples = PartStorage(wav_bytes())
@@ -1193,7 +1161,7 @@ def test_the_completed_fallback_never_overwrites_a_failed_job(
     fake_samples: FakeSampleStorage,
     worker_settings: Settings,
     worker_job: dict[str, Any],
-    fake_f5_tts: Any,
+    fake_chatterbox: Any,
 ) -> None:
     publisher = _FailsWhilePublishing(fake_store, worker_job["id"])
 

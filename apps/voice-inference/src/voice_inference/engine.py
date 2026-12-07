@@ -1,4 +1,10 @@
-"""F5-TTS wrapper used by the HTTP app."""
+"""Chatterbox wrapper used by the worker and the HTTP app (#121).
+
+The model is Resemble AI's Chatterbox Multilingual V3 (MIT licence), pinned
+in ``chatterbox.json`` (code) and ``models.json`` (weights). It needs only a
+reference clip, no transcript of it. Every generated piece carries Resemble's
+Perth watermark; ``load`` refuses to run without it.
+"""
 
 from __future__ import annotations
 
@@ -7,49 +13,42 @@ import io
 import logging
 import os
 import threading
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable, Protocol
+from typing import Any, Callable, Protocol
 
 import numpy as np
-import soundfile as sf
 
+from .assemble import crossfade_join
+from .chunking import split_for_generation
 from .config import Settings
 
 logger = logging.getLogger(__name__)
 
-# F5-TTS 1.1.23 clips its reference audio to about this many seconds.
-REFERENCE_MAX_SECONDS = 12.0
+# The Multilingual V3 checkpoint in the chatterbox model directory, and the
+# other files ChatterboxMultilingualTTS.from_local reads from it.
+T3_MODEL_FILE = "t3_mtl23ls_v3.safetensors"
+MODEL_FILES = (
+    T3_MODEL_FILE,
+    "s3gen.pt",
+    "ve.pt",
+    "grapheme_mtl_merged_expanded_v1.json",
+)
 
+# Languages the API offers (voice-constants.ts CLONE_LANGUAGES): Chatterbox
+# Multilingual's 23 less Japanese, whose kanji reading needs pykakasi (GPL-3.0),
+# which the images leave out.
+LANGUAGES = frozenset(
+    "ar da de el en es fi fr he hi it ko ms nl no pl pt ru sv sw tr zh".split()
+)
 
-def transcript_for_reference(sample_path: Path, transcript: str) -> str:
-    """Drop a supplied transcript when its sample is longer than F5-TTS's clip.
-
-    Long audio is clipped to roughly 12 seconds while the caller's transcript
-    would otherwise be kept in full, producing a fast, garbled result. The
-    inference layer transcribes the clip instead when we drop the transcript.
-    """
-    supplied = (transcript or "").strip()
-    if not supplied:
-        return ""
-    try:
-        duration = sf.info(str(sample_path)).duration
-    except Exception:
-        # An unverifiable duration cannot prove the transcript matches the
-        # ~12s clip, so drop it and let inference transcribe the clip instead.
-        logger.warning(
-            "Dropping sampleTranscript: sample duration could not be verified"
-        )
-        return ""
-    if duration > REFERENCE_MAX_SECONDS:
-        logger.warning(
-            "Dropping sampleTranscript: %.1fs sample exceeds the %.0fs F5-TTS reference",
-            duration,
-            REFERENCE_MAX_SECONDS,
-        )
-        return ""
-    return supplied
+# The API's slider ranges and defaults (voice-cloning.schemas.ts).
+DEFAULT_EXAGGERATION = 0.5
+MIN_EXAGGERATION = 0.25
+MAX_EXAGGERATION = 2.0
+DEFAULT_CFG_WEIGHT = 0.5
+MIN_CFG_WEIGHT = 0.0
+MAX_CFG_WEIGHT = 1.0
 
 
 class EngineNotReadyError(RuntimeError):
@@ -63,8 +62,13 @@ ProgressCallback = Callable[[int, int], None]
 class CloneRequest:
     sample_path: Path
     text: str
-    sample_transcript: str | None = None
-    speed: float = 1.0
+    language: str = "en"
+    # Expressiveness: Chatterbox's emotion intensity. Higher is more dramatic.
+    exaggeration: float = DEFAULT_EXAGGERATION
+    # Pacing: Chatterbox's classifier-free guidance weight. Lower is slower.
+    cfg_weight: float = DEFAULT_CFG_WEIGHT
+    # Called with (pieces done, pieces in total) before each piece and once
+    # at the end; raising from it stops the clone between pieces (#132).
     progress: ProgressCallback | None = None
 
 
@@ -80,77 +84,27 @@ class Engine(Protocol):
 
     def load(self) -> None: ...
 
-    def prepare_reference(
-        self,
-        sample_path: Path,
-        ref_text: str = "",
-        language: str | None = None,
-    ) -> tuple[Path, str]: ...
-
     def clone(self, request: CloneRequest) -> CloneResult: ...
 
 
-class ProgressHook:
-    """Minimal ``progress.tqdm`` object understood by pinned F5-TTS."""
-
-    def __init__(self, callback: ProgressCallback) -> None:
-        self._callback = callback
-
-    def tqdm(self, iterable: Iterable[Any]) -> Iterable[Any]:
-        """Report finished chunks only.
-
-        F5-TTS iterates the chunk futures and calls ``future.result()`` after
-        each yield, so chunk k is done only once the consumer asks for the
-        next item. The callback runs before every yield with the chunks done
-        so far (0 before the first), which is also where the worker checks
-        whether the job failed elsewhere, and once more after the last chunk.
-        """
-        try:
-            total = len(iterable)  # type: ignore[arg-type]
-        except TypeError:
-            total = 0
-        done = 0
-        for item in iterable:
-            self._callback(done, total)
-            yield item
-            done += 1
-        self._callback(done, total)
+def check_clone_settings(language: str, exaggeration: float, cfg_weight: float) -> None:
+    """Raise ValueError for a language or slider value the API would refuse."""
+    if language not in LANGUAGES:
+        raise ValueError(f"Unsupported language {language!r}")
+    if not MIN_EXAGGERATION <= exaggeration <= MAX_EXAGGERATION:
+        raise ValueError(
+            f"exaggeration must be between {MIN_EXAGGERATION} and {MAX_EXAGGERATION}"
+        )
+    if not MIN_CFG_WEIGHT <= cfg_weight <= MAX_CFG_WEIGHT:
+        raise ValueError(f"cfg_weight must be between {MIN_CFG_WEIGHT} and {MAX_CFG_WEIGHT}")
 
 
-class SerialChunkPool(ThreadPoolExecutor):
-    """F5-TTS's chunk pool, limited to one chunk at a time.
+class ChatterboxEngine:
+    """Loads Chatterbox once and runs one clone at a time.
 
-    When the progress callback raises between chunks (the job failed
-    elsewhere, #132), the chunks not started yet are cancelled instead of run:
-    the stock ``__exit__`` would wait for every queued chunk to finish.
-    """
-
-    def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-        super().__init__(max_workers=1)
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
-        self.shutdown(wait=True, cancel_futures=exc_type is not None)
-        return False
-
-
-def _quiet(*_args: Any, **_kwargs: Any) -> None:
-    """F5-TTS prints progress and the reference transcript; keep that out of logs."""
-
-
-def _with_reference_punctuation(text: str) -> str:
-    """Match the punctuation F5-TTS adds when it transcribes a reference."""
-    text = text.strip()
-    if text.endswith(". ") or text.endswith("。"):
-        return text.rstrip()
-    return text if text.endswith(".") else f"{text}."
-
-
-class F5Engine:
-    """Loads F5-TTS once and runs one clone at a time.
-
-    The device is ``settings.device``: CPU on the Cloud Run job, CUDA on the
-    Vertex AI GPU endpoint (#52). Either way requests are serialised: CPU
-    inference uses every core, and two clones on one GPU only slow each other.
+    The device is ``settings.device``: CPU on the Fargate task, CUDA on the ECS
+    GPU task (#73). Either way requests are serialised: CPU inference uses
+    every core, and two clones on one GPU only slow each other.
     """
 
     def __init__(self, settings: Settings) -> None:
@@ -164,113 +118,105 @@ class F5Engine:
 
     def load(self) -> None:
         settings = self._settings
-        for path in (settings.ckpt_file, settings.vocab_file, settings.vocoder_dir):
+        for name in MODEL_FILES:
+            path = settings.chatterbox_dir / name
             if not path.exists():
                 raise FileNotFoundError(f"Model file missing: {path}")
 
-        # Whisper (used when a request has no sample transcript) is read from this
-        # Hugging Face cache. Set before importing f5_tts, which imports transformers.
-        os.environ["HF_HOME"] = str(settings.hf_home)
-
         import torch
-        from f5_tts.api import F5TTS
 
         device = settings.device
         if device not in ("cpu", "cuda"):
             raise ValueError(f"VOICE_DEVICE must be cpu or cuda, not {device!r}")
         if device == "cuda":
-            # Fail loudly: F5-TTS would otherwise fall back to a CPU so slow that
-            # a GPU-routed clone could never finish before its deadline.
+            # Fail loudly: a CPU fallback would be so slow that a GPU-routed
+            # clone could never finish before its deadline.
             if not torch.cuda.is_available():
                 raise RuntimeError("VOICE_DEVICE is cuda but no CUDA GPU is visible")
             logger.info("Using GPU %s", torch.cuda.get_device_name(0))
 
         # PyTorch starts one thread per visible core, but a container's CPU limit
         # can be far below the host's core count; extra threads only contend.
-        # TORCH_NUM_THREADS is set to the job's vCPU count by Terraform.
+        # TORCH_NUM_THREADS is set to the task's vCPU count by Terraform.
         threads = cpu_limit()
         torch.set_num_threads(threads)
         logger.info("Using %d CPU threads", threads)
 
-        # Pinned F5-TTS 1.1.23 uses an unbounded ThreadPoolExecutor for text
-        # chunks (utils_infer.py:546). Each chunk already uses PyTorch's thread
-        # pool, so allow only one chunk at a time: 4 vCPU means 4 PyTorch
-        # threads, not 16 contending ones.
-        try:
-            from f5_tts.infer import utils_infer
+        import perth
+        from chatterbox.mtl_tts import ChatterboxMultilingualTTS
 
-            utils_infer.ThreadPoolExecutor = SerialChunkPool
-        except ImportError:
-            pass
-
-        logger.info("Loading %s from %s", settings.f5_model, settings.ckpt_file)
-        self._tts = F5TTS(
-            model=settings.f5_model,
-            ckpt_file=str(settings.ckpt_file),
-            vocab_file=str(settings.vocab_file),
-            vocoder_local_path=str(settings.vocoder_dir),
-            device=device,
+        logger.info("Loading Chatterbox %s from %s", T3_MODEL_FILE, settings.chatterbox_dir)
+        tts = ChatterboxMultilingualTTS.from_local(
+            settings.chatterbox_dir, device, t3_model=T3_MODEL_FILE
         )
+        _check_watermarker(tts, perth)
+        _check_chinese_support(tts)
+        self._tts = tts
         logger.info("Model loaded")
-
-    def prepare_reference(
-        self,
-        sample_path: Path,
-        ref_text: str = "",
-        language: str | None = None,
-    ) -> tuple[Path, str]:
-        """Clip the sample exactly as F5-TTS will, then transcribe that clip.
-
-        Calling ``transcribe`` on the original sample leaves a long transcript
-        paired with the ~12 s clip F5-TTS makes later, which speeds up speech
-        and garbles it. When the job supplies a language, the helper is given a
-        placeholder transcript so it only clips the audio; Whisper then runs
-        once on the clip with the requested language.
-        """
-        if self._tts is None:
-            raise EngineNotReadyError("Model is still loading")
-        supplied = str(ref_text or "").strip()
-        use_language = bool(language) and not supplied
-        # The helper only skips its own Whisper call for non-empty ref_text.
-        helper_text = "placeholder" if use_language else supplied
-        with self._lock:
-            try:
-                from f5_tts.infer import utils_infer
-
-                with contextlib.redirect_stdout(io.StringIO()):
-                    audio_path, prepared_text = utils_infer.preprocess_ref_audio_text(
-                        str(sample_path), helper_text, show_info=_quiet
-                    )
-                    if use_language:
-                        prepared_text = self._tts.transcribe(str(audio_path), language)
-                return Path(audio_path), _with_reference_punctuation(str(prepared_text))
-            except Exception:
-                _clear_reference_caches()
-                raise
 
     def clone(self, request: CloneRequest) -> CloneResult:
         if self._tts is None:
             raise EngineNotReadyError("Model is still loading")
-        with self._lock:
-            try:
-                # F5-TTS print()s the sample transcript and the text to generate;
-                # keep request text out of the logs. Only one clone runs at a
-                # time, so swapping the process-wide stdout here is safe.
-                with contextlib.redirect_stdout(io.StringIO()):
-                    arguments: dict[str, Any] = {
-                        "ref_file": str(request.sample_path),
-                        # An empty transcript makes F5-TTS transcribe the sample with Whisper.
-                        "ref_text": request.sample_transcript or "",
-                        "gen_text": request.text,
-                        "speed": request.speed,
-                        "show_info": _quiet,
-                    }
-                    if request.progress is not None:
-                        arguments["progress"] = ProgressHook(request.progress)
-                    audio, sample_rate, _spectrogram = self._tts.infer(**arguments)
-            finally:
-                _clear_reference_caches()
-        return CloneResult(audio=np.asarray(audio, dtype=np.float32), sample_rate=int(sample_rate))
+        language = (request.language or "en").strip().lower()
+        check_clone_settings(language, request.exaggeration, request.cfg_weight)
+        pieces = split_for_generation(request.text, self._settings.chunk_max_chars)
+        if not pieces:
+            raise ValueError("text must not be empty")
+
+        import torch
+
+        total = len(pieces)
+        audio: list[np.ndarray] = []
+        # One clone at a time, so swapping the process-wide stdout is safe: it
+        # keeps anything a library prints about the request out of the logs.
+        with self._lock, contextlib.redirect_stdout(io.StringIO()), torch.inference_mode():
+            # Condition on the reference clip once; every piece reuses it.
+            self._tts.prepare_conditionals(
+                str(request.sample_path), exaggeration=request.exaggeration
+            )
+            for index, piece in enumerate(pieces):
+                if request.progress is not None:
+                    request.progress(index, total)
+                wav = self._tts.generate(
+                    piece,
+                    language_id=language,
+                    exaggeration=request.exaggeration,
+                    cfg_weight=request.cfg_weight,
+                )
+                audio.append(_as_mono(wav))
+            if request.progress is not None:
+                request.progress(total, total)
+
+        sample_rate = int(self._tts.sr)
+        return CloneResult(audio=crossfade_join(audio, sample_rate), sample_rate=sample_rate)
+
+
+def _as_mono(wav: Any) -> np.ndarray:
+    """Chatterbox returns a (1, samples) tensor; make it a flat float32 array."""
+    if hasattr(wav, "detach"):
+        wav = wav.detach().cpu().numpy()
+    return np.asarray(wav, dtype=np.float32).reshape(-1)
+
+
+def _check_watermarker(tts: Any, perth: Any) -> None:
+    """Refuse to run without the Perth watermark (#121 keeps it on)."""
+    implicit = getattr(perth, "PerthImplicitWatermarker", None)
+    if implicit is None or not isinstance(getattr(tts, "watermarker", None), implicit):
+        raise RuntimeError("The Perth watermarker is not active")
+
+
+def _check_chinese_support(tts: Any) -> None:
+    """Fail at load rather than make poor Chinese clones without saying so.
+
+    Chatterbox only logs a warning when Cangjie5_TC.json (staged from
+    models.json) or the pkuseg segmenter model (baked into the image under
+    PKUSEG_HOME) is missing, and then reads Chinese text badly.
+    """
+    converter = getattr(getattr(tts, "tokenizer", None), "cangjie_converter", None)
+    if converter is None or not getattr(converter, "word2cj", None):
+        raise RuntimeError("Chinese support did not load: Cangjie5_TC.json is missing")
+    if getattr(converter, "segmenter", None) is None:
+        raise RuntimeError("Chinese support did not load: the pkuseg model is missing")
 
 
 def cpu_limit(cgroup_root: Path = Path("/sys/fs/cgroup")) -> int:
@@ -298,29 +244,3 @@ def cpu_limit(cgroup_root: Path = Path("/sys/fs/cgroup")) -> int:
     if quota is None:
         return cores
     return max(1, min(cores, int(quota + 0.5)))
-
-
-def _clear_reference_caches() -> None:
-    """Drop F5-TTS's per-sample caches after each request.
-
-    f5_tts.infer.utils_infer keeps every processed reference sample (as a temp
-    file it never deletes) and every Whisper transcript in module-level dicts.
-    Every sample a long-running service sees is new, so those only grow.
-    """
-    try:
-        from f5_tts.infer import utils_infer
-    except ImportError:
-        return
-
-    audio_cache = getattr(utils_infer, "_ref_audio_cache", None)
-    if isinstance(audio_cache, dict):
-        for path in audio_cache.values():
-            try:
-                os.remove(path)
-            except (OSError, TypeError):
-                pass
-        audio_cache.clear()
-
-    text_cache = getattr(utils_infer, "_ref_text_cache", None)
-    if isinstance(text_cache, dict):
-        text_cache.clear()

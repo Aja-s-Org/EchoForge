@@ -52,16 +52,16 @@ const SCHEMAS = ['docs/job-schema.json', 'docs/job-event-schema.json'];
 const workerInputs = (otherDockerfile) => ({
   paths: [
     '.dockerignore',
-    // Source, requirements.txt, f5-tts.json (pins the F5-TTS release),
-    // scripts/f5-tts.mjs and project.json (build its wheel), the Dockerfile.
-    // Tests, README and models.json don't end up in the image but are
-    // included to be safe.
+    // Source, requirements.txt, chatterbox.json (pins the Chatterbox
+    // source), scripts/chatterbox.mjs and project.json (build its wheel), the
+    // Dockerfile. Tests, README and models.json don't end up in the image but
+    // are included to be safe.
     'apps/voice-inference',
     ...SCHEMAS,
   ],
   // The other worker's Dockerfile can't affect this image. package-lock.json
-  // isn't listed: the build only uses npm to run nx, and f5-tts.mjs has no
-  // npm dependencies.
+  // isn't listed: the build only uses npm to run nx, and chatterbox.mjs has
+  // no npm dependencies.
   exclude: [otherDockerfile],
 });
 
@@ -93,7 +93,7 @@ export const IMAGES = {
   },
   'voice-inference': {
     dockerfile: 'apps/voice-inference/Dockerfile',
-    build: 'npx nx run voice-inference:build-f5-tts --skip-nx-cache',
+    build: 'npx nx run voice-inference:build-chatterbox --skip-nx-cache',
     // Fargate runs the CPU task on x86 or Graviton (voice_cpu_architecture).
     platforms: 'linux/amd64,linux/arm64',
     epoch: 1,
@@ -101,7 +101,7 @@ export const IMAGES = {
   },
   'voice-inference-gpu': {
     dockerfile: 'apps/voice-inference/Dockerfile.gpu',
-    build: 'npx nx run voice-inference:build-f5-tts --skip-nx-cache',
+    build: 'npx nx run voice-inference:build-chatterbox --skip-nx-cache',
     platforms: 'linux/amd64',
     epoch: 1,
     ...workerInputs('apps/voice-inference/Dockerfile'),

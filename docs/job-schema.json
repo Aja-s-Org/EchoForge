@@ -28,6 +28,7 @@
       "minLength": 1
     },
     "sampleTranscript": {
+      "description": "Kept from older clients; Chatterbox needs no transcript of the sample, so the worker ignores it (#121).",
       "type": "string"
     },
     "language": {
@@ -35,9 +36,22 @@
       "pattern": "^[a-z]{2,3}$"
     },
     "speed": {
+      "description": "Kept from older clients; Chatterbox has no speed setting, so the worker ignores it (#121). Pacing replaces it.",
       "type": "number",
       "minimum": 0.5,
       "maximum": 2
+    },
+    "expressiveness": {
+      "description": "Chatterbox's exaggeration (#121): higher is more emotional and dramatic. The worker uses 0.5 when it is missing.",
+      "type": "number",
+      "minimum": 0.25,
+      "maximum": 2
+    },
+    "pacing": {
+      "description": "Chatterbox's cfg_weight (#121): lower is slower and more deliberate, and 0 carries the least accent over from the sample. The worker uses 0.5 when it is missing.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
     },
     "status": {
       "type": "string",

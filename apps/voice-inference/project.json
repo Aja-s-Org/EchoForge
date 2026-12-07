@@ -5,23 +5,23 @@
   "projectType": "application",
   "tags": ["type:app", "lang:python"],
   "targets": {
-    "fetch-f5-tts": {
+    "fetch-chatterbox": {
       "executor": "nx:run-commands",
       "cache": true,
-      "inputs": ["{projectRoot}/f5-tts.json", "{projectRoot}/scripts/f5-tts.mjs"],
-      "outputs": ["{workspaceRoot}/dist/third_party/f5-tts/src"],
+      "inputs": ["{projectRoot}/chatterbox.json", "{projectRoot}/scripts/chatterbox.mjs"],
+      "outputs": ["{workspaceRoot}/dist/third_party/chatterbox/src"],
       "options": {
-        "command": "node apps/voice-inference/scripts/f5-tts.mjs fetch"
+        "command": "node apps/voice-inference/scripts/chatterbox.mjs fetch"
       }
     },
-    "build-f5-tts": {
+    "build-chatterbox": {
       "executor": "nx:run-commands",
       "cache": true,
-      "dependsOn": ["fetch-f5-tts"],
-      "inputs": ["{projectRoot}/f5-tts.json", "{projectRoot}/scripts/f5-tts.mjs", { "env": "PYTHON" }],
-      "outputs": ["{workspaceRoot}/dist/third_party/f5-tts/wheel"],
+      "dependsOn": ["fetch-chatterbox"],
+      "inputs": ["{projectRoot}/chatterbox.json", "{projectRoot}/scripts/chatterbox.mjs", { "env": "PYTHON" }],
+      "outputs": ["{workspaceRoot}/dist/third_party/chatterbox/wheel"],
       "options": {
-        "command": "node apps/voice-inference/scripts/f5-tts.mjs wheel"
+        "command": "node apps/voice-inference/scripts/chatterbox.mjs wheel"
       }
     },
     "test-python": {
@@ -29,7 +29,7 @@
       "inputs": [
         "{projectRoot}/src/**/*.py",
         "{projectRoot}/tests/**/*",
-        "{projectRoot}/f5-tts.json",
+        "{projectRoot}/chatterbox.json",
         "{projectRoot}/models.json",
         "{workspaceRoot}/docs/job-schema.json",
         "{workspaceRoot}/docs/job-event-schema.json",
@@ -51,7 +51,7 @@
     },
     "docker-build": {
       "executor": "nx:run-commands",
-      "dependsOn": ["build-f5-tts"],
+      "dependsOn": ["build-chatterbox"],
       "options": {
         "command": "echo 'Please specify a cloud configuration: -c gcp'"
       },

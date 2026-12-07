@@ -1,7 +1,7 @@
 """Copy the pinned model files from Hugging Face into the models bucket.
 
-    python -m voice_inference.stage_models --bucket gs://BUCKET/models/v1
-    python -m voice_inference.stage_models --bucket s3://BUCKET/models/v1
+    python -m voice_inference.stage_models --bucket s3://BUCKET/models/v2
+    python -m voice_inference.stage_models --bucket gs://BUCKET/models/v2
 
 Reads models.json, downloads each file at its pinned commit, arranges them in
 the layout the service loads from (see the README), and uploads them under the
@@ -37,9 +37,29 @@ class StagedFile:
     target: str  # path relative to the model directory
 
 
-def hf_cache_dir(repository: str) -> str:
-    """Directory of a repo inside a Hugging Face cache (HF_HOME/hub)."""
-    return "huggingface/hub/models--" + repository.replace("/", "--")
+DEFAULT_HF_CACHE_ROOT = "huggingface/hub"
+
+
+def hf_cache_dir(repository: str, root: str = DEFAULT_HF_CACHE_ROOT) -> str:
+    """Directory of a repo inside a Hugging Face cache rooted at ``root``."""
+    return f"{root.strip('/')}/models--" + repository.replace("/", "--")
+
+
+def _cache_root(model: dict[str, Any]) -> str | None:
+    """Where a model's Hugging Face cache goes, or None for plain files.
+
+    ``huggingface_cache`` is true for the default HF_HOME/hub layout, or a
+    directory for a library that passes its own ``cache_dir``: Chatterbox
+    looks Cangjie5_TC.json up in a cache inside its checkpoint directory.
+    """
+    cached = model.get("huggingface_cache", False)
+    if cached is True:
+        return DEFAULT_HF_CACHE_ROOT
+    if isinstance(cached, str) and cached.strip("/"):
+        return cached.strip("/")
+    if cached:
+        raise ValueError(f"huggingface_cache must be true or a directory: {model}")
+    return None
 
 
 def plan(config: dict[str, Any]) -> tuple[list[StagedFile], dict[str, str]]:
@@ -55,15 +75,15 @@ def plan(config: dict[str, Any]) -> tuple[list[StagedFile], dict[str, str]]:
         repository, revision = model["repository"], model["revision"]
         if not repository or not revision:
             raise ValueError(f"Model entry needs repository and revision: {model}")
-        cached = model.get("huggingface_cache", False)
+        root = _cache_root(model)
         for filename, target in model["files"].items():
-            if cached:
-                target = f"{hf_cache_dir(repository)}/snapshots/{revision}/{filename}"
+            if root is not None:
+                target = f"{hf_cache_dir(repository, root)}/snapshots/{revision}/{filename}"
             elif not target:
                 raise ValueError(f"No target path for {repository}/{filename}")
             files.append(StagedFile(repository, revision, filename, target))
-        if cached:
-            extras[f"{hf_cache_dir(repository)}/refs/main"] = revision
+        if root is not None:
+            extras[f"{hf_cache_dir(repository, root)}/refs/main"] = revision
     return files, extras
 
 

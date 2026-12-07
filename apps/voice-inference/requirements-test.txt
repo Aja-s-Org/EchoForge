@@ -1,5 +1,5 @@
-# Test dependencies. f5-tts and google-cloud-storage are stubbed in the tests,
-# so PyTorch and model weights aren't needed.
+# Test dependencies. chatterbox, perth, torch and google-cloud-storage are stubbed
+# in the tests, so PyTorch and model weights aren't needed.
 fastapi>=0.115,<1
 python-multipart>=0.0.9
 numpy>=1.26

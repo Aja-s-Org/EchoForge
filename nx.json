@@ -30,8 +30,8 @@
           "build",
           "coverage",
           "lint",
-          "fetch-f5-tts",
-          "build-f5-tts"
+          "fetch-chatterbox",
+          "build-chatterbox"
         ],
         "useLegacyCache": true
       }

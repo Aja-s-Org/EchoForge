@@ -8,7 +8,7 @@
 !dist/packages/storage-utils/
 
 # apps/voice-inference/Dockerfile
-!dist/third_party/f5-tts/wheel/
+!dist/third_party/chatterbox/wheel/
 !apps/voice-inference/requirements.txt
 !apps/voice-inference/src/
 !docs/
