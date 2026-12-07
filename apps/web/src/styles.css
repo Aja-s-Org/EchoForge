@@ -249,6 +249,29 @@ button {
   letter-spacing: -0.01em;
 }
 .wordmark-accent { color: var(--teal); }
+/* Clone / Enhance (#162). */
+.tool-nav {
+  display: flex;
+  gap: 4px;
+}
+.tool-link {
+  padding: 6px 12px;
+  border-radius: 8px;
+  color: var(--muted);
+  text-decoration: none;
+  font-weight: 500;
+}
+.tool-link:hover { color: var(--text); }
+.tool-link[aria-current='page'] {
+  color: var(--teal-text);
+  background: var(--teal-soft);
+}
+.before-after {
+  display: grid;
+  gap: 12px;
+}
+.before-after audio { width: 100%; }
+
 .header-tools {
   display: flex;
   flex-wrap: wrap;

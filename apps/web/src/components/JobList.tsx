@@ -48,7 +48,7 @@ export function JobList({
         <div className="stack-4">
           <h2 id="files-title" className="section-title">Your files in this tab</h2>
           <p className="small subtle">
-            Only clones started from this browser tab are listed. Updates every few seconds.
+            Only clones and enhancements started from this browser tab are listed. Updates every few seconds.
           </p>
         </div>
         {rows.length > 0 && (

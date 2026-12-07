@@ -13,6 +13,17 @@ export interface StoredJob {
   createdAt: string;
   /** Seconds the API expected the job to run, from the clone response. */
   estimatedTime?: number;
+  /**
+   * `enhance` for an enhancement job (#162): `voice` is then the recording,
+   * `script` and `language` are empty, and `durationSeconds` its length.
+   */
+  kind?: 'enhance';
+  durationSeconds?: number;
+}
+
+/** An enhancement job (#162) rather than a clone. */
+export function isEnhanceJob(job: Pick<StoredJob, 'kind'>): boolean {
+  return job.kind === 'enhance';
 }
 
 const JOB_ID = /^[a-f0-9]{32}$/;

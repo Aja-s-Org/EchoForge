@@ -13,6 +13,7 @@ import { useServices } from '../state/AppContext';
 import {
   accountHref,
   ADMIN_HREF,
+  ENHANCE_HREF,
   HISTORY_HREF,
   navigate,
   SETTINGS_HREF,
@@ -293,7 +294,14 @@ function AccountMenu() {
   );
 }
 
-export function Header({ fileCount }: { fileCount: number }) {
+export function Header({
+  fileCount,
+  tool,
+}: {
+  fileCount: number;
+  /** The tool page open now, marked in the nav: cloning or enhancement (#162). */
+  tool?: 'clone' | 'enhance';
+}) {
   const files =
     fileCount === 0
       ? 'no files yet'
@@ -305,6 +313,14 @@ export function Header({ fileCount }: { fileCount: number }) {
           <LogoMark />
           <Wordmark />
         </a>
+        <nav className="tool-nav" aria-label="Tools">
+          <a href="#/" className="tool-link" aria-current={tool === 'clone' ? 'page' : undefined}>
+            Clone
+          </a>
+          <a href={ENHANCE_HREF} className="tool-link" aria-current={tool === 'enhance' ? 'page' : undefined}>
+            Enhance
+          </a>
+        </nav>
         <div className="header-tools">
           <div className="tab-pill" title="Files are tracked per browser tab">
             <TabIcon size={16} />

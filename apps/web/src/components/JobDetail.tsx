@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import type { JobStatusResponse } from '../api/types';
-import { formatCount, formatTime, shortId } from '../lib/format';
+import { formatClock, formatCount, formatTime, shortId } from '../lib/format';
 import { describeJob, downloadableStatus, stageOf, type Stage } from '../lib/jobView';
 import { LANGUAGES } from './UploadPanel';
-import type { StoredJob } from '../state/jobStore';
+import { isEnhanceJob, type StoredJob } from '../state/jobStore';
 import type { TrackedStatus } from '../state/useJobStatuses';
 import { CopyButton } from './CopyButton';
 import { ArrowLeftIcon, CheckIcon } from './icons';
@@ -83,6 +83,11 @@ export function JobDetail({
   const steps = stepsFor(status);
   const language = LANGUAGES.find((option) => option.code === job.language)?.label ?? job.language;
   const longScript = job.script.length > 600;
+  const enhance = isEnhanceJob(job);
+  const duration = job.durationSeconds ?? status?.enhancement?.durationSeconds;
+  const meta = enhance
+    ? `Recording: ${job.voice} · noise removed${duration !== undefined ? ` · ${formatClock(duration)}` : ''} · started ${formatTime(job.createdAt)}`
+    : `Voice: ${job.voice} · ${formatCount(job.script.length)} characters · ${language} · started ${formatTime(job.createdAt)}`;
 
   return (
     <div className="stack-32">
@@ -97,13 +102,28 @@ export function JobDetail({
             <CopyButton value={job.jobId} label="Copy job ID" />
           </div>
         </div>
-        <h1 id="job-title" className="detail-title">“{job.title}”</h1>
-        <p className="job-meta">
-          Voice: {job.voice} · {formatCount(job.script.length)} characters · {language} · started{' '}
-          {formatTime(job.createdAt)}
-        </p>
+        <h1 id="job-title" className="detail-title">{enhance ? job.title : `“${job.title}”`}</h1>
+        <p className="job-meta">{meta}</p>
 
-        {view.tone === 'ready' ? (
+        {view.tone === 'ready' && enhance ? (
+          // Before/after (#162): the upload, listen-only, beside the result.
+          <div className="before-after">
+            {status?.originalPlaybackUrl && (
+              <div className="stack-4">
+                <p className="small muted">Before</p>
+                <audio controls preload="none" src={status.originalPlaybackUrl} aria-label="Original recording" />
+              </div>
+            )}
+            <div className="stack-4">
+              <p className="small muted">After</p>
+              <ResultActions
+                jobId={job.jobId}
+                downloadable={downloadableStatus(status)}
+                onError={setActionError}
+              />
+            </div>
+          </div>
+        ) : view.tone === 'ready' ? (
           <ResultActions
             jobId={job.jobId}
             downloadable={downloadableStatus(status)}
@@ -141,6 +161,26 @@ export function JobDetail({
         ))}
       </ol>
 
+      {enhance ? (
+        <section className="detail-columns">
+          <div className="panel stack-8 detail-card">
+            <h2 className="card-title">Recording</h2>
+            <p className="mono small">{job.voice}</p>
+            <p className="small subtle">
+              The recording was uploaded for this job only and is deleted from the server within
+              about a day.
+            </p>
+          </div>
+          <div className="panel stack-8 detail-card">
+            <h2 className="card-title">Enhancement</h2>
+            <p className="small">Remove background noise (DeepFilterNet3)</p>
+            <p className="small subtle">
+              The result is a {((status?.enhancement?.sampleRate ?? 48000) / 1000).toFixed(0)} kHz
+              WAV file the same length as the recording.
+            </p>
+          </div>
+        </section>
+      ) : (
       <section className="detail-columns">
         <div className="panel stack-8 detail-card">
           <h2 className="card-title">Reference voice</h2>
@@ -160,6 +200,7 @@ export function JobDetail({
           )}
         </div>
       </section>
+      )}
     </div>
   );
 }

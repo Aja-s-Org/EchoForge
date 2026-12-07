@@ -16,7 +16,7 @@ import {
   type AdminUserDetail,
   type SystemSnapshot,
 } from '../api/admin';
-import { formatCount, formatMinutes, shortId } from '../lib/format';
+import { formatClock, formatCount, formatMinutes, shortId } from '../lib/format';
 import { useServices } from '../state/AppContext';
 import { accountHref, ADMIN_HREF, adminCloneHref, navigate } from '../state/useRoute';
 
@@ -95,7 +95,9 @@ function CloneRow({ clone }: { clone: AdminClone }) {
     formatDate(clone.createdAt),
     clone.backend === 'gpu' ? 'GPU' : 'CPU',
     clone.scope === 'account' ? 'Signed in' : clone.scope === 'anonymous' ? 'Anonymous' : 'API key',
-    `${formatCount(clone.textLength)} characters`,
+    clone.kind === 'enhance'
+      ? `Enhance (${clone.enhancement?.mode ?? 'denoise'}) · ${formatClock(clone.enhancement?.durationSeconds ?? 0)}`
+      : `${formatCount(clone.textLength)} characters`,
     clone.chargedSeconds !== undefined ? `${formatMinutes(clone.chargedSeconds)} charged` : undefined,
   ]
     .filter(Boolean)
@@ -463,9 +465,10 @@ function UsagePanel() {
       <div className="row-between">
         <p className="small muted">
           Audio produced in the last 30 days: {formatMinutes(data.totals.accountSeconds)} signed in,{' '}
-          {formatMinutes(data.totals.anonymousSeconds)} anonymous (UTC days). Usage is the minutes
-          charged when clones finished: open reservations, granted minutes and refunded clones
-          don’t count.
+          {formatMinutes(data.totals.anonymousSeconds)} anonymous (UTC days), of which{' '}
+          {formatMinutes(data.totals.enhanceSeconds ?? 0)} for enhancements. Usage is the minutes
+          charged when jobs finished: open reservations, granted minutes and refunded jobs don’t
+          count.
         </p>
         <button type="button" className="btn btn-ghost" onClick={reload}>
           Refresh
@@ -480,6 +483,7 @@ function UsagePanel() {
               <th scope="col">Day</th>
               <th scope="col">Signed in</th>
               <th scope="col">Anonymous</th>
+              <th scope="col">Of which enhance</th>
             </tr>
           </thead>
           <tbody>
@@ -488,6 +492,7 @@ function UsagePanel() {
                 <td>{day.day}</td>
                 <td>{formatMinutes(day.accountSeconds)}</td>
                 <td>{formatMinutes(day.anonymousSeconds)}</td>
+                <td>{formatMinutes(day.enhanceSeconds ?? 0)}</td>
               </tr>
             ))}
           </tbody>
@@ -628,11 +633,23 @@ function CloneDetailView({ jobId }: { jobId: string }) {
           <dd>{formatDate(data.startedAt)}</dd>
           <dt>Finished</dt>
           <dd>{formatDate(data.completedAt)}</dd>
-          <dt>Text</dt>
-          <dd>
-            {formatCount(data.textLength)} characters
-            {data.parts ? ` in ${data.parts} parts` : ''}
-          </dd>
+          {data.kind === 'enhance' ? (
+            <>
+              <dt>Enhancement</dt>
+              <dd>
+                {data.enhancement?.mode ?? 'denoise'}, {formatClock(data.enhancement?.durationSeconds ?? 0)}{' '}
+                recording, charged {data.enhancement?.creditRate ?? 1} s of audio per second
+              </dd>
+            </>
+          ) : (
+            <>
+              <dt>Text</dt>
+              <dd>
+                {formatCount(data.textLength)} characters
+                {data.parts ? ` in ${data.parts} parts` : ''}
+              </dd>
+            </>
+          )}
           {data.reservedSeconds !== undefined && (
             <>
               <dt>Minutes</dt>

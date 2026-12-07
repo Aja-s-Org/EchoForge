@@ -48,6 +48,11 @@ export interface CloneAccepted {
 
 export interface JobStatusResponse {
   jobId: string;
+  /** `enhance` for an enhancement job (#162); missing for a clone. */
+  kind?: 'enhance';
+  enhancement?: { mode: EnhanceMode; durationSeconds: number; sampleRate: number };
+  /** An enhancement's original recording, listen-only, for the before/after player (#162). */
+  originalPlaybackUrl?: string;
   status: JobStatus;
   /** Current estimate may increase when a GPU task falls back to CPU (#73). */
   estimatedTime?: number;
@@ -101,4 +106,40 @@ export interface ClaimResult {
   transferredSeconds: number;
   /** False when some clones weren't moved this time; claim again shortly. */
   complete?: boolean;
+}
+
+/** Enhancement modes (#162); only `denoise` so far. */
+export type EnhanceMode = 'denoise';
+
+/** POST /voice/enhance (#162). */
+export interface EnhanceRequest {
+  /** Upload key from request-upload. */
+  audioFile: string;
+  mode: EnhanceMode;
+  /** The recording's length as the browser measured it; credits are reserved from it. */
+  durationSeconds: number;
+  /** Sample rate of the result; the API uses 48000 when left out. */
+  sampleRate?: 16000 | 22050 | 24000 | 44100 | 48000;
+}
+
+export interface EnhanceAccepted {
+  jobId: string;
+  status: JobStatus;
+  estimatedTime: number;
+  /** Credit seconds held now, charged on success and returned on failure. */
+  creditSeconds: number;
+}
+
+/** GET /voice/enhance/estimate (#162). */
+export interface EnhanceEstimate {
+  mode: EnhanceMode;
+  durationSeconds: number;
+  /** Seconds from the start of the job to the result. */
+  estimatedSeconds: number;
+  /** Credit seconds (seconds of audio from the balance) it uses. */
+  creditSeconds: number;
+  creditRate: number;
+  /** The longest recording this deployment enhances. */
+  maxDurationSeconds: number;
+  backend: 'cpu';
 }
