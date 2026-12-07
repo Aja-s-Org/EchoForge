@@ -5,6 +5,7 @@ import {
   LoginEndedError,
   LoginRenewalFailedError,
 } from './errors';
+import { clearReturnTo } from '../state/useRoute';
 
 type Fetch = typeof fetch;
 
@@ -221,6 +222,8 @@ export class AccountService {
   async logOut(): Promise<void> {
     const current = this.session;
     this.forget();
+    // A history link kept for after logging in (#120) belongs to this login.
+    clearReturnTo();
     if (!current) return;
     try {
       await this.post('/auth/log-out', { refreshToken: current.refreshToken });

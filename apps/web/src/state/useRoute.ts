@@ -64,6 +64,18 @@ export function rememberReturnTo(hash: string): void {
   }
 }
 
+/**
+ * Forgets the remembered page, on logging out: the next login on this tab,
+ * maybe someone else's, should not jump to it.
+ */
+export function clearReturnTo(): void {
+  try {
+    window.sessionStorage.removeItem(RETURN_TO_KEY);
+  } catch {
+    // Storage blocked: nothing was kept.
+  }
+}
+
 /** The page to open after logging in, once; undefined when there is none. */
 export function takeReturnTo(): string | undefined {
   try {
