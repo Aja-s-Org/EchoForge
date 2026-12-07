@@ -195,6 +195,71 @@ describe('normalizePackageJson', () => {
   });
 });
 
+/**
+ * Paths a Dockerfile reads from the build context: COPY sources and
+ * bind-mount sources. A COPY or mount with `from=` reads another build stage
+ * or an image, not the repository, so it is left out.
+ */
+function contextSources(dockerfile) {
+  const sources = [];
+  for (const line of dockerfile.replace(/\\\r?\n/g, ' ').split(/\r?\n/)) {
+    const copy = line.match(/^\s*COPY\s+(.*)$/i);
+    if (copy) {
+      const words = copy[1].split(/\s+/).filter(Boolean);
+      const flags = words.filter((w) => w.startsWith('--'));
+      if (!flags.some((flag) => /^--from=/i.test(flag))) {
+        sources.push(...words.filter((w) => !w.startsWith('--')).slice(0, -1));
+      }
+    }
+    for (const mount of line.matchAll(/--mount=(\S+)/g)) {
+      const options = Object.fromEntries(
+        mount[1].split(',').map((option) => {
+          const [key, ...value] = option.split('=');
+          return [key, value.join('=')];
+        })
+      );
+      if (options.type === 'bind' && !options.from && options.source) {
+        sources.push(options.source);
+      }
+    }
+  }
+  return sources;
+}
+
+describe('contextSources', () => {
+  it('lists COPY and bind-mount sources from the build context', () => {
+    assert.deepEqual(
+      contextSources(
+        [
+          'FROM python AS app',
+          'COPY apps/x/requirements.txt ./',
+          'COPY --chown=app a b ./dest/',
+          'RUN --mount=type=bind,source=dist/wheel,target=/tmp/w \\',
+          '  pip install /tmp/w/*.whl',
+        ].join('\n')
+      ),
+      ['apps/x/requirements.txt', 'a', 'b', 'dist/wheel']
+    );
+  });
+
+  it('leaves out copies and mounts from another stage or an image', () => {
+    assert.deepEqual(
+      contextSources(
+        [
+          'FROM rust AS rust',
+          'FROM python AS build',
+          'COPY --from=rust /usr/local/cargo /usr/local/cargo',
+          'COPY --chown=app --from=docker.io/library/busybox:1 /bin/sh /bin/sh',
+          'RUN --mount=type=bind,from=build,source=/wheels,target=/tmp/w pip install /tmp/w/*.whl',
+          'RUN --mount=type=cache,target=/root/.cache true',
+          'COPY src ./src',
+        ].join('\n')
+      ),
+      ['src']
+    );
+  });
+});
+
 // The real configuration, against this repository's index.
 describe('IMAGES', () => {
   for (const [image, imageConfig] of Object.entries(IMAGES)) {
@@ -225,24 +290,9 @@ describe('IMAGES', () => {
       });
 
       it('covers every COPY and bind-mount source in the Dockerfile', () => {
-        const dockerfile = readFileSync(
-          join(root, imageConfig.dockerfile),
-          'utf8'
-        ).replace(/\\\r?\n/g, ' ');
-        const sources = [];
-        for (const line of dockerfile.split(/\r?\n/)) {
-          const copy = line.match(/^\s*COPY\s+(.*)$/i);
-          if (copy) {
-            const words = copy[1]
-              .split(/\s+/)
-              .filter((w) => w && !w.startsWith('--'));
-            sources.push(...words.slice(0, -1));
-          }
-          for (const bind of line.matchAll(
-            /--mount=type=bind,source=([^,\s]+)/g
-          ))
-            sources.push(bind[1]);
-        }
+        const sources = contextSources(
+          readFileSync(join(root, imageConfig.dockerfile), 'utf8')
+        );
         assert.ok(sources.length > 0);
         for (const source of sources) {
           if (source.startsWith('dist/')) continue; // built by the nx command, from hashed sources
