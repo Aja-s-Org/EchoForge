@@ -240,8 +240,19 @@ describe('AccountController', () => {
       sub: 'sub-1',
       email: 'ada@example.com',
       name: 'Ada',
+      notifyLongClones: true,
       admin: false,
     });
+  });
+
+  it('says whether the user turned long-clone emails off (#120)', () => {
+    const request = {
+      user: {
+        id: 'account_sub-1',
+        account: { sub: 'sub-1', username: 'sub-1', notifyLongClones: false, groups: [] },
+      },
+    } as unknown as AuthenticatedRequest;
+    expect(controller.me(request)).toMatchObject({ notifyLongClones: false });
   });
 
   it('says whether the logged-in user is an admin (#117)', () => {

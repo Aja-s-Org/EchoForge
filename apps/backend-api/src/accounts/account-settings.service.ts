@@ -26,6 +26,11 @@ import type { AccountClaims } from '../auth/cognito-token-verifier';
 import { CognitoConfig, getCognitoConfig } from '../config/accounts.config';
 import type { AccountTheme } from '../app/dto/settings.schemas';
 import {
+  NOTIFY_LONG_ATTRIBUTE,
+  NOTIFY_LONG_OFF,
+  NOTIFY_LONG_ON,
+} from '../notifications/notify-recipients';
+import {
   ACCOUNT_ERROR_CODES,
   CodeDelivery,
   CognitoClientLike,
@@ -66,6 +71,8 @@ export interface ProfileChanges {
   /** An empty string removes the display name. */
   name?: string;
   theme?: AccountTheme;
+  /** "Email me when long clones finish" (#120), stored in `custom:notify_long`. */
+  notifyLongClones?: boolean;
 }
 
 /**
@@ -86,13 +93,14 @@ export class AccountSettingsService {
   }
 
   /**
-   * Display name and theme. The ID token shows them after the next refresh.
+   * Display name, theme and the long-clone email setting (#120). The ID
+   * token shows them after the next refresh.
    *
-   * A name and a theme are saved in one UpdateUserAttributes call, so they
-   * succeed or fail together. Removing the name is a separate
-   * DeleteUserAttributes call: it runs first, and if the theme then fails,
-   * the error says so (`ProfilePartiallySaved`). Sending the same request
-   * again is harmless.
+   * A name, a theme and the email setting are saved in one
+   * UpdateUserAttributes call, so they succeed or fail together. Removing
+   * the name is a separate DeleteUserAttributes call: it runs first, and if
+   * the rest then fails, the error says so (`ProfilePartiallySaved`).
+   * Sending the same request again is harmless.
    */
   async updateProfile(
     accessToken: string,
@@ -104,6 +112,12 @@ export class AccountSettingsService {
     if (changes.name) attributes.push({ Name: 'name', Value: changes.name });
     if (changes.theme) {
       attributes.push({ Name: THEME_ATTRIBUTE, Value: changes.theme });
+    }
+    if (changes.notifyLongClones !== undefined) {
+      attributes.push({
+        Name: NOTIFY_LONG_ATTRIBUTE,
+        Value: changes.notifyLongClones ? NOTIFY_LONG_ON : NOTIFY_LONG_OFF,
+      });
     }
     if (removeName) {
       await this.call('updateProfile', () =>
@@ -135,7 +149,7 @@ export class AccountSettingsService {
         {
           statusCode: status,
           message:
-            'Your display name was removed, but your theme was not saved. Try again.',
+            'Your display name was removed, but your other changes were not saved. Try again.',
           code: SETTINGS_ERROR_CODES.partiallySaved,
         },
         status
