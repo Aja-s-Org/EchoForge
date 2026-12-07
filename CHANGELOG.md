@@ -1,3 +1,17 @@
+## 0.1.0-alpha.34 (2026-12-07)
+
+### 🩹 Fixes
+
+- **ci:** keep the gpu worker's digest out of the cpu worker's merge ([#146](https://github.com/Aja-s-Org/EchoForge/pull/146))
+
+### 🔥 Performance
+
+- **ci:** build the arm64 worker on a native arm64 runner ([#146](https://github.com/Aja-s-Org/EchoForge/pull/146), [#143](https://github.com/Aja-s-Org/EchoForge/issues/143), [#145](https://github.com/Aja-s-Org/EchoForge/issues/145))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.33 (2026-12-07)
 
 ### 🩹 Fixes
