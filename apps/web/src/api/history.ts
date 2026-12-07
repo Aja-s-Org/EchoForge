@@ -22,8 +22,11 @@ export interface HistoryEntry {
   error?: string;
   /** `enhance` for an enhancement job (#162); missing for a clone. */
   kind?: 'enhance';
-  /** An enhancement's mode and the recording's length in seconds (#162). */
-  enhancement?: { mode: string; durationSeconds: number };
+  /**
+   * An enhancement's mode and the recording's length in seconds (#162), and
+   * its file name when the API kept it.
+   */
+  enhancement?: { mode: string; durationSeconds: number; fileName?: string };
   /** Characters cloned; 0 for an enhancement. */
   textLength: number;
   firstLine: string;

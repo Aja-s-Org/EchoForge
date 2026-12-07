@@ -294,6 +294,29 @@ describe('admin page (#117)', () => {
     expect(screen.getByText('None recorded (before consent was required)')).toBeTruthy();
   });
 
+  it('shows an enhancement job’s kind, settings and file in the list and its details (#162)', async () => {
+    const enhancement = {
+      ...CLONE,
+      kind: 'enhance',
+      textLength: 0,
+      enhancement: { mode: 'denoise', durationSeconds: 62, creditRate: 0.25, fileName: 'interview.wav' },
+    };
+    const { user } = setup((url) => {
+      if (url === '/api/voice/admin/clones?limit=50') return json(200, { clones: [enhancement] });
+      if (url === `/api/voice/admin/clones/${JOB_ID}`) return json(200, enhancement);
+      return undefined;
+    });
+    await user.click(await screen.findByRole('tab', { name: 'Clones' }));
+    const list = await screen.findByRole('list', { name: 'Recent clones' });
+    expect(within(list).getByText(/Enhance \(denoise\) · 1:02 · interview\.wav/)).toBeTruthy();
+    expect(within(list).queryByText(/characters/)).toBeNull();
+
+    await user.click(within(list).getByRole('link'));
+    expect(
+      await screen.findByText(/denoise, 1:02 recording \(interview\.wav\), charged 0\.25 s of audio per second/)
+    ).toBeTruthy();
+  });
+
   it.each([
     ['admin', 'account', 'Not required (admin clone)'],
     ['api-key', 'service', 'Not required (API key client)'],

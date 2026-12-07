@@ -107,6 +107,35 @@ describe('timeLeft (#132)', () => {
   });
 });
 
+describe('enhancement jobs (#162)', () => {
+  const enhance: JobStatusResponse = { ...base, kind: 'enhance' };
+
+  it('calls the working stage "Enhancing", in the list and the stepper', () => {
+    expect(
+      describeJob({ ...enhance, status: 'generating', startedAt: STARTED, progress: 40 }).label
+    ).toBe('Enhancing · 40%');
+    expect(stepsFor({ ...enhance, status: 'generating' }).map((step) => step.label)).toEqual([
+      'Queued',
+      'Starting',
+      'Enhancing',
+      'Saving',
+      'Ready',
+    ]);
+    expect(stepsFor({ ...base, status: 'generating' })[2]?.label).toBe('Generating');
+  });
+
+  it('words failures for a recording, and keeps the too-long advice', () => {
+    expect(failureReason('TimeoutError: deadline', 'enhance')).toMatch(/shorter recording/);
+    expect(failureReason('boom', 'enhance')).toMatch(/enhancing your recording/);
+    expect(failureReason('RecordingTooLongError: 400 s', 'enhance')).toMatch(
+      /longer than your browser reported/
+    );
+    const friendly =
+      'This recording is longer than your browser reported. Convert it to WAV or MP3 and try again.';
+    expect(describeJob({ ...enhance, status: 'failed', error: friendly }).reason).toBe(friendly);
+  });
+});
+
 describe('failureReason', () => {
   it('shows a short friendly message, explaining only timeouts further', () => {
     expect(failureReason('TimeoutError: deadline')).toMatch(/ran out of time/);

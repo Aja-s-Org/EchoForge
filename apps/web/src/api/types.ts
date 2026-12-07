@@ -50,8 +50,12 @@ export interface JobStatusResponse {
   jobId: string;
   /** `enhance` for an enhancement job (#162); missing for a clone. */
   kind?: 'enhance';
-  enhancement?: { mode: EnhanceMode; durationSeconds: number; sampleRate: number };
-  /** An enhancement's original recording, listen-only, for the before/after player (#162). */
+  enhancement?: { mode: EnhanceMode; durationSeconds: number; sampleRate: number; fileName?: string };
+  /**
+   * An enhancement's original recording, listen-only, for the before/after
+   * player (#162). It expires within minutes; `ApiClient.originalPlayback`
+   * signs a fresh link, so this only says the original is still there.
+   */
   originalPlaybackUrl?: string;
   status: JobStatus;
   /** Current estimate may increase when a GPU task falls back to CPU (#73). */

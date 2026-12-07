@@ -38,18 +38,31 @@ function Waveform({ played }: { played: number }) {
  * response's link: an inline playback link to listen, a download link to
  * save. Anonymous visitors only listen (#115): instead of the download
  * button they get a sign-up link, which unlocks downloads of their clones.
+ *
+ * With `loadPlayback` and `playOnly` it is just a player for another
+ * recording, such as an enhancement's original (#162), with the same
+ * fresh-link-on-play handling.
  */
 export function ResultActions({
   jobId,
   compact = false,
   downloadable = false,
   onError,
+  loadPlayback,
+  playOnly = false,
+  label,
 }: {
   jobId: string;
   compact?: boolean;
   /** False for an anonymous visitor's clone (from the job status). */
   downloadable?: boolean;
   onError?: (message: string) => void;
+  /** Signs a fresh playback link; the result's by default. */
+  loadPlayback?: () => Promise<{ playbackUrl: string }>;
+  /** A player only: no download or sign-up button. */
+  playOnly?: boolean;
+  /** Accessible name of the player's audio element. */
+  label?: string;
 }) {
   const { api } = useServices();
   const audio = useRef<HTMLAudioElement>(null);
@@ -73,15 +86,17 @@ export function ResultActions({
     try {
       if (!element.src) {
         setLoading('play');
-        element.src = (await api.playback(jobId)).playbackUrl;
+        element.src = (await (loadPlayback ? loadPlayback() : api.playback(jobId))).playbackUrl;
       }
       await element.play();
     } catch {
       element.removeAttribute('src');
       onError?.(
-        downloadable
-          ? 'Could not play the result. Try again, or download it.'
-          : 'Could not play the result. Try again in a moment.'
+        playOnly
+          ? 'Could not play the recording. Try again in a moment.'
+          : downloadable
+            ? 'Could not play the result. Try again, or download it.'
+            : 'Could not play the result. Try again in a moment.'
       );
     } finally {
       setLoading(undefined);
@@ -127,6 +142,7 @@ export function ResultActions({
         <audio
           ref={audio}
           preload="none"
+          aria-label={label}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
           onEnded={() => {
@@ -142,7 +158,7 @@ export function ResultActions({
           }}
         />
       </div>
-      {downloadable ? (
+      {playOnly ? null : downloadable ? (
         <button
           type="button"
           className="btn btn-primary"
