@@ -74,8 +74,9 @@ describe('history page (#118)', () => {
   });
 
   it('links to the history from the header when logged in', async () => {
-    setup(() => json(200, { entries: [] }));
-    const link = screen.getByRole('link', { name: 'History' });
+    const { user } = setup(() => json(200, { entries: [] }));
+    await user.click(screen.getByRole('button', { name: 'Ada' }));
+    const link = screen.getByRole('menuitem', { name: 'History' });
     expect(link.getAttribute('href')).toBe('#/history');
     // Let the history load finish inside the test, so its state updates are
     // wrapped in act().
@@ -245,7 +246,7 @@ describe('history page (#118)', () => {
     expect(await screen.findByText('Your login has ended, please log in again.')).toBeTruthy();
     expect(services.accounts.getSnapshot()).toBeUndefined();
     expect(window.localStorage.getItem(ACCOUNT_KEY)).toBeNull();
-    expect(screen.queryByRole('link', { name: 'History' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Ada' })).toBeNull();
   });
 
   it('stays logged in with a retryable error when the refresh cannot reach the server', async () => {

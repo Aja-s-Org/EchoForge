@@ -147,7 +147,7 @@ describe('SettingsPage (#116)', () => {
 
     expect(await screen.findByText('Display name saved.')).toBeTruthy();
     expect(
-      screen.getByRole('link', { name: 'Countess, Settings' })
+      screen.getByRole('button', { name: 'Countess' })
     ).toBeTruthy();
     expect(
       calls.find((call) => call.url === '/api/account/profile')?.body
