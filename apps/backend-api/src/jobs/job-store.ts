@@ -110,9 +110,15 @@ export interface VoiceJob {
   id: string;
   voiceSampleFile: string;
   transcription: string;
+  /** Only on jobs from before #121; the worker ignores it. */
   sampleTranscript?: string;
   language?: string;
+  /** Kept from older clients; Chatterbox has no speed setting (#121). */
   speed?: number;
+  /** Chatterbox's exaggeration, 0.25 to 2 (#121). Missing means 0.5. */
+  expressiveness?: number;
+  /** Chatterbox's cfg_weight, 0 to 1 (#121). Missing means 0.5. */
+  pacing?: number;
   status: VoiceJobStatus;
   progress?: VoiceJobProgress;
   /** Missing means cpu. */
@@ -193,6 +199,8 @@ export type NewVoiceJob = Pick<VoiceJob, 'voiceSampleFile' | 'transcription'> &
       | 'sampleTranscript'
       | 'language'
       | 'speed'
+      | 'expressiveness'
+      | 'pacing'
       | 'status'
       | 'progress'
       | 'backend'
@@ -1074,6 +1082,8 @@ export function makeVoiceJob(
     sampleTranscript: input.sampleTranscript,
     language: input.language,
     speed: input.speed,
+    expressiveness: input.expressiveness,
+    pacing: input.pacing,
     status: input.status ?? 'queued',
     progress: input.progress ? { ...input.progress } : undefined,
     backend: input.backend,

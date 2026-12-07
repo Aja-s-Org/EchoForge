@@ -92,6 +92,8 @@ export class VoiceController {
         sampleTranscript: body.sampleTranscript,
         language: body.language,
         speed: body.speed,
+        expressiveness: body.expressiveness,
+        pacing: body.pacing,
       };
 
       // Get client IP for rate limiting
@@ -137,6 +139,8 @@ export class VoiceController {
           voiceSampleFile: body.voiceSampleFile,
           language: body.language,
           speed: body.speed,
+          expressiveness: body.expressiveness,
+          pacing: body.pacing,
         },
       });
     }
@@ -325,6 +329,8 @@ export class VoiceController {
         sampleTranscript: body.sampleTranscript,
         language: body.language,
         speed: body.speed,
+        expressiveness: body.expressiveness,
+        pacing: body.pacing,
       };
 
       // Get client IP for rate limiting

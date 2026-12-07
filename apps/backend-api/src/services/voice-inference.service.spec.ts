@@ -8,8 +8,9 @@ const request = {
   voiceSample: Buffer.from('RIFF....WAVE'),
   voiceSampleFileName: 'sample.wav',
   text: 'Hello there',
-  sampleTranscript: 'This is my voice.',
-  speed: 1.25,
+  language: 'fr',
+  expressiveness: 1.5,
+  pacing: 0,
 };
 
 function audioResponse(audio = Buffer.from('wav bytes'), sampleRate = '24000'): Response {
@@ -72,8 +73,10 @@ describe('VoiceInferenceService', () => {
     expect(init.dispatcher).toBeInstanceOf(Agent);
     const form = init.body as FormData;
     expect(form.get('text')).toBe('Hello there');
-    expect(form.get('sample_transcript')).toBe('This is my voice.');
-    expect(form.get('speed')).toBe('1.25');
+    expect(form.get('language')).toBe('fr');
+    expect(form.get('expressiveness')).toBe('1.5');
+    // 0 is a real setting (least accent), not "missing".
+    expect(form.get('pacing')).toBe('0');
     const sample = form.get('voice_sample') as File;
     expect(sample.name).toBe('sample.wav');
     expect(Buffer.from(await sample.arrayBuffer())).toEqual(request.voiceSample);
@@ -82,11 +85,12 @@ describe('VoiceInferenceService', () => {
   it('leaves out optional fields that are not set', async () => {
     fetchMock.mockResolvedValue(audioResponse());
 
-    await service.clone({ ...request, sampleTranscript: undefined, speed: undefined });
+    await service.clone({ ...request, language: undefined, expressiveness: undefined, pacing: undefined });
 
     const form = fetchMock.mock.calls[0][1].body as FormData;
-    expect(form.has('sample_transcript')).toBe(false);
-    expect(form.has('speed')).toBe(false);
+    for (const field of ['language', 'expressiveness', 'pacing', 'sample_transcript', 'speed']) {
+      expect(form.has(field)).toBe(false);
+    }
   });
 
   it('reports the service error detail', async () => {

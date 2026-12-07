@@ -110,11 +110,26 @@ describe('shared job schema', () => {
       sampleTranscript: 'My voice sample.',
       language: 'en',
       speed: 1.2,
+      expressiveness: 1.5,
+      pacing: 0,
       status: 'queued',
       progress: { stage: 'generating', current: 2, total: 5 },
     });
 
     expect(validate(schema, toJsonJob(job))).toEqual([]);
+  });
+
+  it('rejects sliders outside their ranges (#121)', async () => {
+    const store = new InMemoryJobStore();
+    const job = await store.create({
+      voiceSampleFile: 'uploads/1234567890-audio.wav',
+      transcription: 'Hello, this is a test.',
+      status: 'queued',
+    });
+
+    for (const bad of [{ expressiveness: 0.1 }, { expressiveness: 2.5 }, { pacing: -1 }, { pacing: 1.1 }]) {
+      expect(validate(schema, { ...toJsonJob(job), ...bad })).not.toEqual([]);
+    }
   });
 
   it('accepts queue and worker fields', async () => {

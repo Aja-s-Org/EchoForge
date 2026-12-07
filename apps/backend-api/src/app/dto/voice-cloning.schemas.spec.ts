@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ALLOWED_AUDIO_CONTENT_TYPES,
+  CLONE_LANGUAGES,
   CLONE_WITH_UPLOAD_MAX_BYTES,
 } from '../../config/voice-constants';
 import {
@@ -53,6 +54,75 @@ describe('UploadAndCloneSchema', () => {
     const body = UploadAndCloneSchema.parse({ transcription: 'Hello', sampleTranscript: 'My voice.' });
     expect(body.sampleTranscript).toBe('My voice.');
     expect(body.speed).toBe(1);
+  });
+});
+
+describe('clone settings (#121)', () => {
+  const message = (result: { error?: { issues: { message: string }[] } }) =>
+    result.error?.issues.map((issue) => issue.message).join('; ');
+
+  it('defaults expressiveness and pacing to 0.5 when they are left out', () => {
+    expect(CloneVoiceSchema.parse(clone)).toMatchObject({ expressiveness: 0.5, pacing: 0.5 });
+    expect(UploadAndCloneSchema.parse({ transcription: 'Hello' })).toMatchObject({
+      expressiveness: 0.5,
+      pacing: 0.5,
+    });
+  });
+
+  it('accepts the ends of each range, including a pacing of 0', () => {
+    for (const [expressiveness, pacing] of [
+      [0.25, 0],
+      [2, 1],
+    ]) {
+      expect(CloneVoiceSchema.parse({ ...clone, expressiveness, pacing })).toMatchObject({
+        expressiveness,
+        pacing,
+      });
+    }
+  });
+
+  it('rejects values outside the ranges with a message naming the range', () => {
+    for (const expressiveness of [0.2, 2.01]) {
+      expect(message(CloneVoiceSchema.safeParse({ ...clone, expressiveness }))).toBe(
+        'expressiveness must be between 0.25 and 2.0',
+      );
+    }
+    for (const pacing of [-0.1, 1.5]) {
+      expect(message(CloneVoiceSchema.safeParse({ ...clone, pacing }))).toBe(
+        'pacing must be between 0 and 1.0',
+      );
+    }
+  });
+
+  it('rejects strings in JSON bodies', () => {
+    expect(CloneVoiceSchema.safeParse({ ...clone, pacing: '0.5' }).success).toBe(false);
+  });
+
+  it('coerces multipart strings and treats an empty field as not sent', () => {
+    expect(
+      UploadAndCloneSchema.parse({ transcription: 'Hello', expressiveness: '1.25', pacing: '0' }),
+    ).toMatchObject({ expressiveness: 1.25, pacing: 0 });
+    expect(
+      UploadAndCloneSchema.parse({ transcription: 'Hello', expressiveness: '', pacing: '' }),
+    ).toMatchObject({ expressiveness: 0.5, pacing: 0.5 });
+    expect(UploadAndCloneSchema.safeParse({ transcription: 'Hello', pacing: 'fast' }).success).toBe(
+      false,
+    );
+    expect(message(UploadAndCloneSchema.safeParse({ transcription: 'Hello', expressiveness: '3' }))).toBe(
+      'expressiveness must be between 0.25 and 2.0',
+    );
+  });
+
+  it('accepts the Chatterbox languages and rejects the rest, Japanese included', () => {
+    for (const language of CLONE_LANGUAGES) {
+      expect(CloneVoiceSchema.safeParse({ ...clone, language }).success).toBe(true);
+    }
+    expect(CloneVoiceSchema.parse(clone).language).toBe('en');
+    for (const language of ['ja', 'xx', 'EN']) {
+      expect(message(CloneVoiceSchema.safeParse({ ...clone, language }))).toMatch(
+        /^language must be one of: ar, da/,
+      );
+    }
   });
 });
 

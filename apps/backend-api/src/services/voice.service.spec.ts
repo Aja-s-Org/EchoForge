@@ -239,6 +239,21 @@ describe('VoiceService', () => {
     expect(queue.published).toEqual([]);
   });
 
+  it('stores the sliders on the job, with defaults, and not the sample transcript (#121)', async () => {
+    const tuned = await voiceService.cloneVoice({
+      ...request,
+      sampleTranscript: 'My voice.',
+      expressiveness: 1.4,
+      pacing: 0,
+    });
+    const tunedJob = (await store.get(tuned.jobId))!;
+    expect(tunedJob).toMatchObject({ expressiveness: 1.4, pacing: 0 });
+    expect(tunedJob.sampleTranscript).toBeUndefined();
+
+    const plain = await voiceService.cloneVoice(request);
+    expect(await store.get(plain.jobId)).toMatchObject({ expressiveness: 0.5, pacing: 0.5 });
+  });
+
   it('bases estimatedTime on the text length', async () => {
     vi.stubEnv('VOICE_SPLIT_MAX_PARTS', '1');
     vi.stubEnv('VOICE_CLONE_STARTUP_SECONDS', '100');

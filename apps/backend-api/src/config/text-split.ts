@@ -1,10 +1,10 @@
 /**
  * Split a long clone text into parts for parallel CPU tasks (#52).
  *
- * Parts end at sentence boundaries, the same places F5-TTS already splits a
- * text into batches, so the joins sound like its own batch joins. A sentence
- * longer than a part's target is split at word boundaries, and a long run of
- * text with no spaces (CJK) at the target length.
+ * Parts end at sentence boundaries, the same places the worker splits a text
+ * for Chatterbox (chunking.py), so the joins sound like its own piece joins.
+ * A sentence longer than a part's target is split at word boundaries, and a
+ * long run of text with no spaces (CJK) at the target length.
  */
 
 /** Sentence ends: Latin punctuation before whitespace, or CJK punctuation. */
