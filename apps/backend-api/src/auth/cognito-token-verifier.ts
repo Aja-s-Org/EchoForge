@@ -2,6 +2,10 @@ import { Injectable, Logger } from '@nestjs/common';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import type { Jwks } from 'aws-jwt-verify/jwk';
 import { CognitoConfig, getCognitoConfig } from '../config/accounts.config';
+import {
+  NOTIFY_LONG_ATTRIBUTE,
+  notifyLongClonesFrom,
+} from '../notifications/notify-recipients';
 
 export const ACCOUNT_TOKEN_VERIFIER = Symbol('ACCOUNT_TOKEN_VERIFIER');
 
@@ -13,6 +17,11 @@ export interface AccountClaims {
   name?: string;
   /** `custom:theme` (#116), when the user has saved one. */
   theme?: string;
+  /**
+   * From `custom:notify_long` (#120): false only when the user turned the
+   * long-clone emails off.
+   */
+  notifyLongClones?: boolean;
   /** `cognito:username`, needed to refresh tokens with a client secret. */
   username: string;
   groups: string[];
@@ -83,6 +92,7 @@ export class CognitoIdTokenVerifier implements AccountTokenVerifier {
         ...(typeof payload['custom:theme'] === 'string'
           ? { theme: payload['custom:theme'] }
           : {}),
+        notifyLongClones: notifyLongClonesFrom(payload[NOTIFY_LONG_ATTRIBUTE]),
         groups: Array.isArray(groups)
           ? groups.filter((group): group is string => typeof group === 'string')
           : [],

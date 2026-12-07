@@ -162,6 +162,8 @@ export class AccountController {
       email: account?.email,
       name: account?.name,
       theme: account?.theme,
+      // "Email me when long clones finish" (#120); on unless turned off.
+      notifyLongClones: account?.notifyLongClones !== false,
       // Member of the Cognito `admin` group (#117).
       admin: isAdmin(account),
     };

@@ -11,7 +11,10 @@ const email = z
   .max(254, 'email must be 254 characters or fewer')
   .email('email must be an email address');
 
-/** `PATCH /account/profile`: either or both fields. An empty name removes it. */
+/**
+ * `PATCH /account/profile`: any of the fields. An empty name removes it.
+ * `notifyLongClones` (#120) turns the "clone finished" emails on or off.
+ */
 export const UpdateProfileSchema = z
   .object({
     name: z
@@ -24,11 +27,18 @@ export const UpdateProfileSchema = z
         errorMap: () => ({ message: 'theme must be light, dark or system' }),
       })
       .optional(),
+    notifyLongClones: z
+      .boolean({ invalid_type_error: 'notifyLongClones must be true or false' })
+      .optional(),
   })
   .strict()
-  .refine((body) => body.name !== undefined || body.theme !== undefined, {
-    message: 'Send a name, a theme or both',
-  });
+  .refine(
+    (body) =>
+      body.name !== undefined ||
+      body.theme !== undefined ||
+      body.notifyLongClones !== undefined,
+    { message: 'Send a name, a theme or notifyLongClones' }
+  );
 export type UpdateProfileDto = z.infer<typeof UpdateProfileSchema>;
 
 /**

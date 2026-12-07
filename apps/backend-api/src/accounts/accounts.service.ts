@@ -24,6 +24,10 @@ import { createHmac } from 'crypto';
 import { CognitoConfig, getCognitoConfig } from '../config/accounts.config';
 import { RateLimitException } from '../auth/rate-limit.exception';
 import { isAdmin } from '../auth/admin-role';
+import {
+  NOTIFY_LONG_ATTRIBUTE,
+  notifyLongClonesFrom,
+} from '../notifications/notify-recipients';
 
 /** The subset of the SDK client the service uses; replaced in tests. */
 export interface CognitoClientLike {
@@ -38,6 +42,8 @@ export interface AccountUser {
   name?: string;
   /** `custom:theme` (#116): light, dark or system. */
   theme?: string;
+  /** `custom:notify_long` (#120): long-clone emails, on unless turned off. */
+  notifyLongClones: boolean;
   username: string;
   /** True for members of the `admin` group (#117); a UI hint only. */
   admin?: boolean;
@@ -298,6 +304,7 @@ export class AccountsService {
         ...(typeof claims['custom:theme'] === 'string'
           ? { theme: claims['custom:theme'] }
           : {}),
+        notifyLongClones: notifyLongClonesFrom(claims[NOTIFY_LONG_ATTRIBUTE]),
         // Only tells the web app to show the admin page (#117); every admin
         // route checks the verified token's groups on the server.
         ...(isAdmin({ groups: tokenGroups(claims) }) ? { admin: true } : {}),

@@ -61,6 +61,26 @@ describe('AccountSettingsService (#116)', () => {
     });
   });
 
+  it('saves the long-clone email setting as custom:notify_long (#120)', async () => {
+    const { service, send } = setup();
+
+    await service.updateProfile('access-1', { notifyLongClones: false });
+    await service.updateProfile('access-1', { theme: 'light', notifyLongClones: true });
+
+    expect(send).toHaveBeenCalledTimes(2);
+    expect((send.mock.calls[0]?.[0] as UpdateUserAttributesCommand).input).toEqual({
+      AccessToken: 'access-1',
+      UserAttributes: [{ Name: 'custom:notify_long', Value: 'off' }],
+    });
+    expect((send.mock.calls[1]?.[0] as UpdateUserAttributesCommand).input).toEqual({
+      AccessToken: 'access-1',
+      UserAttributes: [
+        { Name: THEME_ATTRIBUTE, Value: 'light' },
+        { Name: 'custom:notify_long', Value: 'on' },
+      ],
+    });
+  });
+
   it('removes the display name when it is empty', async () => {
     const { service, send } = setup();
 

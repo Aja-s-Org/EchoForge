@@ -127,6 +127,8 @@ describe('AccountsService', () => {
       email: 'ada@example.com',
       name: 'Ada',
       'custom:theme': 'dark',
+      // #120: the user turned long-clone emails off.
+      'custom:notify_long': 'off',
       exp,
     });
     const { service, send } = setup(() => ({
@@ -151,6 +153,7 @@ describe('AccountsService', () => {
         email: 'ada@example.com',
         name: 'Ada',
         theme: 'dark',
+        notifyLongClones: false,
       },
     });
     const command = sent<InitiateAuthCommand>(send);
