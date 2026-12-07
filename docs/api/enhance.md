@@ -8,6 +8,8 @@ The only mode so far is `denoise`: [DeepFilterNet3](https://github.com/Rikorose/
 
 Ask for an upload with [`POST /voice/request-upload`](./reference#post-voice-request-upload) and post the file to the returned URL, exactly as for a clone's sample. The same formats (WAV, MP3, FLAC, OGG) and the same size limit (`VOICE_SAMPLE_MAX_BYTES`, 50 MB by default) apply. Uploads are deleted after about a day.
 
+A recording has two limits: its file size (50 MB by default) and its length (`maxDurationSeconds` from the estimate, one hour by default). Uncompressed WAV reaches 50 MB long before an hour: a 48 kHz stereo 16-bit WAV after about 4½ minutes, a 16 kHz mono one after about 27. Send long recordings in a compressed format such as MP3: an hour of speech as a 64 kbps MP3 is about 29 MB. The web app checks the size before it uploads anything.
+
 ## 2. Check the estimate (optional)
 
 ```http
@@ -19,14 +21,14 @@ GET /voice/enhance/estimate?mode=denoise&durationSeconds=93.4
   "mode": "denoise",
   "durationSeconds": 93.4,
   "estimatedSeconds": 85,
-  "creditSeconds": 94,
-  "creditRate": 1,
+  "creditSeconds": 24,
+  "creditRate": 0.25,
   "maxDurationSeconds": 3600,
   "backend": "cpu"
 }
 ```
 
-`estimatedSeconds` is how long the job should take once it starts. `creditSeconds` is how many seconds of audio it takes from the caller's [credits](./credits): the recording's length times `creditRate`, rounded up, at least one. `maxDurationSeconds` is the longest recording this deployment enhances. The endpoint reads no state, so the web app calls it as soon as it knows the file's length.
+`estimatedSeconds` is how long the job should take once it starts. `creditSeconds` is how many seconds of audio it takes from the caller's [credits](./credits): the recording's length times `creditRate`, rounded up, at least one. `creditRate` is 0.25 by default (93.4 × 0.25 = 23.35, so 24), configurable with [`VOICE_ENHANCE_DENOISE_CREDIT_RATE`](./configuration#voice-enhancement). `maxDurationSeconds` is the longest recording this deployment enhances. The endpoint reads no state, so the web app calls it as soon as it knows the file's length.
 
 ## 3. Start the job
 
@@ -47,10 +49,10 @@ Content-Type: application/json
 
 The answer is `202` with `{ jobId, status: "queued", estimatedTime, creditSeconds }`.
 
-Credits work as for a clone: `creditSeconds` is held when the job is accepted, settled to the recording's real length times the rate when it finishes, and returned in full if it fails. The worker measures the recording itself and fails the job, with nothing charged, if it is more than 5% and a second longer than `durationSeconds`. Enhancement jobs count towards the same per-tab limits as clones. No voice-consent attestation is needed: nothing is cloned.
+Credits work as for a clone: `creditSeconds` is held when the job is accepted, settled to the recording's real length times the rate when it finishes, and returned in full if it fails. The worker measures the recording itself and fails the job, with nothing charged, if it is more than 5% and a second longer than `durationSeconds`. A web user then sees "This recording is longer than your browser reported. Convert it to WAV or MP3 and try again."; API-key callers get the worker's `RecordingTooLongError`. Measure MP3 files by decoding them: their header length is only an estimate. Enhancement jobs count towards the same per-tab limits as clones. No voice-consent attestation is needed: nothing is cloned.
 
 ## 4. Poll and download
 
-Poll [`GET /voice/jobs/:jobId`](./reference#get-voice-jobs-jobid) as for a clone. An enhancement job's status also has `kind: "enhance"`, `enhancement` (`mode`, `durationSeconds`, `sampleRate`) and, while the upload is kept, `originalPlaybackUrl`: a short-lived listen-only link to the recording as uploaded, for a before/after comparison. Download the result with [`GET /voice/results/:jobId`](./reference#get-voice-results-jobid) or play it with its `/playback` link; anonymous visitors can only listen, as with clones.
+Poll [`GET /voice/jobs/:jobId`](./reference#get-voice-jobs-jobid) as for a clone. An enhancement job's status also has `kind: "enhance"`, `enhancement` (`mode`, `durationSeconds`, `sampleRate` and, when the upload key has one, the recording's `fileName`) and, while the upload is kept, `originalPlaybackUrl`: a listen-only link to the recording as uploaded, for a before/after comparison. That link expires after five minutes; [`GET /voice/results/:jobId/original/playback`](./reference#get-voice-results-jobid-original-playback) signs a fresh one whenever it is needed. Download the result with [`GET /voice/results/:jobId`](./reference#get-voice-results-jobid) or play it with its `/playback` link; anonymous visitors can only listen, as with clones.
 
-Enhancement jobs appear in a signed-in user's [history](./history) next to their clones, with `kind: "enhance"` and `enhancement` (`mode`, `durationSeconds`); `textLength` is `0` and `firstLine` empty.
+Enhancement jobs appear in a signed-in user's [history](./history) next to their clones, with `kind: "enhance"` and `enhancement` (`mode`, `durationSeconds`, `fileName` when known); `textLength` is `0` and `firstLine` empty.

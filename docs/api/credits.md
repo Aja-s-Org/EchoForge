@@ -55,6 +55,17 @@ The web app uses a copy of the same function to show the cost of a script before
 
 A shorter script may still fit.
 
+## Enhancements {#enhancements}
+
+An [enhancement](./enhance) job (#162) uses the same balances, but is charged per second of **input** recording rather than of generated speech:
+
+1. **Rate.** Each mode has a rate in credit seconds per second of recording. `denoise` is **0.25** by default, so a minute of recording costs 15 credit seconds; set it with `VOICE_ENHANCE_DENOISE_CREDIT_RATE` (Terraform `voice_enhance_denoise_credit_rate`). The rate is fixed on the job when it is accepted, so changing it later doesn't alter a running job's charge.
+2. **Reserve.** `POST /voice/enhance` reserves `ceil(durationSeconds × rate)` seconds, at least one, from the length the client declared. Over the balance, it is refused with `402` ("This enhancement needs …"). [`GET /voice/enhance/estimate`](./enhance#_2-check-the-estimate-optional) returns the same figure as `creditSeconds` beforehand.
+3. **Settle.** When it completes, the charge becomes the recording's length as the worker measured it (the `completed` event's `durationMs`) times the same rate, rounded up to whole seconds. Like a clone, it can come out slightly over the reservation (the worker accepts up to 5% and one second over the declared length).
+4. **Refund.** A failed enhancement, including one refused for being much longer than declared, gives back its whole reservation.
+
+Settled enhancement seconds count as usage like a clone's, and the daily usage record also keeps them apart as `enhanceSeconds` ([admin usage](./admin#account-tools)).
+
 ## GET /voice/credits {#get-voice-credits}
 
 The caller's balance. Send the web token, and the ID token in `X-Account-Token` when logged in. An API key gets `{ "scope": "service", "unlimited": true }`, and so does every caller when credits are off (`VOICE_CREDITS_ENABLED=false`): the web app then shows no balance and refuses nothing. The web app only asks once the tab has a web session, so a page view doesn't open one.
