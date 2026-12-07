@@ -1,3 +1,13 @@
+## 0.1.0-alpha.33 (2026-12-07)
+
+### 🩹 Fixes
+
+- **ci:** post the major-update dependabot comment with the workflow token ([#149](https://github.com/Aja-s-Org/EchoForge/issues/149))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.32 (2026-12-07)
 
 ### 🚀 Features
