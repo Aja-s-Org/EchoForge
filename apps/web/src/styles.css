@@ -251,8 +251,12 @@ button {
 .wordmark-accent { color: var(--teal); }
 .header-tools {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: center;
+  /* On a wrapped row it stays right-aligned, so the account menu opens on screen. */
+  justify-content: flex-end;
+  margin-left: auto;
 }
 .tab-pill {
   display: flex;
@@ -887,9 +891,6 @@ button {
 }
 .btn-danger:hover:not(:disabled) { background: var(--danger-hover); }
 .btn-danger:disabled { opacity: 0.5; }
-a.account-name { text-decoration: none; }
-a.account-name:hover { color: var(--text); }
-
 /* ---------- Accounts (#114) ---------- */
 
 .account-menu {
@@ -902,9 +903,54 @@ a.account-name:hover { color: var(--text); }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--muted);
-  font-size: 14px;
 }
+
+/* Account menu button and dropdown (#141). */
+.user-menu { position: relative; }
+.user-menu-button { padding: 0 12px 0 16px; gap: 6px; }
+.user-menu-chevron { flex: none; color: var(--muted); transition: transform 120ms; }
+.user-menu-button[aria-expanded='true'] { background: var(--hover); }
+.user-menu-button[aria-expanded='true'] .user-menu-chevron { transform: rotate(180deg); }
+.user-menu-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  min-width: 180px;
+  /* Never wider than a phone screen less the header's side padding. */
+  max-width: calc(100vw - 32px);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.28);
+}
+:root[data-theme='light'] .user-menu-list { box-shadow: 0 12px 32px rgb(15 27 32 / 0.14); }
+.user-menu-list:focus { outline: none; }
+.user-menu-item {
+  min-height: 44px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.user-menu-item:hover,
+.user-menu-item:focus { background: var(--hover); color: var(--text); }
+.user-menu-item:focus-visible { outline-offset: -2px; }
+.user-menu-item[aria-disabled='true'] { cursor: not-allowed; color: var(--muted); }
 .auth-card {
   width: 100%;
   max-width: 440px;
@@ -1008,7 +1054,7 @@ a.account-name:hover { color: var(--text); }
 
 @media (max-width: 640px) {
   .auth-card { padding: 20px; }
-  .account-name { max-width: 140px; }
+  .account-name { max-width: 120px; }
   .site-header-inner { padding: 12px 16px; }
   .page { padding: 28px 16px 64px; gap: 36px; }
   .page-title { font-size: 30px; }

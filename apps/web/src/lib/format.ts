@@ -40,6 +40,16 @@ export function formatTime(iso: string | undefined): string {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+/**
+ * Upper-cases the first letter for display: "aja" → "Aja" (#141). The rest is
+ * left as typed, and the stored value never changes. Works on the first code
+ * point, so an emoji or accented letter at the start isn't split.
+ */
+export function capitalise(text: string): string {
+  const [first = '', ...rest] = text;
+  return first.toUpperCase() + rest.join('');
+}
+
 /** "327334bf…1152" */
 export function shortId(jobId: string): string {
   return jobId.length > 12 ? `${jobId.slice(0, 8)}…${jobId.slice(-4)}` : jobId;

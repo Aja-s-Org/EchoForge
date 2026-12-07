@@ -22,6 +22,9 @@ function Icon({ size = 18, children, strokeWidth = 2, ...rest }: IconProps) {
   );
 }
 
+export const ChevronDownIcon = (p: IconProps) => (
+  <Icon {...p}><path d="m6 9 6 6 6-6" /></Icon>
+);
 export const UploadIcon = (p: IconProps) => (
   <Icon {...p}><path d="M12 16V4" /><path d="m6 10 6-6 6 6" /><path d="M4 20h16" /></Icon>
 );
