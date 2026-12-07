@@ -18,7 +18,14 @@ ENV CARGO_HOME=/usr/local/cargo \
 RUN apt-get update \
   && apt-get install -y --no-install-recommends build-essential \
   && rm -rf /var/lib/apt/lists/*
-RUN pip wheel --no-cache-dir --no-deps --wheel-dir /wheels deepfilterlib==0.5.6
+# The wheel maturin builds carries no licence file, so the sdist's licence
+# texts (MIT or Apache-2.0) are kept for the image as well.
+RUN pip download --no-cache-dir --no-deps --no-binary deepfilterlib --dest /sdist deepfilterlib==0.5.6 \
+  && pip wheel --no-cache-dir --no-deps --wheel-dir /wheels /sdist/*.tar.gz \
+  && mkdir -p /licenses \
+  && tar -xzf /sdist/*.tar.gz -C /licenses --strip-components=1 \
+    --wildcards --no-wildcards-match-slash '*/LICENSE-MIT' '*/LICENSE-APACHE' \
+  && test -s /licenses/LICENSE-MIT && test -s /licenses/LICENSE-APACHE
 
 FROM docker.io/python:3.12-slim-bookworm
 
@@ -57,6 +64,7 @@ RUN --mount=type=bind,source=dist/third_party/chatterbox/wheel,target=/tmp/chatt
 RUN --mount=type=bind,from=deepfilterlib,source=/wheels,target=/tmp/deepfilterlib-wheel \
   pip install --no-cache-dir --no-deps /tmp/deepfilterlib-wheel/*.whl deepfilternet==0.5.6 \
   && python -W ignore -c "from df.enhance import enhance, init_df; import libdf"
+COPY --from=deepfilterlib /licenses/ /usr/share/licenses/deepfilterlib/
 
 # Chinese text is segmented with pkuseg, which downloads its model on first
 # use. Fetch it now (spacy-pkuseg checks its hash), so tasks start offline.
@@ -84,6 +92,12 @@ ENV PYTHONPATH=/app/src \
   TQDM_DISABLE=1 \
   PORT=8080
 USER app
+
+# Initialise DeepFilterNet the way the worker does (without the staged model)
+# with nothing on the PATH, so loading code that shells out (DeepFilterNet's
+# logger calls git at most log levels) fails the build, not every enhance job.
+RUN env PATH=/nonexistent /usr/local/bin/python -W ignore -c \
+  "from voice_inference.enhance import check_deepfilternet_init; check_deepfilternet_init()"
 
 EXPOSE 8080
 CMD ["python", "-m", "voice_inference"]
