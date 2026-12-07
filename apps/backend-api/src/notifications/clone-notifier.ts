@@ -42,7 +42,8 @@ export type NotifyOutcome =
   | 'lookup-failed'
   | 'claim-failed'
   | 'send-failed'
-  | 'send-unconfirmed';
+  | 'send-unconfirmed'
+  | 'claim-stuck';
 
 export interface NotifyResult {
   outcome: NotifyOutcome;
@@ -115,7 +116,9 @@ export class StreamCloneFinishedHook implements CloneFinishedHook {
  * replayed event finds the claim and sends nothing. If the send then fails
  * clearly before SES took the message (throttling, a 5xx), the claim is
  * given back (`releaseNotification`) and the stream is asked to retry, which
- * sends it then. After a timeout or a dropped connection the claim stays and
+ * sends it then. If giving the claim back fails too, nothing retries (a retry
+ * would find the claim and send nothing) and the log says the claim is stuck.
+ * After a timeout or a dropped connection the claim stays and
  * nothing retries, since SES may already have sent it: at most once, so one
  * missed email rather than a duplicate. A permanent failure (SES refusing
  * the recipient, say) keeps the claim and is not retried either: one missed
@@ -233,7 +236,11 @@ export class CloneNotifier implements OnModuleInit {
       // is not a MailSendError is unknown and treated as ambiguous.
       const failure = error instanceof MailSendError ? error : undefined;
       if (failure?.transient) {
-        await this.release(jobId, now);
+        if (!(await this.release(jobId, now))) {
+          // The claim is still there, so a retry would only find it and send
+          // nothing: say so (release logged it) instead of asking for one.
+          return { outcome: 'claim-stuck', retry: false };
+        }
         this.logger.error(
           `Could not email the owner of ${job.status} job ${jobId}: ${failure.message}; ` +
             'asking for a retry'
@@ -256,15 +263,29 @@ export class CloneNotifier implements OnModuleInit {
     return { outcome: 'sent', retry: false };
   }
 
-  private async release(jobId: string, claimedAt: Date): Promise<void> {
+  /**
+   * Gives a claim back after a clear pre-send failure. True when it was
+   * released; false when the claim stays (the write failed, or the store
+   * cannot release), in which case the email will not be sent.
+   */
+  private async release(jobId: string, claimedAt: Date): Promise<boolean> {
+    let reason: string;
     try {
-      await this.store?.releaseNotification?.(jobId, claimedAt);
+      if (this.store?.releaseNotification) {
+        await this.store.releaseNotification(jobId, claimedAt);
+        return true;
+      }
+      reason = 'the store cannot release claims';
     } catch (error) {
-      // The claim stays: a retry finds it and sends nothing.
-      this.logger.error(
-        `Could not release the email claim of job ${jobId}: ${errorMessage(error)}`
-      );
+      // The name only, never the message or the address.
+      reason = errorName(error);
     }
+    // The claim stays: a retry would find it and send nothing.
+    this.logger.error(
+      `The email claim of job ${jobId} is stuck: could not release it after a ` +
+        `transient send failure (${reason}); the email will not be sent`
+    );
+    return false;
   }
 }
 

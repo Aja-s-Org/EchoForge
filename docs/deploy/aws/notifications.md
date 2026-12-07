@@ -47,7 +47,7 @@ On the very first deploy of a new stack none of these exists yet, so the emails 
 
 Each clone gets at most one email. Before sending, the API writes a `notifiedAt` claim on the job with a conditional update, so a retried or replayed stream record finds the claim and sends nothing. What happens when a step fails:
 
-- **SES throttling or a 5xx answer:** SES clearly did not take the message. The API removes the claim and asks the stream to retry, which sends it then.
+- **SES throttling or a 5xx answer:** SES clearly did not take the message. The API removes the claim and asks the stream to retry, which sends it then. If removing the claim fails too, a retry would only find the claim and send nothing, so the API does not ask for one: that email is not sent, and the log says `The email claim of job <id> is stuck`, with the error name only.
 - **A timeout or a dropped connection:** SES may already have accepted the message before the answer was lost. The claim stays and nothing retries. This is deliberate: a missed email is better than a duplicate. The log says `may or may not have worked`.
 - **A permanent refusal** (an unverified sender or recipient, a rejected message): the claim stays and nothing retries, as it would fail the same way again.
 - **Cognito or the claim write fails:** throttling, a 5xx or a network error is retried; a permanent error (`AccessDenied`, `ResourceNotFound`, a bad parameter) is logged, by error name only, and not retried.
