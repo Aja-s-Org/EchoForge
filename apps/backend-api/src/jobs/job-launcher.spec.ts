@@ -26,8 +26,10 @@ function fixture() {
 const newJob = {
   voiceSampleFile: 'uploads/1234567890-sample.wav',
   transcription: 'Private request text',
-  sampleTranscript: '  Spoken sample.  ',
+  language: 'de',
   speed: 1.2,
+  expressiveness: 0.9,
+  pacing: 0.3,
 };
 
 describe('CloudRunJobLauncher', () => {
@@ -71,8 +73,9 @@ describe('LocalVoiceJobLauncher', () => {
       voiceSample: Buffer.from('voice sample'),
       voiceSampleFileName: '1234567890-sample.wav',
       text: newJob.transcription,
-      sampleTranscript: '  Spoken sample.  ',
-      speed: 1.2,
+      language: 'de',
+      expressiveness: 0.9,
+      pacing: 0.3,
     });
     expect(storage.uploadFile).toHaveBeenCalledWith(
       `voice_results/${job.id}.wav`,
@@ -82,7 +85,7 @@ describe('LocalVoiceJobLauncher', () => {
     expect(await store.get(job.id)).toMatchObject({
       status: 'completed',
       progress: { stage: 'completed' },
-      lastEventSeq: 5,
+      lastEventSeq: 4,
       outputFile: `voice_results/${job.id}.wav`,
     });
   });
@@ -99,7 +102,7 @@ describe('LocalVoiceJobLauncher', () => {
     expect(await store.get(job.id)).toMatchObject({
       status: 'failed',
       error: 'inference unavailable',
-      lastEventSeq: 4,
+      lastEventSeq: 3,
     });
   });
 });

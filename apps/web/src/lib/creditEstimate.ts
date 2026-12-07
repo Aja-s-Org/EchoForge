@@ -15,7 +15,8 @@ export const SPEECH_SECONDS_PER_CHARACTER = 0.094;
 
 /**
  * Weight of one CJK ideograph, kana, hangul syllable or other syllabic
- * character against a Latin letter. F5-TTS sizes its output by UTF-8 bytes:
+ * character against a Latin letter. Carried over from F5-TTS, the model
+ * before Chatterbox (#121), which sized its output by UTF-8 bytes:
  * `duration = ref_audio * gen_text_bytes / ref_text_bytes / speed`
  * (f5_tts/infer/utils_infer.py, `infer_batch_process`). These characters are
  * 3 bytes, so against a reference read at our measured 0.094 s per (1-byte)
@@ -25,13 +26,18 @@ export const SPEECH_SECONDS_PER_CHARACTER = 0.094;
  */
 export const SYLLABIC_CHARACTER_WEIGHT = 3;
 
-/** The API's limits on `speed`; the worker passes it to F5-TTS, which divides by it. */
+/**
+ * The API's limits on `speed`. Chatterbox has no speed setting, so since #121
+ * the worker ignores it and the API estimates as for 1.0; clients may still
+ * pass one here.
+ */
 export const MIN_CLONE_SPEED = 0.5;
 export const MAX_CLONE_SPEED = 2;
 
 /**
- * F5-TTS slows a text under 10 UTF-8 bytes to 0.3 x speed, so a very short
- * script makes about 3.3 times the audio its length suggests.
+ * F5-TTS slowed a text under 10 UTF-8 bytes to 0.3 x speed, so a very short
+ * script made about 3.3 times the audio its length suggests. Kept for
+ * Chatterbox (#121) as a safe margin on scripts that cost seconds anyway.
  */
 const SHORT_TEXT_BYTES = 10;
 const SHORT_TEXT_SPEED_FACTOR = 0.3;

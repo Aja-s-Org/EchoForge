@@ -125,7 +125,6 @@ export class LocalVoiceJobLauncher implements VoiceJobLauncher {
 
     try {
       await emit('running');
-      await emit('transcribing');
       await emit('generating', { current: 1, total: 1 });
 
       const voiceSample = await this.storage.downloadFile(job.voiceSampleFile);
@@ -134,8 +133,9 @@ export class LocalVoiceJobLauncher implements VoiceJobLauncher {
         voiceSampleFileName:
           job.voiceSampleFile.split('/').pop() || 'sample.wav',
         text: job.transcription,
-        sampleTranscript: job.sampleTranscript,
-        speed: job.speed,
+        language: job.language,
+        expressiveness: job.expressiveness,
+        pacing: job.pacing,
       });
 
       const outputFile = await this.storage.generateVoiceResultFileName(jobId);

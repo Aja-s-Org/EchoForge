@@ -20,8 +20,11 @@ export interface InferenceCloneRequest {
   voiceSample: Buffer;
   voiceSampleFileName: string;
   text: string;
-  sampleTranscript?: string;
-  speed?: number;
+  language?: string;
+  /** Chatterbox exaggeration (#121); the app uses 0.5 when it is missing. */
+  expressiveness?: number;
+  /** Chatterbox cfg_weight (#121); the app uses 0.5 when it is missing. */
+  pacing?: number;
 }
 
 export interface InferenceCloneResult {
@@ -127,12 +130,11 @@ export class VoiceInferenceService {
     const form = new FormData();
     form.append('voice_sample', new Blob([new Uint8Array(request.voiceSample)]), request.voiceSampleFileName);
     form.append('text', request.text);
-    if (request.sampleTranscript) {
-      form.append('sample_transcript', request.sampleTranscript);
+    if (request.language) form.append('language', request.language);
+    if (request.expressiveness !== undefined) {
+      form.append('expressiveness', String(request.expressiveness));
     }
-    if (request.speed !== undefined) {
-      form.append('speed', String(request.speed));
-    }
+    if (request.pacing !== undefined) form.append('pacing', String(request.pacing));
     return form;
   }
 

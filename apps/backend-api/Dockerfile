@@ -1,4 +1,4 @@
-# 1. Use a lightweight, hardened Node base image. F5-TTS runs in the separate
+# 1. Use a lightweight, hardened Node base image. Chatterbox runs in the separate
 #    voice-inference service (apps/voice-inference), so no Python is needed here.
 FROM docker.io/node:24-alpine
 

@@ -1,10 +1,62 @@
 import { z } from 'zod';
 import {
   ALLOWED_AUDIO_CONTENT_TYPES,
+  CLONE_LANGUAGES,
   CLONE_WITH_UPLOAD_MAX_BYTES,
+  EXPRESSIVENESS,
+  PACING,
   isAllowedAudioContentType,
+  isCloneLanguage,
 } from '../../config/voice-constants';
 import { UPLOAD_KEY_PATTERN } from './voice.schemas';
+
+/** Formats a slider bound the way the API docs write it: 2.0, 0.25, 0. */
+function bound(value: number): string {
+  return Number.isInteger(value) && value !== 0 ? value.toFixed(1) : String(value);
+}
+
+const sampleTranscript = z
+  .string()
+  .max(1000, 'sampleTranscript must be 1000 characters or fewer')
+  .optional()
+  .describe(
+    'Ignored. Chatterbox needs no transcript of the sample (#121); still accepted so older clients keep working.',
+  );
+
+const language = z
+  .string()
+  .optional()
+  .default('en')
+  .refine((lang) => !lang || isCloneLanguage(lang), {
+    message: `language must be one of: ${CLONE_LANGUAGES.join(', ')}`,
+  });
+
+const speedDescription =
+  'Ignored. Chatterbox has no speed setting (#121): use pacing. Still accepted so older clients keep working.';
+
+/** A slider (#121): a number in [min, max], or the default when omitted. */
+function slider(
+  name: string,
+  range: { min: number; max: number; default: number },
+  description: string,
+  coerce = false,
+) {
+  const checked = (coerce ? z.coerce.number() : z.number())
+    .optional()
+    .default(range.default)
+    .refine((value) => value >= range.min && value <= range.max, {
+      message: `${name} must be between ${bound(range.min)} and ${bound(range.max)}`,
+    });
+  // Multipart fields arrive as strings; an empty one counts as not sent.
+  return (
+    coerce ? z.preprocess((value) => (value === '' ? undefined : value), checked) : checked
+  ).describe(description);
+}
+
+const EXPRESSIVENESS_DESCRIPTION =
+  'Chatterbox exaggeration, 0.25 to 2.0 (default 0.5). Higher is more emotional and dramatic.';
+const PACING_DESCRIPTION =
+  'Chatterbox cfg_weight, 0 to 1.0 (default 0.5). Lower is slower and more deliberate; 0 carries the least accent over from the sample.';
 
 export const CloneVoiceSchema = z.object({
   voiceSampleFile: z
@@ -21,19 +73,9 @@ export const CloneVoiceSchema = z.object({
     .min(1, 'transcription must not be empty')
     .max(5000, 'transcription must be 5000 characters or fewer'),
 
-  sampleTranscript: z
-    .string()
-    .max(1000, 'sampleTranscript must be 1000 characters or fewer')
-    .optional()
-    .describe('What is said in the voice sample. If omitted, the sample is transcribed automatically.'),
+  sampleTranscript,
 
-  language: z
-    .string()
-    .optional()
-    .default('en')
-    .refine((lang) => !lang || /^[a-z]{2,3}$/.test(lang), {
-      message: 'language must be a valid language code (2-3 letters)',
-    }),
+  language,
 
   speed: z
     .number()
@@ -41,7 +83,12 @@ export const CloneVoiceSchema = z.object({
     .default(1.0)
     .refine((speed) => !speed || (speed >= 0.5 && speed <= 2.0), {
       message: 'speed must be between 0.5 and 2.0',
-    }),
+    })
+    .describe(speedDescription),
+
+  expressiveness: slider('expressiveness', EXPRESSIVENESS, EXPRESSIVENESS_DESCRIPTION),
+
+  pacing: slider('pacing', PACING, PACING_DESCRIPTION),
 
   // Required for web clones by anonymous and signed-in users (#119). Any shape
   // passes here: the controller classifies it (voiceConsentProblem), so a
@@ -109,19 +156,9 @@ export const UploadAndCloneSchema = z.object({
     .min(1, 'transcription must not be empty')
     .max(5000, 'transcription must be 5000 characters or fewer'),
 
-  sampleTranscript: z
-    .string()
-    .max(1000, 'sampleTranscript must be 1000 characters or fewer')
-    .optional()
-    .describe('What is said in the voice sample. If omitted, the sample is transcribed automatically.'),
+  sampleTranscript,
 
-  language: z
-    .string()
-    .optional()
-    .default('en')
-    .refine((lang) => !lang || /^[a-z]{2,3}$/.test(lang), {
-      message: 'language must be a valid language code (2-3 letters)',
-    }),
+  language,
 
   speed: z.coerce
     .number()
@@ -129,7 +166,12 @@ export const UploadAndCloneSchema = z.object({
     .default(1.0)
     .refine((speed) => !speed || (speed >= 0.5 && speed <= 2.0), {
       message: 'speed must be between 0.5 and 2.0',
-    }),
+    })
+    .describe(speedDescription),
+
+  expressiveness: slider('expressiveness', EXPRESSIVENESS, EXPRESSIVENESS_DESCRIPTION, true),
+
+  pacing: slider('pacing', PACING, PACING_DESCRIPTION, true),
 });
 
 export type UploadAndCloneDto = z.infer<typeof UploadAndCloneSchema>;

@@ -13,6 +13,8 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import {
+  EXPRESSIVENESS,
+  PACING,
   getVoiceSampleMaxBytes,
   isAllowedAudioContentType,
   isResultAudioExpired,
@@ -53,10 +55,18 @@ export interface CloneVoiceRequest {
   voiceSampleFile: string;
   /** Text to speak in the cloned voice */
   transcription: string;
-  /** What is said in the voice sample; without it the inference service transcribes the sample */
+  /**
+   * What is said in the voice sample. Ignored since #121 (Chatterbox needs no
+   * transcript) and not stored; it only still shortens the time estimate.
+   */
   sampleTranscript?: string;
   language?: string;
+  /** Ignored by the worker since #121; stored as sent. */
   speed?: number;
+  /** Chatterbox's exaggeration (#121); EXPRESSIVENESS.default when omitted. */
+  expressiveness?: number;
+  /** Chatterbox's cfg_weight (#121); PACING.default when omitted. */
+  pacing?: number;
 }
 
 export interface CloneVoiceResponse {
@@ -276,9 +286,10 @@ export class VoiceService {
     const newJob = {
       voiceSampleFile: request.voiceSampleFile,
       transcription: request.transcription,
-      sampleTranscript: request.sampleTranscript?.trim() || undefined,
       language: request.language || 'en',
       speed: request.speed || 1.0,
+      expressiveness: request.expressiveness ?? EXPRESSIVENESS.default,
+      pacing: request.pacing ?? PACING.default,
       status: 'queued' as const,
       estimatedTime: route.estimatedSeconds,
       ...(webSessionId ? { webSessionId } : {}),
@@ -341,11 +352,9 @@ export class VoiceService {
     const maxClonesPerHour = identity.admin
       ? unlimited
       : getWebSessionMaxClonesPerHour();
-    // The exact submitted text, untrimmed, as the web app estimates it.
-    const estimateSeconds = estimateCreditSeconds(
-      input.transcription,
-      input.speed ?? 1,
-    );
+    // The exact submitted text, untrimmed, as the web app estimates it. No
+    // speed: Chatterbox ignores it (#121), so it no longer shortens the audio.
+    const estimateSeconds = estimateCreditSeconds(input.transcription);
     let job = input;
     let plan = creditPlanFor({ webSessionId, ...identity }, now);
     let result;

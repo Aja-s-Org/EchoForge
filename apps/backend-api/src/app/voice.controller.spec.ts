@@ -367,7 +367,13 @@ describe('VoiceController', () => {
       buffer: Buffer.from('RIFF'),
       ...overrides,
     });
-    const body = UploadAndCloneSchema.parse({ transcription: 'Hello', sampleTranscript: 'My voice.', speed: '1.5' });
+    const body = UploadAndCloneSchema.parse({
+      transcription: 'Hello',
+      sampleTranscript: 'My voice.',
+      speed: '1.5',
+      expressiveness: '1.2',
+      pacing: '0',
+    });
 
     it('stores the uploaded sample and queues a job for it', async () => {
       vi.mocked(voiceService.cloneVoice).mockResolvedValue({ jobId: 'a'.repeat(32), status: 'queued' });
@@ -385,6 +391,8 @@ describe('VoiceController', () => {
           sampleTranscript: 'My voice.',
           language: 'en',
           speed: 1.5,
+          expressiveness: 1.2,
+          pacing: 0,
         },
         '127.0.0.1',
         undefined,

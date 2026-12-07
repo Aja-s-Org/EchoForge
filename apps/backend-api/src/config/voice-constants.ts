@@ -1,4 +1,4 @@
-/** MIME types F5-TTS can decode, shared by every upload path. */
+/** MIME types the clone worker can decode, shared by every upload path. */
 export const ALLOWED_AUDIO_CONTENT_TYPES = [
   'audio/wav',
   'audio/x-wav',
@@ -58,3 +58,50 @@ export function resultContentDisposition(jobId: string): string {
  */
 export const PLAYBACK_URL_TTL_MS = 5 * 60 * 1000;
 export const RESULT_PLAYBACK_DISPOSITION = 'inline';
+
+/**
+ * Languages a clone can be in (#121): Chatterbox Multilingual V3's 23, less
+ * Japanese, whose kanji reading needs pykakasi (GPL-3.0), which the worker
+ * images leave out. The worker (engine.py LANGUAGES) and the web form
+ * (UploadPanel.tsx LANGUAGES) carry the same list.
+ */
+export const CLONE_LANGUAGES = [
+  'ar',
+  'da',
+  'de',
+  'el',
+  'en',
+  'es',
+  'fi',
+  'fr',
+  'he',
+  'hi',
+  'it',
+  'ko',
+  'ms',
+  'nl',
+  'no',
+  'pl',
+  'pt',
+  'ru',
+  'sv',
+  'sw',
+  'tr',
+  'zh',
+] as const;
+
+export type CloneLanguage = (typeof CLONE_LANGUAGES)[number];
+
+export function isCloneLanguage(value: string): value is CloneLanguage {
+  return (CLONE_LANGUAGES as readonly string[]).includes(value);
+}
+
+/**
+ * The clone form's sliders (#121). Expressiveness is Chatterbox's
+ * `exaggeration` (higher is more emotional and dramatic, and a little
+ * faster); pacing is its `cfg_weight` (lower is slower and more deliberate,
+ * and 0 carries the least accent over from the sample). Both default to 0.5,
+ * as in Chatterbox, when a client leaves them out.
+ */
+export const EXPRESSIVENESS = { min: 0.25, max: 2, default: 0.5 } as const;
+export const PACING = { min: 0, max: 1, default: 0.5 } as const;
