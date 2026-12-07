@@ -93,7 +93,6 @@ describe('VoiceService', () => {
     vi.stubEnv('VOICE_GPU_THRESHOLD_SECONDS', '2900');
     vi.stubEnv('VOICE_GPU_STARTUP_SECONDS', '300');
     vi.stubEnv('VOICE_GPU_SECONDS_PER_CHAR', '0.045');
-    vi.stubEnv('VOICE_GPU_TRANSCRIBE_SECONDS', '10');
     const launcher = { hasWarmGpuCapacity: vi.fn().mockResolvedValue(true) };
     const service = new VoiceService(
       storageService,
@@ -113,12 +112,13 @@ describe('VoiceService', () => {
         estimatedTime: response.estimatedTime,
         metadata: {
           gpuFallback: {
-            estimatedTime: estimateCloneSeconds(request.transcription.length, false),
+            estimatedTime: estimateCloneSeconds(request.transcription.length),
           },
         },
       });
       expect(response.estimatedTime).toBe(
-        Math.ceil(10 + request.transcription.length * 0.045),
+        // A warm GPU skips start-up, and there is no transcription to add (#121).
+        Math.ceil(request.transcription.length * 0.045),
       );
       expect((await service.getJobStatus(response.jobId)).estimatedTime).toBe(
         response.estimatedTime,
@@ -132,11 +132,9 @@ describe('VoiceService', () => {
     vi.stubEnv('VOICE_JOB_DEADLINE_SECONDS', '600');
     vi.stubEnv('VOICE_SPLIT_MAX_PARTS', '1');
     vi.stubEnv('VOICE_CLONE_STARTUP_SECONDS', '100');
-    vi.stubEnv('VOICE_CLONE_TRANSCRIBE_SECONDS', '10');
     vi.stubEnv('VOICE_GPU_THRESHOLD_SECONDS', '200');
     vi.stubEnv('VOICE_GPU_STARTUP_SECONDS', '10');
     vi.stubEnv('VOICE_GPU_SECONDS_PER_CHAR', '0.1');
-    vi.stubEnv('VOICE_GPU_TRANSCRIBE_SECONDS', '1');
 
     try {
       const response = await voiceService.cloneVoice({
@@ -184,7 +182,7 @@ describe('VoiceService', () => {
     expect(result).toEqual({
       jobId: result.jobId,
       status: 'queued',
-      estimatedTime: estimateCloneSeconds(request.transcription.length, false),
+      estimatedTime: estimateCloneSeconds(request.transcription.length),
     });
     expect((await store.get(result.jobId))!.lastQueuedPublishAt).toBeUndefined();
   });
@@ -259,10 +257,9 @@ describe('VoiceService', () => {
     vi.stubEnv('VOICE_CLONE_STARTUP_SECONDS', '100');
     vi.stubEnv('VOICE_CLONE_SECONDS_PER_CHAR', '2');
     try {
-      const short = await voiceService.cloneVoice({ ...request, sampleTranscript: 'Hi.' });
+      const short = await voiceService.cloneVoice(request);
       const long = await voiceService.cloneVoice({
         ...request,
-        sampleTranscript: 'Hi.',
         transcription: 'a'.repeat(1000),
       });
       expect(short.estimatedTime).toBe(100 + 2 * request.transcription.length);
@@ -280,15 +277,16 @@ describe('VoiceService', () => {
     try {
       // 1000 s * 0.9 safety - 100 s startup = 800 characters.
       const error = await voiceService
-        .cloneVoice({ ...request, sampleTranscript: 'Hi.', transcription: 'a'.repeat(801) })
+        .cloneVoice({ ...request, transcription: 'a'.repeat(801) })
         .catch((e: unknown) => e);
       expect(error).toBeInstanceOf(BadRequestException);
       expect((error as Error).message).toContain('800 characters');
+      expect((error as Error).message).not.toContain('sampleTranscript');
       expect(storageService.getObjectMetadata).not.toHaveBeenCalled();
       expect(queue.published).toEqual([]);
 
       await expect(
-        voiceService.cloneVoice({ ...request, sampleTranscript: 'Hi.', transcription: 'a'.repeat(800) }),
+        voiceService.cloneVoice({ ...request, transcription: 'a'.repeat(800) }),
       ).resolves.toMatchObject({ status: 'queued' });
     } finally {
       vi.unstubAllEnvs();
@@ -306,7 +304,6 @@ describe('VoiceService', () => {
       // CPU: 100 + 200 = 300 s, at the threshold, so it stays on CPU.
       const short = await voiceService.cloneVoice({
         ...request,
-        sampleTranscript: 'Hi.',
         transcription: 'a'.repeat(200),
       });
       expect(short.estimatedTime).toBe(300);
@@ -315,7 +312,6 @@ describe('VoiceService', () => {
       // 801 characters is over the CPU limit (800) but fine on the GPU.
       const long = await voiceService.cloneVoice({
         ...request,
-        sampleTranscript: 'Hi.',
         transcription: 'a'.repeat(801),
       });
       expect(long.estimatedTime).toBe(Math.ceil(200 + 80.1));
@@ -334,7 +330,6 @@ describe('VoiceService', () => {
       const text = Array.from({ length: 94 }, () => 'Words in a row.').join(' ');
       const response = await voiceService.cloneVoice({
         ...request,
-        sampleTranscript: 'Hi.',
         transcription: text,
       });
       // Start-up, the longer part (with the imbalance allowance) and joining.
@@ -352,7 +347,7 @@ describe('VoiceService', () => {
 
       // Four parts of floor(900 - 130) = 770 characters, less the imbalance.
       const error = await voiceService
-        .cloneVoice({ ...request, sampleTranscript: 'Hi.', transcription: 'a '.repeat(1340) })
+        .cloneVoice({ ...request, transcription: 'a '.repeat(1340) })
         .catch((e: unknown) => e);
       expect(error).toBeInstanceOf(BadRequestException);
       expect((error as Error).message).toContain('2678 characters');

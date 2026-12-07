@@ -60,7 +60,7 @@ In us-central1, L4 capacity was the problem. Scale-up from zero took 232 seconds
 
 When it's on, a clone whose single-task CPU estimate is over `voice_gpu_threshold_seconds` goes to the GPU instead of being split. The Cloud Run job still claims the job, sends heartbeats, publishes events and enforces the deadline; only generation goes to the endpoint. While the endpoint scales up from zero, the job reports the `provisioning` stage.
 
-The API estimates GPU clones with `VOICE_GPU_STARTUP_SECONDS` (600), `VOICE_GPU_SECONDS_PER_CHAR` (0.05) and `VOICE_GPU_TRANSCRIBE_SECONDS` (10), and runs at most `VOICE_GPU_MAX_CONCURRENT` (1) at once.
+The API estimates GPU clones with `VOICE_GPU_STARTUP_SECONDS` (600), `VOICE_GPU_SECONDS_PER_CHAR` (0.05), and runs at most `VOICE_GPU_MAX_CONCURRENT` (1) at once.
 
 ### Switch it on
 

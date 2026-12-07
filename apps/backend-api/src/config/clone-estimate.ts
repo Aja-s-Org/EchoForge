@@ -1,19 +1,24 @@
 /**
  * How long a voice clone takes, from the text length (#35).
  *
- * F5-TTS generation time grows linearly with the text, on top of a fixed cost
- * per execution (start, model copy and load, upload). The defaults come from
- * clones of 202-4883 characters on the deployed 4 vCPU / 16 GiB Cloud Run job
- * (#35): 1.85-1.91 s per character for longer texts, and 122-204 s of fixed
- * cost. Terraform passes the same values so they stay in one place for GCP.
+ * Generation time grows linearly with the text, on top of a fixed cost per
+ * execution (start, model copy and load, upload). The defaults were measured
+ * with F5-TTS, the model before Chatterbox (#121), on clones of 202-4883
+ * characters on the deployed 4 vCPU / 16 GiB Cloud Run job (#35): 1.85-1.91 s
+ * per character for longer texts, and 122-204 s of fixed cost. They are
+ * carried over unchanged for Chatterbox until it is benchmarked. Terraform
+ * passes the same values so they stay in one place.
+ *
+ * F5-TTS also needed Whisper to transcribe a sample sent without a
+ * sampleTranscript, which these estimates used to allow for. Chatterbox needs
+ * no transcript, so that allowance is gone and VOICE_CLONE_TRANSCRIBE_SECONDS
+ * and VOICE_GPU_TRANSCRIBE_SECONDS are no longer read.
  */
 
 /** Fixed per-clone time: execution start, model copy and load, upload. */
 export const DEFAULT_CLONE_STARTUP_SECONDS = 210;
-/** F5-TTS generation seconds per character of text. */
+/** Generation seconds per character of text (measured with F5-TTS). */
 export const DEFAULT_CLONE_SECONDS_PER_CHAR = 1.9;
-/** Extra time when Whisper transcribes the sample (no sampleTranscript). */
-export const DEFAULT_CLONE_TRANSCRIBE_SECONDS = 40;
 /**
  * Texts whose estimate is above this share of the deadline are rejected. The
  * measured rate varied by about 20% between runs (1.55-1.91 s per character);
@@ -24,7 +29,6 @@ export const CLONE_DEADLINE_SAFETY = 0.9;
 export interface CloneTimeModel {
   startupSeconds: number;
   secondsPerChar: number;
-  transcribeSeconds: number;
   /** When the worker stops itself; unset means no length check (local runs). */
   deadlineSeconds?: number;
 }
@@ -40,34 +44,22 @@ export function getCloneTimeModel(env: NodeJS.ProcessEnv = process.env): CloneTi
   return {
     startupSeconds: positive(env['VOICE_CLONE_STARTUP_SECONDS'], DEFAULT_CLONE_STARTUP_SECONDS),
     secondsPerChar: positive(env['VOICE_CLONE_SECONDS_PER_CHAR'], DEFAULT_CLONE_SECONDS_PER_CHAR),
-    transcribeSeconds: positive(
-      env['VOICE_CLONE_TRANSCRIBE_SECONDS'],
-      DEFAULT_CLONE_TRANSCRIBE_SECONDS,
-    ),
     ...(deadline > 0 ? { deadlineSeconds: deadline } : {}),
   };
-}
-
-function fixedSeconds(model: CloneTimeModel, hasSampleTranscript: boolean): number {
-  return model.startupSeconds + (hasSampleTranscript ? 0 : model.transcribeSeconds);
 }
 
 /** Expected seconds from the start of the execution to the result. */
 export function estimateCloneSeconds(
   chars: number,
-  hasSampleTranscript: boolean,
   model: CloneTimeModel = getCloneTimeModel(),
 ): number {
-  return Math.ceil(fixedSeconds(model, hasSampleTranscript) + chars * model.secondsPerChar);
+  return Math.ceil(model.startupSeconds + chars * model.secondsPerChar);
 }
 
 /** The longest text that should finish before the deadline, or undefined without one. */
-export function maxCloneChars(
-  hasSampleTranscript: boolean,
-  model: CloneTimeModel = getCloneTimeModel(),
-): number | undefined {
+export function maxCloneChars(model: CloneTimeModel = getCloneTimeModel()): number | undefined {
   if (model.deadlineSeconds === undefined) return undefined;
-  const budget = model.deadlineSeconds * CLONE_DEADLINE_SAFETY - fixedSeconds(model, hasSampleTranscript);
+  const budget = model.deadlineSeconds * CLONE_DEADLINE_SAFETY - model.startupSeconds;
   return Math.max(0, Math.floor(budget / model.secondsPerChar));
 }
 
@@ -79,10 +71,8 @@ export function maxCloneChars(
 
 /** Fixed GPU time: job start, endpoint scale-up from zero, reference prep, upload. */
 export const DEFAULT_GPU_STARTUP_SECONDS = 600;
-/** F5-TTS seconds per character on one L4. */
+/** Seconds per character on one L4 (measured with F5-TTS). */
 export const DEFAULT_GPU_SECONDS_PER_CHAR = 0.05;
-/** Extra time when Whisper transcribes the sample on the GPU. */
-export const DEFAULT_GPU_TRANSCRIBE_SECONDS = 10;
 
 export type CloneBackend = 'cpu' | 'gpu';
 
@@ -148,23 +138,16 @@ export function splitPartCount(chars: number, model: CloneTimeModel, split: Spli
 function splitEstimate(
   chars: number,
   parts: number,
-  hasSampleTranscript: boolean,
   model: CloneTimeModel,
   split: SplitSettings,
 ): number {
   const longestPart = (chars / parts) * SPLIT_IMBALANCE;
-  return Math.ceil(
-    fixedSeconds(model, hasSampleTranscript) + longestPart * model.secondsPerChar + split.assembleSeconds,
-  );
+  return Math.ceil(model.startupSeconds + longestPart * model.secondsPerChar + split.assembleSeconds);
 }
 
-function splitMaxChars(
-  hasSampleTranscript: boolean,
-  model: CloneTimeModel,
-  split: SplitSettings,
-): number | undefined {
+function splitMaxChars(model: CloneTimeModel, split: SplitSettings): number | undefined {
   if (model.deadlineSeconds === undefined) return undefined;
-  const perPart = maxCloneChars(hasSampleTranscript, {
+  const perPart = maxCloneChars({
     ...model,
     startupSeconds: model.startupSeconds + split.assembleSeconds,
   });
@@ -184,7 +167,6 @@ export function getGpuTimeModel(
   return {
     startupSeconds: positive(env['VOICE_GPU_STARTUP_SECONDS'], DEFAULT_GPU_STARTUP_SECONDS),
     secondsPerChar: positive(env['VOICE_GPU_SECONDS_PER_CHAR'], DEFAULT_GPU_SECONDS_PER_CHAR),
-    transcribeSeconds: positive(env['VOICE_GPU_TRANSCRIBE_SECONDS'], DEFAULT_GPU_TRANSCRIBE_SECONDS),
     ...(cpu.deadlineSeconds !== undefined ? { deadlineSeconds: cpu.deadlineSeconds } : {}),
     thresholdSeconds: threshold,
   };
@@ -205,25 +187,24 @@ export function getGpuTimeModel(
  */
 export function routeClone(
   chars: number,
-  hasSampleTranscript: boolean,
   env: NodeJS.ProcessEnv = process.env,
   preferWarmGpu = false,
 ): CloneRoute {
   const cpu = getCloneTimeModel(env);
-  const cpuEstimate = estimateCloneSeconds(chars, hasSampleTranscript, cpu);
+  const cpuEstimate = estimateCloneSeconds(chars, cpu);
   const gpu = getGpuTimeModel(env);
   if (gpu !== undefined && (preferWarmGpu || cpuEstimate > gpu.thresholdSeconds)) {
     const model = preferWarmGpu ? { ...gpu, startupSeconds: 0 } : gpu;
     return {
       backend: 'gpu',
       model,
-      estimatedSeconds: estimateCloneSeconds(chars, hasSampleTranscript, model),
-      maxChars: maxCloneChars(hasSampleTranscript, model),
+      estimatedSeconds: estimateCloneSeconds(chars, model),
+      maxChars: maxCloneChars(model),
       parts: 1,
     };
   }
 
-  const singleMax = maxCloneChars(hasSampleTranscript, cpu);
+  const singleMax = maxCloneChars(cpu);
   const split = getSplitSettings(env);
   const overSingleLimit = singleMax !== undefined && chars > singleMax;
   if (split && (cpuEstimate > split.thresholdSeconds || overSingleLimit)) {
@@ -231,8 +212,8 @@ export function routeClone(
     return {
       backend: 'cpu',
       model: cpu,
-      estimatedSeconds: splitEstimate(chars, parts, hasSampleTranscript, cpu, split),
-      maxChars: splitMaxChars(hasSampleTranscript, cpu, split),
+      estimatedSeconds: splitEstimate(chars, parts, cpu, split),
+      maxChars: splitMaxChars(cpu, split),
       parts,
     };
   }
