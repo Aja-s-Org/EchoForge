@@ -122,6 +122,17 @@ The code defaults are the Chatterbox rates measured on AWS Graviton Fargate (#15
 
 AWS Terraform supplies GPU routing/time-model values from `voice_gpu_*` only when `voice_gpu_enabled = true`; otherwise GPU routing is off. Use AWS variable defaults for normal deployments (`voice_gpu_threshold_seconds=4500`, instance fallback `g4dn.xlarge,g6.xlarge,g5.xlarge`, `voice_gpu_max_instances=2`); set `voice_gpu_scaleup_timeout_seconds` from measured cold-start data before enabling.
 
+## Voice enhancement {#voice-enhancement}
+
+[Enhancement jobs](/api/enhance) (#162) always run on the CPU task. Their estimate is a fixed start-up plus a rate per second of recording, and the longest recording accepted follows from the rate. Settings that differ by mode are named after it (`DENOISE` for `denoise`). The defaults come from [local measurements](/performance/enhancement) and leave a wide margin until [#167](https://github.com/Aja-s-Org/EchoForge/issues/167) measures AWS. Terraform sets each from the `voice_enhance_*` variable of the same name.
+
+| Variable                                   | Default | Notes                                                                                                                                                                    |
+| ------------------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `VOICE_ENHANCE_STARTUP_SECONDS`            | `75`    | Fixed seconds per job: task start, model copy (8 MB) and load, upload                                                                                                    |
+| `VOICE_ENHANCE_DENOISE_SECONDS_PER_SECOND` | `0.1`   | Processing seconds per second of recording for `denoise`                                                                                                                 |
+| `VOICE_ENHANCE_MAX_PROCESSING_SECONDS`     | `360`   | Most processing time one job is planned for; the longest recording is this divided by the rate (3,600 s with the defaults), and shorter when `VOICE_JOB_DEADLINE_SECONDS` is set |
+| `VOICE_ENHANCE_DENOISE_CREDIT_RATE`        | `1`     | Credit seconds charged per second of recording for `denoise`. **A placeholder until the price is decided**: `1` charges an enhanced second like a second of cloned speech |
+
 ## Legacy
 
 The API still reads a set of `VOICE_CLONING_*` variables from before the ECS job design. They tune the in-process processor that the [admin routes](./admin) report on. The defaults live in [`config/voice.config.ts`](https://github.com/Aja-s-Org/EchoForge/blob/main/apps/backend-api/src/config/voice.config.ts).

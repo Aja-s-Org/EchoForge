@@ -67,6 +67,7 @@ export default defineConfig({
           items: [
             { text: 'Introduction', link: '/api/' },
             { text: 'Clone a voice', link: '/api/clone-a-voice' },
+            { text: 'Enhance a recording', link: '/api/enhance' },
             { text: 'Web sessions', link: '/api/web-sessions' },
             { text: 'Accounts', link: '/api/accounts' },
             { text: 'Clone history', link: '/api/history' },
@@ -128,6 +129,7 @@ export default defineConfig({
               text: 'Chatterbox evaluation',
               link: '/performance/chatterbox-evaluation',
             },
+            { text: 'Voice enhancement', link: '/performance/enhancement' },
           ],
         },
       ],

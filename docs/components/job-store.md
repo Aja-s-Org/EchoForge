@@ -47,6 +47,10 @@ A web clone by an anonymous or signed-in user carries `voiceConsent` (#119): the
 
 `createWebSessionJob` takes an optional credit reservation: the estimated seconds and the balances to take them from. Each balance is checked and charged in the transaction that creates the job, so parallel clones can't overspend. A `__hold:<jobId>` item records the open reservation. Every write that ends a job (`update`, `applyEvent`, the stale-job sweep through `failStaleRunning` and `failActiveJob`, `delete`, `deleteOwnedJob`) deletes the hold in the same transaction and settles the balances: the real audio length for a completed job, nothing for anything else. The hold's version condition makes that happen once. `settleTerminalCredits`, run by the sweep, settles holds whose job ended through the worker's direct fallback write or no longer exists. `claimWebSession` moves a session's used seconds and open holds to an account, then gives the session's jobs an owner. `getCreditBalances` reads balances. The in-memory store keeps them too, for development and tests. See [Credits](/api/credits#how-it-is-stored) for the items.
 
+## Enhancement jobs
+
+An [enhancement](/api/enhance) (#162) is a job with `kind: "enhance"` and an `enhancement` map (`mode`, `durationSeconds`, `creditRate`, `sampleRate`, `outputFormat`) instead of a `transcription`; a job without `kind` is a clone. It goes through the same lifecycle, limits, expiry, history and credit holds. Its reservation is the recording's length times `creditRate`, rounded up, and a completed enhancement settles to the length the worker measured times the same rate. The daily usage record counts those seconds again in `enhanceSeconds`, so the admin usage report can show how much of the day was enhancement.
+
 ## Tests
 
 The in-memory tests and schema checks run with the normal command:
