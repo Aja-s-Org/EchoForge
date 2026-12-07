@@ -7,6 +7,7 @@ import type { HistoryEntry } from '../api/history';
 import { App } from '../App';
 import { AppContext } from '../state/AppContext';
 import { JobStore } from '../state/jobStore';
+import { RETURN_TO_KEY } from '../state/useRoute';
 
 function json(status: number, body?: unknown) {
   return body === undefined
@@ -41,10 +42,11 @@ type Call = { url: string; method: string; auth: string | null };
 
 function setup(
   routes: (url: string, method: string) => Response | undefined,
-  stored: unknown = SESSION
+  stored: unknown = SESSION,
+  hash = '#/history'
 ) {
   if (stored) window.localStorage.setItem(ACCOUNT_KEY, JSON.stringify(stored));
-  window.location.hash = '#/history';
+  window.location.hash = hash;
   const calls: Call[] = [];
   const fetch = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = String(input);
@@ -64,6 +66,59 @@ function setup(
   );
   return { calls, services, user: userEvent.setup() };
 }
+
+describe('history page: a clone linked from an email (#120)', () => {
+  const linked = '0123456789abcdef0123456789abcdef';
+  const page = () =>
+    json(200, {
+      entries: [
+        entry({ jobId: 'a'.repeat(32), firstLine: 'Other one' }),
+        entry({ jobId: linked, firstLine: 'Linked one' }),
+      ],
+    });
+
+  it('highlights the clone and scrolls it into view', async () => {
+    // jsdom has no scrollIntoView; give rows one for this test only.
+    const scrolled = vi.fn();
+    const proto = window.HTMLElement.prototype as { scrollIntoView?: unknown };
+    proto.scrollIntoView = scrolled;
+    try {
+      setup(
+        (url) => (url.startsWith('/api/voice/history?') ? page() : undefined),
+        SESSION,
+        `#/history/${linked}`
+      );
+
+      const list = await screen.findByRole('list', { name: 'Clone history' });
+      const rows = within(list).getAllByRole('listitem');
+      expect(rows[0]?.getAttribute('aria-current')).toBeNull();
+      expect(rows[1]?.getAttribute('aria-current')).toBe('true');
+      expect(rows[1]?.className).toContain('is-focused');
+      expect(within(rows[1] as HTMLElement).getByText('“Linked one”')).toBeTruthy();
+      expect(scrolled).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText(/isn’t in your history/)).toBeNull();
+    } finally {
+      delete proto.scrollIntoView;
+    }
+  });
+
+  it('says so when the clone is not in the history', async () => {
+    setup(
+      (url) => (url.startsWith('/api/voice/history?') ? json(200, { entries: [entry({})] }) : undefined),
+      SESSION,
+      `#/history/${'f'.repeat(32)}`
+    );
+    expect(await screen.findByText(/That clone isn’t in your history/)).toBeTruthy();
+  });
+
+  it('sends a logged-out visitor to log in and remembers the clone', async () => {
+    setup(() => undefined, null, `#/history/${linked}`);
+
+    await waitFor(() => expect(window.location.hash).toBe('#/log-in'));
+    expect(await screen.findByText('Log in to see the clone from your email.')).toBeTruthy();
+    expect(window.sessionStorage.getItem(RETURN_TO_KEY)).toBe(`#/history/${linked}`);
+  });
+});
 
 describe('history page (#118)', () => {
   it('sends logged-out visitors to log in', async () => {

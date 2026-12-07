@@ -15,7 +15,12 @@ function json(method: string, body: unknown): RequestInit {
 
 export function updateProfile(
   accounts: AccountService,
-  changes: { name?: string; theme?: ThemePreference }
+  changes: {
+    name?: string;
+    theme?: ThemePreference;
+    /** "Email me when long clones finish" (#120). */
+    notifyLongClones?: boolean;
+  }
 ): Promise<void> {
   return accounts.request<void>('/account/profile', json('PATCH', changes), {
     withAccessToken: true,
