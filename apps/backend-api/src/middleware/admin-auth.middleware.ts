@@ -14,6 +14,13 @@ import { ADMIN_ACCOUNT_PERMISSIONS, ADMIN_ROLE } from '../auth/admin-role';
 import { AdminAccessService } from '../auth/admin-access.service';
 
 /**
+ * The routes AdminAuthMiddleware covers: every path under `/voice/admin/`.
+ * Written as a named wildcard because path-to-regexp v8 (NestJS 11) no longer
+ * accepts a bare `*`; Nest would convert one at runtime with a warning (#157).
+ */
+export const ADMIN_ROUTES_PATH = 'voice/admin/{*path}';
+
+/**
  * Authentication for `/voice/admin/*` (#117). It accepts what AuthMiddleware
  * accepts (an API key in `x-api-key` or `Authorization`), and also a Cognito
  * ID token as `Authorization: Bearer <token>`, so the web app's admin page
@@ -28,13 +35,6 @@ import { AdminAccessService } from '../auth/admin-access.service';
  * but they are not from the user pool, so they fail verification and get 401
  * exactly as before.
  */
-/**
- * The routes AdminAuthMiddleware covers: every path under `/voice/admin/`.
- * Written as a named wildcard because path-to-regexp v8 (NestJS 11) no longer
- * accepts a bare `*`; Nest would convert one at runtime with a warning (#157).
- */
-export const ADMIN_ROUTES_PATH = 'voice/admin/{*path}';
-
 @Injectable()
 export class AdminAuthMiddleware extends AuthMiddleware {
   private readonly adminLogger = new Logger(AdminAuthMiddleware.name);
