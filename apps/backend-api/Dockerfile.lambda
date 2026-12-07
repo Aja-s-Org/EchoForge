@@ -19,6 +19,8 @@ RUN node -e ' \
   && node -e 'require("@echoforge/storage-utils"); require("@aws-sdk/s3-request-presigner"); require("@aws-sdk/s3-presigned-post")'
 
 COPY dist/apps/backend-api .
-COPY docs ./docs
+# The shared job/event schemas (job-event.ts); only them, so a docs change keeps
+# the image (scripts/image-inputs.mjs).
+COPY docs/job-schema.json docs/job-event-schema.json ./docs/
 
 CMD ["src/lambda.handler"]

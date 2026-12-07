@@ -21,8 +21,10 @@ RUN --mount=type=bind,source=dist/third_party/f5-tts/wheel,target=/tmp/f5-tts-wh
     -r requirements.txt /tmp/f5-tts-wheel/*.whl
 
 COPY apps/voice-inference/src ./src
-# Shared job/event schemas are validated by both the API and the worker.
-COPY docs ./docs
+# Shared job/event schemas are validated by both the API and the worker. Copy
+# only them, not all of docs/, so a docs change keeps the image (and its
+# inputs-<hash> tag, scripts/image-inputs.mjs) unchanged.
+COPY docs/job-schema.json docs/job-event-schema.json ./docs/
 
 # Model files are copied from MODEL_BUCKET into MODEL_DIR at startup; nothing
 # is downloaded from Hugging Face at runtime.
