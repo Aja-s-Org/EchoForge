@@ -1,4 +1,11 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -91,6 +98,20 @@ describe('header account menu (#141)', () => {
     await user.click(menuButton());
     expect(menu()).toBeNull();
     expect(menuButton().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('stays closed on a second click when the item blurs with no target (Safari, Firefox on macOS)', async () => {
+    const { user } = setup();
+    await user.click(menuButton());
+    // Those browsers don't focus a clicked button, so the item's blur has a
+    // null relatedTarget before the click lands.
+    fireEvent.blur(screen.getByRole('menuitem', { name: 'History' }), {
+      relatedTarget: null,
+    });
+    await user.click(menuButton());
+    expect(menu()).toBeNull();
+    expect(menuButton().getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(menuButton());
   });
 
   it('shows Admin to admins only', async () => {
