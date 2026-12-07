@@ -38,8 +38,10 @@ instance is already warm. Spot is not used.
 
 Measured on `g4dn.xlarge`, a cold GPU clone costs about `$0.25` whatever its
 length, because the instance boots and then stays up for a billed idle tail of
-about 24 minutes. A Fargate CPU clone costs its CPU time, so the two cost the
-same at about 1,750 characters, which is the default 4,500-second CPU threshold.
+about 24 minutes. A Fargate CPU clone costs its CPU time. With F5-TTS the two
+cost the same at about 1,750 characters, which set the default 4,500-second CPU
+threshold. Chatterbox is fast enough on CPU (#158) that no text of up to 5,000
+characters reaches that threshold, so a cold GPU is no longer started by default.
 See [Performance › AWS GPU estimates](/performance/#aws-gpu-estimates).
 
 ### Web app

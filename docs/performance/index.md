@@ -182,6 +182,7 @@ Measured on 2026-12-07 (#158) on the deployed worker image (v0.1.0-alpha.36), as
 - With these, a clone is split from about 3,750 characters, and up to 5,000 characters always runs as 2 parts. A 5,000-character clone is estimated at about 24 minutes.
 - No text of up to 5,000 characters reaches `voice_gpu_threshold_seconds` (4,500 s) any more: the largest single-task CPU estimate is about 2,360 seconds. That matches the cost: 5,000 characters in 2 CPU parts cost about `$0.13`, against about `$0.25` for a cold GPU clone. So the GPU is only used when an instance is already warm. Lower the threshold to trade money for wait time.
 - The stuck-job hard limit is twice the estimate plus 10 minutes, so it keeps more than double the measured time even for the slowest chunks.
+- Clone-finished emails go to clones estimated over `notify_min_seconds` (300 s), which is now about 420 characters and up, against about 80 with F5's rate.
 
 ## AWS GPU estimates
 
@@ -216,7 +217,7 @@ Measured on 2026-12-04 (#73) through the deployed AWS API (`request-upload` → 
 
 **Cost and break-even**
 
-A cold clone keeps the instance running for its boot (about 194 s), the clone, and the 24-minute tail, so it costs about **$0.25 at $0.526/hour** whatever its length. On Graviton Fargate (4 vCPU / 16 GiB, about `$0.186/hour`) a clone costs its CPU time, including the start-up of every part of a split clone. The CPU columns use the [Graviton time model](#aws-fargate-cpu-x86-or-graviton) and the split settings.
+A cold clone keeps the instance running for its boot (about 194 s), the clone, and the 24-minute tail, so it costs about **$0.25 at $0.526/hour** whatever its length. On Graviton Fargate (4 vCPU / 16 GiB, about `$0.186/hour`) a clone costs its CPU time, including the start-up of every part of a split clone. The CPU columns use the F5-TTS [Graviton time model](#aws-fargate-cpu-x86-or-graviton) and the split settings. With [Chatterbox's rate](#aws-fargate-cpu-with-chatterbox) CPU is cheaper than a cold GPU at every length up to 5,000 characters, so the table and the break-even below are a record of F5-TTS.
 
 |       Text | Parts | Fargate CPU | Wait on CPU | GPU, cold instance | Wait on cold GPU |
 | ---------: | ----: | ----------: | ----------: | -----------------: | ---------------: |
@@ -225,7 +226,7 @@ A cold clone keeps the instance running for its boot (about 194 s), the clone, a
 | 2500 chars |     4 |       $0.35 |     ~32 min |              $0.26 |           ~7 min |
 | 5000 chars |     4 |       $0.72 |     ~62 min |              $0.27 |           ~9 min |
 
-The two cost the same at about 1750 characters, a single-task CPU estimate of about 4,500 seconds (110 + 2.5 × 1750), so `voice_gpu_threshold_seconds` defaults to **4500**. The measured 3-part Graviton clone of 1700 characters cost about `$0.26`, a little more than the model gives, so the real break-even may be slightly lower. Below it, CPU is cheaper but much slower; lower the threshold to trade money for wait time. A clone sent to an instance that is already warm only pays for its own run, a few cents, which is why a warm instance with a free GPU is used whatever the length.
+With F5-TTS the two cost the same at about 1750 characters, a single-task CPU estimate of about 4,500 seconds (110 + 2.5 × 1750), so `voice_gpu_threshold_seconds` defaults to **4500**. The measured 3-part Graviton clone of 1700 characters cost about `$0.26`, a little more than the model gives, so the real break-even may be slightly lower. Below it, CPU is cheaper but much slower; lower the threshold to trade money for wait time. A clone sent to an instance that is already warm only pays for its own run, a few cents, which is why a warm instance with a free GPU is used whatever the length.
 
 Not measured yet: `g6.xlarge` and `g5.xlarge`, which are only used if `g4dn.xlarge` can't be launched; peak GPU memory; Whisper transcription on the GPU; and peak memory of the Fargate CPU task.
 

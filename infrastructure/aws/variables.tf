@@ -276,7 +276,7 @@ variable "voice_gpu_enabled" {
 variable "voice_gpu_threshold_seconds" {
   type        = number
   default     = 4500
-  description = "Route clones whose single-task CPU estimate exceeds this to the GPU. The measured cost break-even of one cold g4dn.xlarge clone against Graviton Fargate, about 1,750 characters (#73, #112)."
+  description = "Route clones whose single-task CPU estimate exceeds this to the GPU. The F5-TTS cost break-even of one cold g4dn.xlarge clone against Graviton Fargate (#73, #112); at Chatterbox's CPU rate no text of up to 5,000 characters reaches it (#158)."
 
   validation {
     condition     = var.voice_gpu_threshold_seconds > 0
