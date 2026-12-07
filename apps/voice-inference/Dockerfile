@@ -4,6 +4,22 @@
 # Multi-architecture: Fargate runs the CPU task on x86 or Graviton
 # (voice_cpu_architecture); every dependency has a linux/arm64 wheel.
 
+FROM docker.io/rust:1.83.0-slim-bookworm AS rust
+
+# DeepFilterNet3's feature library (#162). PyPI has no Python 3.12 wheel of
+# DeepFilterLib 0.5.6, so build one from its sdist with the Rust toolchain
+# above (its Cargo.lock pins the crates); only the wheel reaches the image.
+FROM docker.io/python:3.12-slim-bookworm AS deepfilterlib
+COPY --from=rust /usr/local/cargo /usr/local/cargo
+COPY --from=rust /usr/local/rustup /usr/local/rustup
+ENV CARGO_HOME=/usr/local/cargo \
+  RUSTUP_HOME=/usr/local/rustup \
+  PATH=/usr/local/cargo/bin:$PATH
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends build-essential \
+  && rm -rf /var/lib/apt/lists/*
+RUN pip wheel --no-cache-dir --no-deps --wheel-dir /wheels deepfilterlib==0.5.6
+
 FROM docker.io/python:3.12-slim-bookworm
 
 # FFmpeg lets librosa decode MP3 and other compressed samples; libsndfile is
@@ -33,6 +49,14 @@ RUN --mount=type=bind,source=dist/third_party/chatterbox/wheel,target=/tmp/chatt
   && python -c "import importlib.util as u; assert not any(u.find_spec(m) for m in ('pykakasi', 'gradio'))" \
   && python -c "import perth; assert perth.PerthImplicitWatermarker is not None, 'Perth did not load'" \
   && python -c "from chatterbox.mtl_tts import ChatterboxMultilingualTTS"
+
+# DeepFilterNet3 for voice enhancement (#162; MIT or Apache-2.0). The Python
+# package goes in with --no-deps: its metadata pins packaging<24, but it only
+# needs what requirements.txt already lists (loguru, appdirs, requests, numpy,
+# torch, torchaudio). The check fails the build if it will not import.
+RUN --mount=type=bind,from=deepfilterlib,source=/wheels,target=/tmp/deepfilterlib-wheel \
+  pip install --no-cache-dir --no-deps /tmp/deepfilterlib-wheel/*.whl deepfilternet==0.5.6 \
+  && python -W ignore -c "from df.enhance import enhance, init_df; import libdf"
 
 # Chinese text is segmented with pkuseg, which downloads its model on first
 # use. Fetch it now (spacy-pkuseg checks its hash), so tasks start offline.

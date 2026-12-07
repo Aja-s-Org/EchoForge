@@ -5,6 +5,10 @@ POST /v1/clone   multipart form: voice_sample (audio file), text, optional
                  language, expressiveness and pacing. Returns the generated
                  speech as a 16-bit WAV file. sample_transcript and speed are
                  still accepted from older callers but have no effect (#121).
+POST /v1/enhance multipart form: audio (audio file), optional mode (denoise),
+                 sample_rate and max_duration_seconds. Returns the enhanced
+                 recording as a 16-bit WAV file, with X-Input-Duration-Ms
+                 (#162). The enhancement model loads on first use.
 """
 
 from __future__ import annotations
@@ -31,6 +35,16 @@ from .engine import (
     Engine,
     EngineNotReadyError,
     check_clone_settings,
+    cpu_limit,
+)
+from .enhance import (
+    DEFAULT_MODE,
+    ENHANCE_MODES,
+    OUTPUT_SAMPLE_RATES,
+    Denoiser,
+    RecordingTooLongError,
+    create_denoiser,
+    enhance_file,
 )
 from .model_store import sync_models
 
@@ -66,6 +80,7 @@ def create_app(
     engine: Engine | None = None,
     sync: Callable[[str, Path], int] = sync_models,
     load_in_background: bool = True,
+    denoiser_factory: Callable[[str], Denoiser] | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     engine = engine or ChatterboxEngine(settings)
@@ -152,6 +167,76 @@ def create_app(
             content=output.getvalue(),
             media_type="audio/wav",
             headers={"X-Sample-Rate": str(result.sample_rate)},
+        )
+
+    denoisers: dict[str, Denoiser] = {}
+    denoiser_lock = threading.Lock()
+    make_denoiser = denoiser_factory or (
+        lambda _mode: create_denoiser(settings.model_dir, device=settings.device, threads=cpu_limit())
+    )
+
+    def loaded_denoiser(mode: str) -> Denoiser:
+        # Loaded on first use, so the clone service starts as before (#162).
+        with denoiser_lock:
+            if mode not in denoisers:
+                denoiser = make_denoiser(mode)
+                denoiser.load()
+                denoisers[mode] = denoiser
+            return denoisers[mode]
+
+    @app.post("/v1/enhance")
+    async def enhance(
+        audio: UploadFile = File(...),
+        mode: str = Form(DEFAULT_MODE),
+        sample_rate: int | None = Form(None),
+        max_duration_seconds: float | None = Form(None),
+    ) -> Response:
+        if mode not in ENHANCE_MODES:
+            raise HTTPException(status_code=400, detail=f"mode must be one of: {', '.join(ENHANCE_MODES)}")
+        if sample_rate is not None and sample_rate not in OUTPUT_SAMPLE_RATES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"sample_rate must be one of: {', '.join(map(str, OUTPUT_SAMPLE_RATES))}",
+            )
+        data = await audio.read(settings.max_sample_bytes + 1)
+        if len(data) > settings.max_sample_bytes:
+            raise HTTPException(status_code=413, detail=f"audio must be at most {settings.max_sample_bytes} bytes")
+
+        try:
+            denoiser = await run_in_threadpool(loaded_denoiser, mode)
+        except Exception:
+            logger.exception("Loading the enhancement model failed")
+            raise HTTPException(status_code=500, detail="The enhancement model could not be loaded") from None
+
+        suffix = Path(audio.filename or "").suffix.lower() or ".wav"
+        with tempfile.TemporaryDirectory(prefix="voice-enhance-") as work_dir:
+            path = Path(work_dir) / f"recording{suffix}"
+            path.write_bytes(data)
+            del data
+            try:
+                result = await run_in_threadpool(
+                    lambda: enhance_file(
+                        path,
+                        denoiser,
+                        output_sample_rate=sample_rate,
+                        max_duration_seconds=max_duration_seconds,
+                    )
+                )
+            except RecordingTooLongError as error:
+                raise HTTPException(status_code=400, detail=str(error)) from None
+            except Exception:
+                logger.exception("Voice enhancement failed")
+                raise HTTPException(status_code=500, detail="Voice enhancement failed") from None
+
+        output = io.BytesIO()
+        sf.write(output, result.audio, result.sample_rate, format="WAV", subtype="PCM_16")
+        return Response(
+            content=output.getvalue(),
+            media_type="audio/wav",
+            headers={
+                "X-Sample-Rate": str(result.sample_rate),
+                "X-Input-Duration-Ms": str(result.input_duration_ms),
+            },
         )
 
     return app

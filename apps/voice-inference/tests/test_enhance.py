@@ -1,0 +1,342 @@
+"""Voice enhancement (#162): chunking, the job kind and the HTTP endpoint, with a fake model."""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import soundfile as sf
+from fastapi.testclient import TestClient
+
+from voice_inference import enhance as enh
+from voice_inference.app import create_app
+from voice_inference.config import Settings
+from voice_inference.enhance import (
+    Chunk,
+    ChunkSettings,
+    DeepFilterNetDenoiser,
+    RecordingTooLongError,
+    duration_limit_seconds,
+    enhance_audio,
+    overlap_add,
+    plan_chunks,
+)
+from voice_inference.job_schema import validate_event, validate_job
+from voice_inference.worker import prepare_enhancer, run_job
+
+from .conftest import FakeEngine, FakePublisher, FakeSampleStorage, FakeStore
+
+RATE = 48_000
+JOB_ID = "e" * 32
+
+
+def tone(seconds: float, rate: int = RATE, channels: int = 1) -> np.ndarray:
+    t = np.arange(int(seconds * rate)) / rate
+    mono = (0.3 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+    return mono if channels == 1 else np.stack([mono] * channels, axis=1)
+
+
+def wav(audio: np.ndarray, rate: int = RATE) -> bytes:
+    buffer = io.BytesIO()
+    sf.write(buffer, audio, rate, format="WAV", subtype="PCM_16")
+    return buffer.getvalue()
+
+
+class FakeDenoiser:
+    """Halves the signal; records the chunk lengths it saw."""
+
+    sample_rate = RATE
+
+    def __init__(self) -> None:
+        self.loaded = False
+        self.chunks: list[int] = []
+
+    def load(self) -> None:
+        self.loaded = True
+
+    def process(self, audio: np.ndarray) -> np.ndarray:
+        assert self.loaded
+        self.chunks.append(len(audio))
+        return audio * 0.5
+
+
+class TestChunking:
+    def test_short_recordings_are_one_chunk(self) -> None:
+        assert plan_chunks(10 * RATE, RATE) == [Chunk(0, 10 * RATE, 0, 0)]
+        assert plan_chunks(0, RATE) == []
+
+    def test_chunks_cover_the_recording_with_warmup_and_crossfade(self) -> None:
+        settings = ChunkSettings(chunk_seconds=10, warmup_seconds=2, crossfade_seconds=0.5)
+        length = 35 * RATE
+        chunks = plan_chunks(length, RATE, settings)
+        step, warmup, fade = 10 * RATE, 2 * RATE, RATE // 2
+        assert chunks[0] == Chunk(0, step + fade, 0, 0)
+        assert chunks[1] == Chunk(step - warmup, 2 * step + fade, step, fade)
+        assert chunks[-1].end == length
+        # Every sample is kept by some chunk, in order.
+        assert [c.keep_from for c in chunks] == [0, step, 2 * step, 3 * step]
+        assert all(c.end - c.start <= step + fade + warmup for c in chunks)
+
+    def test_overlap_add_of_the_identity_is_the_identity(self) -> None:
+        audio = np.random.default_rng(1).standard_normal(25 * RATE).astype(np.float32)
+        chunks = plan_chunks(len(audio), RATE, ChunkSettings(5, 1, 0.5))
+        progress: list[tuple[int, int]] = []
+        out = overlap_add(audio, lambda x: x.copy(), chunks, lambda i, n: progress.append((i, n)))
+        np.testing.assert_allclose(out, audio, atol=1e-6)
+        assert progress == [(i, len(chunks)) for i in range(len(chunks) + 1)]
+
+    def test_overlap_add_crossfades_between_chunks(self) -> None:
+        audio = np.ones(12 * RATE, dtype=np.float32)
+        chunks = plan_chunks(len(audio), RATE, ChunkSettings(5, 1, 0.5))
+        outputs = iter([0.0, 1.0, 1.0])
+        out = overlap_add(audio, lambda x: np.full_like(x, next(outputs)), chunks)
+        second = chunks[1]
+        fade = out[second.keep_from : second.keep_from + second.fade]
+        assert fade[0] == pytest.approx(0.0)
+        assert np.all(np.diff(fade) > 0)
+        assert out[second.keep_from + second.fade] == 1.0
+
+    def test_a_chunk_of_the_wrong_length_is_an_error(self) -> None:
+        with pytest.raises(RuntimeError, match="samples for a chunk"):
+            overlap_add(np.ones(100, dtype=np.float32), lambda x: x[:-1], [Chunk(0, 100, 0, 0)])
+
+
+class TestEnhanceAudio:
+    def test_mixes_to_mono_resamples_and_reports_the_input_length(self) -> None:
+        calls: list[tuple[int, int]] = []
+
+        def resampler(audio: np.ndarray, src: int, dst: int) -> np.ndarray:
+            calls.append((src, dst))
+            return np.interp(
+                np.linspace(0, len(audio), int(len(audio) * dst / src), endpoint=False),
+                np.arange(len(audio)),
+                audio,
+            ).astype(np.float32)
+
+        denoiser = FakeDenoiser()
+        denoiser.load()
+        result = enhance_audio(
+            tone(2.0, 16_000, channels=2), 16_000, denoiser, output_sample_rate=24_000, resampler=resampler
+        )
+        assert calls == [(16_000, RATE), (RATE, 24_000)]
+        assert result.sample_rate == 24_000
+        assert result.input_duration_ms == 2000
+        assert result.audio.ndim == 1
+        assert len(result.audio) == 48_000
+
+    def test_clips_to_the_wav_range(self) -> None:
+        class Loud(FakeDenoiser):
+            def process(self, audio: np.ndarray) -> np.ndarray:
+                return audio * 10
+
+        denoiser = Loud()
+        result = enhance_audio(tone(1.0), RATE, denoiser)
+        assert float(np.abs(result.audio).max()) <= 1.0
+
+    def test_refuses_a_recording_longer_than_allowed_before_any_work(self) -> None:
+        denoiser = FakeDenoiser()
+        with pytest.raises(RecordingTooLongError, match="more than the 5.0 s"):
+            enhance_audio(tone(6.0), RATE, denoiser, max_duration_seconds=5.0)
+        assert denoiser.chunks == []
+
+    def test_refuses_empty_audio_and_odd_output_rates(self) -> None:
+        with pytest.raises(ValueError, match="no audio"):
+            enhance_audio(np.zeros(0, dtype=np.float32), RATE, FakeDenoiser())
+        with pytest.raises(ValueError, match="output sample rate"):
+            enhance_audio(tone(1.0), RATE, FakeDenoiser(), output_sample_rate=8_000)
+
+    def test_duration_limit_allows_a_little_slack(self) -> None:
+        assert duration_limit_seconds(100) == pytest.approx(106)
+
+
+class TestDeepFilterNetDenoiser:
+    def test_load_needs_the_staged_files(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError, match="config.ini"):
+            DeepFilterNetDenoiser(tmp_path).load()
+
+    def test_rejects_an_unknown_device(self, tmp_path: Path) -> None:
+        for relative in enh.DEEPFILTERNET_FILES:
+            (tmp_path / relative).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / relative).write_bytes(b"x")
+        with pytest.raises(ValueError, match="VOICE_DEVICE"):
+            DeepFilterNetDenoiser(tmp_path, device="tpu").load()
+
+
+def enhance_job(store: FakeStore, **enhancement: Any) -> dict[str, Any]:
+    return store.create(
+        {
+            "id": JOB_ID,
+            "kind": "enhance",
+            "voiceSampleFile": "uploads/noisy.wav",
+            "enhancement": {
+                "mode": "denoise",
+                "durationSeconds": 3.0,
+                "creditRate": 1,
+                "sampleRate": RATE,
+                "outputFormat": "wav",
+                **enhancement,
+            },
+            "status": "queued",
+        }
+    )
+
+
+def run_enhancement(store: FakeStore, publisher: FakePublisher, samples: FakeSampleStorage, settings: Settings, denoiser):
+    def must_not_load_chatterbox() -> Any:
+        raise AssertionError("an enhancement job must not load Chatterbox")
+
+    return run_job(
+        JOB_ID,
+        "exec-1",
+        store,
+        publisher,
+        samples,
+        must_not_load_chatterbox,
+        settings,
+        heartbeat_interval_seconds=30.0,
+        progress_interval_seconds=0.0,
+        publish_attempts=1,
+        retry_delay_seconds=0.0,
+        enhancer_factory=lambda mode: (denoiser.load(), denoiser)[1],
+    )
+
+
+@pytest.fixture
+def job_settings(tmp_path: Path) -> Settings:
+    return Settings.from_env({"MODEL_DIR": str(tmp_path / "models"), "VOICE_SAMPLE_MAX_BYTES": "5000000"})
+
+
+class TestEnhancementJob:
+    def test_enhances_uploads_and_reports_the_input_length(self, job_settings: Settings) -> None:
+        settings = job_settings
+        store, publisher = FakeStore(), FakePublisher()
+        samples = FakeSampleStorage(wav(tone(3.0)))
+        validate_job(enhance_job(store))
+        denoiser = FakeDenoiser()
+
+        assert run_enhancement(store, publisher, samples, settings, denoiser) == 0
+
+        types = [event["type"] for event in publisher.events]
+        assert types[0] == "running"
+        assert types[-2:] == ["uploading", "completed"]
+        assert "generating" in types
+        for event in publisher.events:
+            validate_event(event)
+        completed = publisher.events[-1]
+        assert completed["outputFile"].startswith(f"voice_results/{JOB_ID}-")
+        assert completed["durationMs"] == 3000
+        [(key, data, content_type)] = samples.uploads
+        assert key == completed["outputFile"] and content_type == "audio/wav"
+        audio, rate = sf.read(io.BytesIO(data), dtype="float32")
+        assert rate == RATE and len(audio) == 3 * RATE
+        assert float(np.abs(audio).max()) == pytest.approx(0.15, abs=0.01)
+
+    def test_fails_a_recording_much_longer_than_declared(self, job_settings: Settings) -> None:
+        settings = job_settings
+        store, publisher = FakeStore(), FakePublisher()
+        samples = FakeSampleStorage(wav(tone(10.0)))
+        enhance_job(store, durationSeconds=3.0)
+
+        assert run_enhancement(store, publisher, samples, settings, FakeDenoiser()) == 1
+
+        failed = publisher.events[-1]
+        assert failed["type"] == "failed"
+        assert "RecordingTooLongError" in failed["error"]
+        assert samples.uploads == []
+
+    def test_fails_when_the_model_cannot_load(self, settings: Settings) -> None:
+        store, publisher = FakeStore(), FakePublisher()
+        enhance_job(store)
+
+        class Missing(FakeDenoiser):
+            def load(self) -> None:
+                raise FileNotFoundError("Model file missing: deepfilternet/DeepFilterNet3/config.ini")
+
+        assert run_enhancement(store, publisher, FakeSampleStorage(wav(tone(1.0))), settings, Missing()) == 1
+        assert publisher.events[-1]["type"] == "failed"
+        assert "config.ini" in publisher.events[-1]["error"]
+
+    def test_prepare_enhancer_copies_only_the_enhancement_model(self, tmp_path: Path, monkeypatch) -> None:
+        settings = Settings.from_env({"MODEL_DIR": str(tmp_path), "MODEL_BUCKET": "s3://bucket/models/v2/"})
+        calls: list[tuple[str, Path]] = []
+        created: list[FakeDenoiser] = []
+
+        def fake_create(model_dir: Path, device: str = "cpu", threads: int | None = None) -> FakeDenoiser:
+            assert model_dir == tmp_path and device == "cpu" and threads
+            created.append(FakeDenoiser())
+            return created[-1]
+
+        monkeypatch.setattr("voice_inference.worker.create_denoiser", fake_create)
+        denoiser = prepare_enhancer(settings, "denoise", sync=lambda uri, dest: calls.append((uri, dest)) or 1)
+
+        assert calls == [("s3://bucket/models/v2/deepfilternet", tmp_path / "deepfilternet")]
+        assert denoiser is created[0] and created[0].loaded
+        with pytest.raises(ValueError, match="Unknown enhancement mode"):
+            prepare_enhancer(settings, "restore", sync=lambda *_: 0)
+
+
+class TestEnhanceEndpoint:
+    def client(self, settings: Settings, denoiser: FakeDenoiser) -> TestClient:
+        app = create_app(
+            settings,
+            FakeEngine(),
+            sync=lambda *_: 0,
+            load_in_background=False,
+            denoiser_factory=lambda mode: denoiser,
+        )
+        return TestClient(app)
+
+    def test_returns_the_enhanced_wav_and_the_input_length(self, settings: Settings) -> None:
+        denoiser = FakeDenoiser()
+        with self.client(settings, denoiser) as client:
+            response = client.post(
+                "/v1/enhance",
+                data={"mode": "denoise", "sample_rate": "48000", "max_duration_seconds": "5"},
+                files={"audio": ("noisy.wav", wav(tone(1.5)), "audio/wav")},
+            )
+            # The model loads once, on first use.
+            again = client.post("/v1/enhance", files={"audio": ("noisy.wav", wav(tone(0.5)), "audio/wav")})
+
+        assert response.status_code == 200, response.text
+        assert response.headers["x-sample-rate"] == "48000"
+        assert response.headers["x-input-duration-ms"] == "1500"
+        audio, rate = sf.read(io.BytesIO(response.content))
+        assert rate == RATE and len(audio) == int(1.5 * RATE)
+        assert again.status_code == 200
+        assert denoiser.loaded
+
+    @pytest.mark.parametrize(
+        ("form", "detail"),
+        [
+            ({"mode": "restore"}, "mode must be one of"),
+            ({"sample_rate": "8000"}, "sample_rate must be one of"),
+            ({"max_duration_seconds": "1"}, "more than the 1.0 s"),
+        ],
+    )
+    def test_refuses_bad_requests(self, settings: Settings, form: dict[str, str], detail: str) -> None:
+        with self.client(settings, FakeDenoiser()) as client:
+            response = client.post(
+                "/v1/enhance", data=form, files={"audio": ("noisy.wav", wav(tone(1.5)), "audio/wav")}
+            )
+        assert response.status_code == 400
+        assert detail in response.json()["detail"]
+
+    def test_refuses_an_oversized_upload(self, settings: Settings) -> None:
+        with self.client(settings, FakeDenoiser()) as client:
+            response = client.post(
+                "/v1/enhance", files={"audio": ("noisy.wav", b"0" * (settings.max_sample_bytes + 1), "audio/wav")}
+            )
+        assert response.status_code == 413
+
+    def test_reports_a_model_that_cannot_load(self, settings: Settings) -> None:
+        class Broken(FakeDenoiser):
+            def load(self) -> None:
+                raise FileNotFoundError("Model file missing")
+
+        with self.client(settings, Broken()) as client:
+            response = client.post("/v1/enhance", files={"audio": ("noisy.wav", wav(tone(0.5)), "audio/wav")})
+        assert response.status_code == 500
+        assert "could not be loaded" in response.json()["detail"]

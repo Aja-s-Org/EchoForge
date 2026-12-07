@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from voice_inference.config import Settings
-from voice_inference.stage_models import DEFAULT_MODELS_FILE, build, plan, upload
+from voice_inference.stage_models import DEFAULT_MODELS_FILE, build, build_urls, plan, plan_urls, upload
 
 CONFIG = {
     "models": [
@@ -93,18 +93,121 @@ def test_layout_matches_what_the_service_loads(tmp_path):
     for name in MODEL_FILES:
         assert f"{model_dir}/{name}" in targets
     # Cangjie5_TC.json is looked up with hf_hub_download(cache_dir=<model dir>).
-    [revision] = {model["revision"] for model in config["models"]}
+    [revision] = {model["revision"] for model in config["models"] if "repository" in model}
     cache = f"{model_dir}/models--ResembleAI--chatterbox"
     assert f"{cache}/snapshots/{revision}/Cangjie5_TC.json" in targets
     assert extras == {f"{cache}/refs/main": revision}
 
 
-def test_only_mit_licensed_chatterbox_weights_are_staged():
+def test_only_permissively_licensed_weights_are_staged():
+    """Chatterbox (MIT) and DeepFilterNet3 (MIT or Apache-2.0, #162), nothing else."""
     config = json.loads(DEFAULT_MODELS_FILE.read_text())
     assert config["bucketPrefix"] == "models/v2"
     for model in config["models"]:
-        assert model["repository"] == "ResembleAI/chatterbox"
-        assert model["license"] == "mit"
+        if "repository" in model:
+            assert model["repository"] == "ResembleAI/chatterbox"
+            assert model["license"] == "mit"
+        else:
+            assert "/Rikorose/DeepFilterNet/" in model["url"]
+            assert model["license"] == "mit OR apache-2.0"
+
+
+def test_deepfilternet_is_pinned_to_a_commit_with_its_licences():
+    downloads = plan_urls(json.loads(DEFAULT_MODELS_FILE.read_text()))
+    commit = "7b14b895fe7fc42cab72b4a4c1e49c982bd6404b"
+    assert all(f"/{commit}/" in item.url for item in downloads)
+    targets = {t for item in downloads for t in (item.files.values() if item.files else [item.target])}
+    assert targets == {
+        "deepfilternet/DeepFilterNet3/config.ini",
+        "deepfilternet/DeepFilterNet3/checkpoints/model_120.ckpt.best",
+        "deepfilternet/LICENSE-MIT",
+        "deepfilternet/LICENSE-APACHE",
+    }
+
+
+def test_deepfilternet_layout_matches_what_the_enhancer_loads():
+    from voice_inference.enhance import DEEPFILTERNET_DIR, DEEPFILTERNET_FILES
+
+    downloads = plan_urls(json.loads(DEFAULT_MODELS_FILE.read_text()))
+    targets = {t for item in downloads for t in item.files.values()}
+    for relative in DEEPFILTERNET_FILES:
+        assert (DEEPFILTERNET_DIR / relative).as_posix() in targets
+
+
+def _zip_bytes(members: dict[str, bytes]) -> bytes:
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def test_build_urls_checks_the_sha256_and_unpacks_only_the_listed_members(tmp_path):
+    import hashlib
+
+    archive = _zip_bytes({"M/config.ini": b"[df]", "M/ckpt": b"weights", "M/other": b"x"})
+    licence = b"MIT licence"
+    sources = {"https://example.test/m.zip": archive, "https://example.test/LICENSE": licence}
+    fetched: list[str] = []
+
+    def fetch(url: str, dest: Path) -> None:
+        fetched.append(url)
+        dest.write_bytes(sources[url])
+
+    config = {
+        "models": [
+            {
+                "url": "https://example.test/m.zip",
+                "sha256": hashlib.sha256(archive).hexdigest(),
+                "extract": "zip",
+                "files": {"M/config.ini": "dfn/M/config.ini", "M/ckpt": "dfn/M/checkpoints/ckpt"},
+            },
+            {
+                "url": "https://example.test/LICENSE",
+                "sha256": hashlib.sha256(licence).hexdigest(),
+                "target": "dfn/LICENSE",
+            },
+        ]
+    }
+    out = tmp_path / "out"
+    written = build_urls(plan_urls(config), out, tmp_path / "cache", fetch=fetch)
+
+    assert written == ["dfn/M/config.ini", "dfn/M/checkpoints/ckpt", "dfn/LICENSE"]
+    assert (out / "dfn/M/checkpoints/ckpt").read_bytes() == b"weights"
+    assert (out / "dfn/LICENSE").read_bytes() == licence
+    assert not (out / "dfn/M/other").exists()
+    # A second run uses the verified cache instead of downloading again.
+    build_urls(plan_urls(config), out, tmp_path / "cache", fetch=fetch)
+    assert len(fetched) == 2
+
+
+def test_build_urls_refuses_a_download_with_the_wrong_sha256(tmp_path):
+    config = {"models": [{"url": "https://example.test/x", "sha256": "0" * 64, "target": "x"}]}
+
+    def fetch(url: str, dest: Path) -> None:
+        dest.write_bytes(b"tampered")
+
+    with pytest.raises(ValueError, match="sha256"):
+        build_urls(plan_urls(config), tmp_path / "out", tmp_path / "cache", fetch=fetch)
+    assert not (tmp_path / "out" / "x").exists()
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"url": "http://example.test/x", "sha256": "0" * 64, "target": "x"},
+        {"url": "https://example.test/x", "sha256": "abc", "target": "x"},
+        {"url": "https://example.test/x", "sha256": "0" * 64},
+        {"url": "https://example.test/x", "sha256": "0" * 64, "extract": "zip", "target": "x"},
+        {"url": "https://example.test/x", "sha256": "0" * 64, "extract": "tar", "files": {"a": "b"}},
+    ],
+)
+def test_plan_urls_rejects_malformed_entries(entry):
+    with pytest.raises(ValueError):
+        plan_urls({"models": [entry]})
 
 
 def test_plan_puts_a_cache_under_a_custom_root():
@@ -135,7 +238,7 @@ def test_plan_rejects_a_malformed_cache_setting():
 
 
 def test_pinned_models_use_full_commit_hashes():
-    for model in json.loads(DEFAULT_MODELS_FILE.read_text())["models"]:
+    for model in (m for m in json.loads(DEFAULT_MODELS_FILE.read_text())["models"] if "repository" in m):
         assert len(model["revision"]) == 40, model["repository"]
 
 

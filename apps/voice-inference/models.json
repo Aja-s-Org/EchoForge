@@ -1,7 +1,7 @@
 {
-  "$comment": "Model files the inference service loads, pinned to a Hugging Face commit. scripts/stage_models.py copies them into the models bucket in the layout the service expects (see README). Chatterbox Multilingual V3 by Resemble AI, MIT licence (Copyright (c) 2025 Resemble AI); the MIT notice must be kept with the weights.",
+  "$comment": "Model files the inference service loads, pinned to a Hugging Face commit or to a URL and sha256. scripts/stage_models.py copies them into the models bucket in the layout the service expects (see README). Chatterbox Multilingual V3 by Resemble AI, MIT licence (Copyright (c) 2025 Resemble AI); the MIT notice must be kept with the weights. DeepFilterNet3 (#162) by Hendrik Schröter: code and weights dual-licensed MIT or Apache-2.0 (README and LICENSE-MIT/LICENSE-APACHE at the pinned commit); both licence texts are staged next to the weights.",
   "bucketPrefix": "models/v2",
-  "$bucketPrefixComment": "Prefix in the models bucket. Change it (e.g. models/v3) whenever the files below change, so the deploy stages them under a new prefix and the running job keeps the old ones until it switches.",
+  "$bucketPrefixComment": "Prefix in the models bucket. Change it (e.g. models/v3) whenever files below change or go away, so the deploy stages them under a new prefix and the running job keeps the old ones until it switches. Adding files (DeepFilterNet3 in #162) can stay in the same prefix: the _STAGED marker holds models.json's sha256, so the next deploy stages the new files there, and workers that do not know them never read them.",
   "models": [
     {
       "repository": "ResembleAI/chatterbox",
@@ -23,6 +23,29 @@
       "files": {
         "Cangjie5_TC.json": null
       }
+    },
+    {
+      "$comment": "DeepFilterNet3 for voice enhancement, mode denoise (#162): the release weights from GitHub Rikorose/DeepFilterNet at commit 7b14b89 (7,986,207 bytes). Only enhancement jobs read deepfilternet/.",
+      "url": "https://raw.githubusercontent.com/Rikorose/DeepFilterNet/7b14b895fe7fc42cab72b4a4c1e49c982bd6404b/models/DeepFilterNet3.zip",
+      "sha256": "49c52edc8947ae1f9bf50d81530beaf3a2c3245aeaf34b6f31ff535cd22284d2",
+      "license": "mit OR apache-2.0",
+      "extract": "zip",
+      "files": {
+        "DeepFilterNet3/config.ini": "deepfilternet/DeepFilterNet3/config.ini",
+        "DeepFilterNet3/checkpoints/model_120.ckpt.best": "deepfilternet/DeepFilterNet3/checkpoints/model_120.ckpt.best"
+      }
+    },
+    {
+      "url": "https://raw.githubusercontent.com/Rikorose/DeepFilterNet/7b14b895fe7fc42cab72b4a4c1e49c982bd6404b/LICENSE-MIT",
+      "sha256": "24e6bb09c928af8d8e56268082f87413247ce36b39dd5d33add2f9893968065e",
+      "license": "mit OR apache-2.0",
+      "target": "deepfilternet/LICENSE-MIT"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/Rikorose/DeepFilterNet/7b14b895fe7fc42cab72b4a4c1e49c982bd6404b/LICENSE-APACHE",
+      "sha256": "1eaee808c5fb6b4e895ba30425285a5cdc5dd25bba2cd230f264c2200c331aec",
+      "license": "mit OR apache-2.0",
+      "target": "deepfilternet/LICENSE-APACHE"
     }
   ]
 }
