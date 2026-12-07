@@ -1,4 +1,14 @@
-import { useState, useSyncExternalStore } from 'react';
+import {
+  type KeyboardEvent,
+  type FocusEvent,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import type { AccountSession } from '../api/accounts';
+import { capitalise } from '../lib/format';
 import { useServices } from '../state/AppContext';
 import {
   accountHref,
@@ -8,16 +18,214 @@ import {
   SETTINGS_HREF,
 } from '../state/useRoute';
 import { LogoMark, Wordmark } from './Logo';
-import { TabIcon } from './icons';
+import { ChevronDownIcon, TabIcon } from './icons';
 
-/** Log in / sign up links, or who is logged in and a log-out button (#114). */
+/** The name shown in the header: the capitalised name, else the email, else a placeholder. */
+function displayName(user: AccountSession['user']): string {
+  if (user.name) return capitalise(user.name);
+  return user.email || 'your account';
+}
+
+function menuItems(menu: HTMLElement | null): HTMLElement[] {
+  return Array.from(
+    menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []
+  );
+}
+
+/** Focuses the menu's first or last item. */
+function focusEnd(menu: HTMLElement | null, where: 'first' | 'last') {
+  const list = menuItems(menu);
+  (where === 'first' ? list[0] : list[list.length - 1])?.focus();
+}
+
+/**
+ * The logged-in account menu (#141): the capitalised name as a menu button
+ * that opens History, Settings, Admin (admins only) and Log out. Follows the
+ * WAI-ARIA menu button pattern, built on React state and refs.
+ */
+function UserMenu({ session }: { session: AccountSession }) {
+  const { accounts } = useServices();
+  const [open, setOpen] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  /** Which item gets focus when the menu opens. */
+  const focusOnOpen = useRef<'first' | 'last'>('first');
+  const buttonId = useId();
+  const menuId = useId();
+
+  const items = () => menuItems(menuRef.current);
+  const focusItem = (where: 'first' | 'last') =>
+    focusEnd(menuRef.current, where);
+
+  useEffect(() => {
+    if (!open) return;
+    focusEnd(menuRef.current, focusOnOpen.current);
+    // Clicking or tapping anywhere outside closes the menu.
+    const onPointerDown = (event: Event) => {
+      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [open]);
+
+  const openMenu = (where: 'first' | 'last') => {
+    if (open) {
+      focusItem(where);
+      return;
+    }
+    focusOnOpen.current = where;
+    setOpen(true);
+  };
+
+  /** Closes the menu and puts focus back on the name button. */
+  const closeToButton = () => {
+    buttonRef.current?.focus();
+    setOpen(false);
+  };
+
+  const onButtonKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    // Enter and Space reach onClick as a native button click.
+    if (event.key === 'ArrowDown') openMenu('first');
+    else if (event.key === 'ArrowUp') openMenu('last');
+    else if (event.key === 'Escape' && open) setOpen(false);
+    else return;
+    event.preventDefault();
+  };
+
+  const onMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const list = items();
+    const index = list.indexOf(document.activeElement as HTMLElement);
+    const move = (to: number) =>
+      list[(to + list.length) % list.length]?.focus();
+    switch (event.key) {
+      case 'ArrowDown':
+        move(index + 1);
+        break;
+      case 'ArrowUp':
+        move(index < 0 ? -1 : index - 1);
+        break;
+      case 'Home':
+        move(0);
+        break;
+      case 'End':
+        move(-1);
+        break;
+      case 'Escape':
+        closeToButton();
+        break;
+      case 'Tab':
+        // Leave the browser's Tab to move on from the button, past the
+        // closed menu.
+        closeToButton();
+        return;
+      default:
+        return;
+    }
+    event.preventDefault();
+  };
+
+  // Focus leaving the button and menu (for example to the page) closes it.
+  const onBlur = (event: FocusEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget as Node | null;
+    if (open && !wrapRef.current?.contains(next)) setOpen(false);
+  };
+
+  const logOut = async () => {
+    if (leaving) return;
+    setLeaving(true);
+    try {
+      await accounts.logOut();
+    } finally {
+      setLeaving(false);
+      setOpen(false);
+      navigate('#/');
+    }
+  };
+
+  const who = displayName(session.user);
+  return (
+    <div className="user-menu" ref={wrapRef} onBlur={onBlur}>
+      <button
+        ref={buttonRef}
+        id={buttonId}
+        type="button"
+        className="btn btn-ghost user-menu-button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        title={session.user.email}
+        onClick={() => (open ? setOpen(false) : openMenu('first'))}
+        onKeyDown={onButtonKeyDown}
+      >
+        <span className="account-name">{who}</span>
+        <ChevronDownIcon size={16} className="user-menu-chevron" />
+      </button>
+      {open && (
+        <div
+          ref={menuRef}
+          id={menuId}
+          role="menu"
+          aria-labelledby={buttonId}
+          className="user-menu-list"
+          // Clicks on the menu's padding keep focus inside, so it stays open.
+          tabIndex={-1}
+          onKeyDown={onMenuKeyDown}
+        >
+          <a
+            role="menuitem"
+            tabIndex={-1}
+            href={HISTORY_HREF}
+            className="user-menu-item"
+            onClick={closeToButton}
+          >
+            History
+          </a>
+          <a
+            role="menuitem"
+            tabIndex={-1}
+            href={SETTINGS_HREF}
+            className="user-menu-item"
+            onClick={closeToButton}
+          >
+            Settings
+          </a>
+          {session.user.admin && (
+            <a
+              role="menuitem"
+              tabIndex={-1}
+              href={ADMIN_HREF}
+              className="user-menu-item"
+              onClick={closeToButton}
+            >
+              Admin
+            </a>
+          )}
+          <button
+            role="menuitem"
+            tabIndex={-1}
+            type="button"
+            className="user-menu-item"
+            // aria-disabled rather than disabled keeps it focusable in the menu.
+            aria-disabled={leaving || undefined}
+            onClick={logOut}
+          >
+            Log out
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Log in / sign up links, or the logged-in account menu (#114, #141). */
 function AccountMenu() {
   const { accounts } = useServices();
   const session = useSyncExternalStore(
     accounts.subscribe,
     accounts.getSnapshot
   );
-  const [leaving, setLeaving] = useState(false);
 
   if (!session) {
     return (
@@ -35,42 +243,9 @@ function AccountMenu() {
     );
   }
 
-  const who = session.user.name || session.user.email || 'your account';
   return (
     <nav className="account-menu" aria-label="Account">
-      {session.user.admin && (
-        <a href={ADMIN_HREF} className="btn btn-ghost">
-          Admin
-        </a>
-      )}
-      <a href={HISTORY_HREF} className="btn btn-ghost">
-        History
-      </a>
-      <a
-        href={SETTINGS_HREF}
-        className="account-name"
-        // Starts with the visible name, so voice control still finds it.
-        aria-label={`${who}, Settings`}
-        title={`${session.user.email ?? ''} · Settings`}
-      >
-        {who}
-      </a>
-      <button
-        type="button"
-        className="btn btn-ghost"
-        disabled={leaving}
-        onClick={async () => {
-          setLeaving(true);
-          try {
-            await accounts.logOut();
-          } finally {
-            setLeaving(false);
-            navigate('#/');
-          }
-        }}
-      >
-        Log out
-      </button>
+      <UserMenu session={session} />
     </nav>
   );
 }
