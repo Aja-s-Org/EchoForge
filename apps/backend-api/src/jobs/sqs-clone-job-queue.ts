@@ -8,8 +8,8 @@ export interface SqsSender {
 }
 
 /**
- * AWS counterpart of PubSubCloneJobQueue (#75): sends `{ jobId }` to the
- * standard `clone-jobs` queue. The SDK retries throttling and network errors
+ * Sends `{ jobId }` to the standard `clone-jobs` queue (#75). The SDK retries
+ * throttling and network errors
  * itself (`maxAttempts`), so one call is one publish attempt from our side.
  */
 export class SqsCloneJobQueue implements CloneJobQueue {

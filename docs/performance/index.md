@@ -1,12 +1,12 @@
 # Performance
 
-Measurements from the Google Cloud and AWS deployments, and the limits and defaults derived from them. All CPU runs used the clone task as configured on `main` at the time: 4 vCPU / 16 GiB, `TORCH_NUM_THREADS=4`, one F5-TTS chunk at a time.
+This page includes historical measurements from the retired Google Cloud deployment and current AWS measurements. All CPU runs used the clone task as configured on `main` at the time: 4 vCPU / 16 GiB, `TORCH_NUM_THREADS=4`, one F5-TTS chunk at a time.
 
-::: info Measured with F5-TTS, except one section
-Every figure on this page except [AWS Fargate CPU with Chatterbox](#aws-fargate-cpu-with-chatterbox) was measured with F5-TTS, before the switch to Chatterbox (#121). The first Chatterbox clones ran about five times faster on CPU than the F5 time model said, so the AWS CPU rate was measured again (#158). The GPU settings (`voice_gpu_seconds_per_char`, `voice_gpu_startup_seconds`) and the split settings are still F5's. Chatterbox's memory has not been measured: its weights are about 3.2 GB in fp32 and the estimate is 4 to 7 GB at run time, inside the 16 GiB CPU task and the 16 GB T4.
+::: info Historical F5-TTS measurements, except one section
+The historical measurements below, except [AWS Fargate CPU with Chatterbox](#aws-fargate-cpu-with-chatterbox), used F5-TTS before the switch to Chatterbox (#121). The first Chatterbox clones ran about five times faster on CPU than the F5 time model predicted, so the AWS CPU rate was measured again (#158). GPU estimates and split settings still reflect F5-TTS and have not been remeasured with Chatterbox. Chatterbox's memory has not been measured: its weights are about 3.2 GB in fp32 and the estimate is 4 to 7 GB at run time, inside the 16 GiB CPU task and the 16 GB T4.
 :::
 
-The Google Cloud deployment is now [shelved](/deploy/gcp). Its numbers below are kept as a record and are still the code defaults; AWS Terraform sets its own CPU time model from the [AWS Fargate benchmark](#aws-fargate-cpu-x86-or-graviton).
+The Google Cloud measurements below are retained only as historical records. They do not describe a supported deployment or current runtime defaults. AWS uses the CPU time model from the [AWS Fargate benchmark](#aws-fargate-cpu-x86-or-graviton).
 
 ## Clone time by text length
 
@@ -23,11 +23,11 @@ Upload took under 10 seconds in every run.
 
 ::: details How each column was measured
 
-- **Execution start:** from the execution's creation to the worker's Firestore claim.
+- **Execution start:** from the execution's creation to the worker's job claim.
 - **Model copy:** from the claim to the `Synced` log line.
 - **Load:** from there to `Model loaded`, including Python imports.
 - **Generate:** from `Model loaded` to the `uploading` stage, including a few seconds of reference preparation. The API was polled every 10 seconds, so the upload never showed up as a stage of its own.
-- **Peak memory:** the 99th percentile of `run.googleapis.com/container/memory/utilizations` in each execution's window, times 16 GiB. It's lower than the 8.03 GiB below because Whisper isn't loaded when a `sampleTranscript` is given.
+- **Peak memory:** the 99th percentile of the container memory-utilization metric in each execution's window, times 16 GiB. It's lower than the 8.03 GiB below because Whisper isn't loaded when a `sampleTranscript` is given.
 - Executions: `echoforge-voice-clone-fp4ps`, `-4v6xh`, `-d89fl` and `-tt4vx`.
   :::
 
@@ -37,19 +37,19 @@ Upload took under 10 seconds in every run.
 - The fixed cost per clone (start, copy, load) was 122 to 204 seconds. Execution start varies the most, from 31 to 105 seconds.
 - A clone of about 5000 characters takes about 2 h 34 min. That fits under the 3-hour task timeout, but with only about 12% margin to the worker's deadline.
 
-**Limits derived from them**
+**Historical limits derived from those measurements**
 
-- The API's time model is `VOICE_CLONE_STARTUP_SECONDS = 210` plus `VOICE_CLONE_SECONDS_PER_CHAR = 1.9`, plus `VOICE_CLONE_TRANSCRIBE_SECONDS = 40` without a `sampleTranscript`. These are the top of the measured ranges, and `estimatedTime` in the `202` response comes from them.
-- The worker stops itself at `VOICE_JOB_DEADLINE_SECONDS` = 10800 − 300 = 10500 seconds, and publishes `failed` with a `TimeoutError:` message.
-- The API rejects (`400`) any text whose estimate is over 90% of that deadline: **about 4860 characters with a `sampleTranscript`, 4840 without**. So the 5000-character maximum doesn't fit in one task; longer texts are split.
+- At the time, the API's time model was `VOICE_CLONE_STARTUP_SECONDS = 210` plus `VOICE_CLONE_SECONDS_PER_CHAR = 1.9`, and `VOICE_CLONE_TRANSCRIBE_SECONDS = 40` without a `sampleTranscript`. These were the top of the measured ranges; they are not current defaults.
+- The worker then stopped itself at `VOICE_JOB_DEADLINE_SECONDS` = 10800 − 300 = 10500 seconds and published `failed` with a `TimeoutError:` message.
+- The API then rejected (`400`) any text whose estimate was over 90% of that deadline: **about 4860 characters with a `sampleTranscript`, 4840 without**. So the 5000-character maximum didn't fit in one task; longer texts were split.
 
 ## Long clones are split
 
-Since #52, a long text is split into parts that run in parallel, as tasks of one Cloud Run job execution. The wait drops to about one part's time, and the full 5000 characters fit under the task timeout.
+Historically, a long text was split into parts that ran in parallel as tasks of one job execution. The wait dropped to about one part's time, and the full 5000 characters fit under the task timeout.
 
-1. The API estimates the clone with the single-task model above. If the estimate is over `VOICE_SPLIT_THRESHOLD_SECONDS` (1800 seconds, about 840 characters), or the text is over the single-task limit, it splits the text at sentence ends. It uses enough parts to keep each near `VOICE_SPLIT_TARGET_SECONDS` (1200 seconds of generation), up to `VOICE_SPLIT_MAX_PARTS` (4).
+1. Under that historical time model, the API split when the estimate was over `VOICE_SPLIT_THRESHOLD_SECONDS` (1800 seconds) or the text was over the single-task limit. It split at sentence ends and used enough parts to keep each near `VOICE_SPLIT_TARGET_SECONDS` (1200 seconds of generation), up to `VOICE_SPLIT_MAX_PARTS` (4).
 2. The dispatcher starts one execution with one task per part. A split clone holds one slot per task, so `voice_job_max_concurrent` (4) caps CPU tasks, not clones. A clone wider than the free slots waits, unless nothing else is running.
-3. Each task reads `CLOUD_RUN_TASK_INDEX`, claims its part in Firestore (`partClaims`), clones it, uploads `voice_results/<job>-part<i>.wav`, publishes `partCompleted`, and records the file in `partOutputs`.
+3. Each task reads its task index, claims its part (`partClaims`), clones it, uploads `voice_results/<job>-part<i>.wav`, publishes `partCompleted`, and records the file in `partOutputs`.
 4. The task that records the last part is elected once (`assembledBy`). It joins the parts with the same 0.15-second crossfade F5-TTS uses between its own batches, uploads the result and publishes `completed`. The other tasks exit without a final event.
 5. A failed part fails the whole job at once (see [When a part fails](#when-a-part-fails)). `max_retries` stays 0, and each part is claimed only once.
 
@@ -89,7 +89,7 @@ worker fallback (couldn't publish)       ─┘                                 
 
 - The API's own failure writes free the slot and refund the credits in the same transaction. A worker's fallback write can't, so the stream handler frees a leftover slot; the every-minute sweep settles its credits.
 - The handler re-reads the job, and skips one that is no longer `failed`. Every step is idempotent, so a redelivered record is harmless. Errors are logged; a record is reported for a retry (up to 3, for at most an hour, with the batch bisected) only when the job couldn't be read, a task couldn't be stopped or the slot couldn't be freed. A file that can't be deleted isn't worth a retry: the lifecycle rule removes it.
-- Locally, in tests and on the shelved Google Cloud path there is no stream (`JOB_FAILURE_CLEANUP` is unset, so `inline`): the event handler and the sweep run the same cleanup straight after their own write. Locally every route to `failed` is one of the API's own writes, because the local launcher sends its events through the API. Lambda sets `JOB_FAILURE_CLEANUP=stream`, so those paths do nothing more there.
+- Locally and in tests there is no stream (`JOB_FAILURE_CLEANUP` is unset, so `inline`): the event handler and the sweep run the same cleanup straight after their own write. Locally every route to `failed` is one of the API's own writes, because the local launcher sends its events through the API. Lambda sets `JOB_FAILURE_CLEANUP=stream`, so those paths do nothing more there.
 - **Late uploads.** A worker reads the job right before each upload (its part file, the joined result, or a single task's result) and skips it for a failed job. It reads the job again right after the upload, and deletes what it just wrote if the job failed meanwhile. Cleanup lists the job's files only after the job is marked failed, so either the object existed when cleanup listed (and cleanup deletes it), or the failure was already written when the worker re-read (and the worker deletes it). An object survives only if that re-read or the delete itself fails; the lifecycle rule removes it within a day.
 
 | What happens                                         | Who notices                                                                                             | Shows **Failed** within              |
@@ -105,7 +105,7 @@ worker fallback (couldn't publish)       ─┘                                 
 - **Running parts stop themselves.** Each heartbeat returns the job, and between chunks the worker reads the job's status again (DynamoDB `GetItem`, at most every 10 seconds, `VOICE_JOB_STATUS_CHECK_SECONDS`). Once the job is `failed`, the part stops at the next chunk boundary, drops the chunks it hasn't started, uploads nothing and publishes nothing. So a missed `StopTask` still ends quickly. This check is the backstop to the stream.
 - **A failed job stays failed.** The worker's fallback terminal write (used only when it can't publish the event) is conditional on the job not being `completed` or `failed` already, so it can never flip one into the other.
 - **Hard upper limit.** Any running clone, split or not, CPU or GPU, still unfinished at `startedAt` + estimate × 2 + `VOICE_JOB_HARD_LIMIT_MARGIN_SECONDS` (600) fails. The limit is capped by `VOICE_JOB_MAX_RUNTIME_SECONDS`, else the worker deadline, else 3 hours, because ECS tasks have no timeout of their own.
-- **The GPU path** follows the same rules once a GPU task has claimed its job; before that, the [CPU fallback](/deploy/gpu) applies.
+- **The GPU path** follows the same rules once a GPU task has claimed its job; before that, the [CPU fallback](/deploy/aws/gpu) applies.
 
 The API's tuning variables are `VOICE_JOB_PART_HEARTBEAT_TIMEOUT_MS` (2.5 × `VOICE_JOB_HEARTBEAT_SECONDS`, so 75000), `VOICE_JOB_HEARTBEAT_TIMEOUT_MS` (180000), `VOICE_JOB_HARD_LIMIT_MARGIN_SECONDS`, `VOICE_JOB_MAX_RUNTIME_SECONDS` and `VOICE_JOB_SWEEP_ACTIVE_LIMIT`. The infrastructure for this is the jobs table stream, its event source mapping on the API Lambda and the stream read permissions (see [AWS deploy](/deploy/aws/)), plus `s3:DeleteObject` on `voice_results/*` for the worker, so it can remove its own late uploads. The stream is free, and the filter means the Lambda runs only once per failed clone.
 
@@ -121,7 +121,7 @@ Set `voice_split_max_parts = 1` to turn splitting off; the single-task limit the
 
 ## AWS Fargate CPU: x86 or Graviton
 
-Measured on 2026-12-06 (#112) through the deployed AWS API in `us-west-2`, one clone at a time, on the 4 vCPU / 16 GiB Fargate task, first on x86 and then on Graviton (ARM64). The texts and reference clip are the same as in [Clone time by text length](#clone-time-by-text-length), with a `sampleTranscript`. The API used the Google Cloud time model, so 1013 characters ran as 2 parts and 1700 characters as 3.
+Measured on 2026-12-06 (#112) through the deployed AWS API in `us-west-2`, one clone at a time, on the 4 vCPU / 16 GiB Fargate task, first on x86 and then on Graviton (ARM64). The texts and reference clip are the same as in [Clone time by text length](#clone-time-by-text-length), with a `sampleTranscript`. The API used the then-current 210-second / 1.9-second-per-character model, so 1013 characters ran as 2 parts and 1700 characters as 3.
 
 | Text | Parts | Arch     | Running | Generating |   Done | End to end |
 | ---: | ----: | -------- | ------: | ---------: | -----: | ---------: |
@@ -232,7 +232,7 @@ Not measured yet: `g6.xlarge` and `g5.xlarge`, which are only used if `g4dn.xlar
 
 ## Model access: copy or mount
 
-The clone job copies the ~3 GB of model files from Cloud Storage at startup (`MODEL_BUCKET`). The alternative, mounting the bucket read-only with GCS FUSE, was much slower (#43).
+Historical Google Cloud experiments copied the ~3 GB of model files from object storage at startup (`MODEL_BUCKET`). The alternative, mounting the bucket read-only with a FUSE client, was much slower (#43).
 
 #41 measured both locally first, in the built image (4 vCPU, one clone with Whisper transcription), in seconds:
 
@@ -243,17 +243,17 @@ The clone job copies the ~3 GB of model files from Cloud Storage at startup (`MO
 
 That mount was a local bind mount, not GCS FUSE, so it left out Cloud Storage latency. #43 ran the same clone on the deployed 4 vCPU / 16 GiB job:
 
-| Model access (Google Cloud) | Stage |                                                  Load |                               Transcribe |    Generate | Peak memory |
-| --------------------------- | ----: | ----------------------------------------------------: | ---------------------------------------: | ----------: | ----------: |
-| Copy at startup             |  25 s | 3.5 s F5-TTS (~51 s from sync to ready, with imports) |          12 s (incl. 0.5 s Whisper load) |       188 s |    8.03 GiB |
-| GCS FUSE, default mount     |     0 |                                       6 m 49 s F5-TTS | over 8 m 51 s loading Whisper, cancelled | not reached |    4.92 GiB |
-| GCS FUSE, tuned mount       |     0 |                                       7 m 15 s F5-TTS | 12 m 51 s (incl. 12 m 33 s Whisper load) |       232 s |    5.39 GiB |
+| Historical model access | Stage |                                                  Load |                               Transcribe |    Generate | Peak memory |
+| ----------------------- | ----: | ----------------------------------------------------: | ---------------------------------------: | ----------: | ----------: |
+| Copy at startup         |  25 s | 3.5 s F5-TTS (~51 s from sync to ready, with imports) |          12 s (incl. 0.5 s Whisper load) |       188 s |    8.03 GiB |
+| FUSE, default mount     |     0 |                                       6 m 49 s F5-TTS | over 8 m 51 s loading Whisper, cancelled | not reached |    4.92 GiB |
+| FUSE, tuned mount       |     0 |                                       7 m 15 s F5-TTS | 12 m 51 s (incl. 12 m 33 s Whisper load) |       232 s |    5.39 GiB |
 
 ::: details Method
-Stage and load come from worker logs; transcribe and generate from the API's stage transitions. Peak memory is the highest `run.googleapis.com/container/memory/usage` mean in each execution's window. Whisper loads lazily inside the transcribe stage, so its load time shows under Transcribe. The tuned mount used `only-dir=models/v1`, `sequential-read-size-mb=200` and `client-protocol=grpc`. Executions: `echoforge-voice-clone-kzd7d` (copy), `-m9vqk` (default, cancelled) and `-c5qt6` (tuned).
+Stage and load come from worker logs; transcribe and generate from the API's stage transitions. Peak memory is the highest container-memory mean in each execution's window. Whisper loads lazily inside the transcribe stage, so its load time shows under Transcribe. The tuned mount used `only-dir=models/v1`, `sequential-read-size-mb=200` and `client-protocol=grpc`. Executions: `echoforge-voice-clone-kzd7d` (copy), `-m9vqk` (default, cancelled) and `-c5qt6` (tuned).
 :::
 
-Copying costs about 25 seconds once and then loads in seconds, whereas FUSE makes every read a Cloud Storage request. So the job keeps `MODEL_BUCKET`, and keeps 16 GiB: the copied files count against the container's in-memory filesystem, the copy run peaked at 8.03 GiB, and in #36 the job was killed at 8 GiB as soon as Whisper loaded.
+In those historical runs, copying cost about 25 seconds once and then loaded in seconds, whereas FUSE made every read a remote object-storage request. The AWS worker also copies models at startup; see [AWS Fargate](#aws-fargate-104).
 
 ### AWS Fargate (#104)
 

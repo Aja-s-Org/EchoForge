@@ -1,6 +1,5 @@
-# One-time state bucket, the AWS equivalent of google_storage_bucket.tf_state
-# in infrastructure/gcp/ci.tf. The main configuration's S3 backend points at
-# this name; existing state means `terraform destroy` in ../ leaves it alone.
+# One-time Terraform state bucket. The main configuration's S3 backend points
+# at this name; existing state means `terraform destroy` in ../ leaves it alone.
 resource "aws_s3_bucket" "tf_state" {
   bucket = var.state_bucket_name
 
@@ -50,7 +49,7 @@ resource "aws_s3_bucket_public_access_block" "tf_state" {
   restrict_public_buckets = true
 }
 
-# Keep a month of state history, like the GCP bucket keeps 20 versions.
+# Keep a month of state history.
 resource "aws_s3_bucket_lifecycle_configuration" "tf_state" {
   bucket = aws_s3_bucket.tf_state.id
 

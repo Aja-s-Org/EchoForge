@@ -1,14 +1,12 @@
 """Copy the pinned model files from Hugging Face into the models bucket.
 
     python -m voice_inference.stage_models --bucket s3://BUCKET/models/v2
-    python -m voice_inference.stage_models --bucket gs://BUCKET/models/v2
 
 Reads models.json, downloads each file at its pinned commit, arranges them in
 the layout the service loads from (see the README), and uploads them under the
 bucket prefix. Files already in the bucket with the same size are skipped, so
-re-running is cheap. Needs credentials with write access to the bucket: Google
-Cloud application default credentials (`gcloud auth application-default login`)
-for gs://, or an AWS profile (`AWS_PROFILE`) for s3://.
+re-running is cheap. Needs credentials with write access to the bucket: an AWS
+profile (`AWS_PROFILE`).
 """
 
 from __future__ import annotations
@@ -22,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .model_store import parse_bucket_uri, parse_gcs_uri, parse_s3_uri
+from .model_store import parse_bucket_uri, parse_s3_uri
 
 logger = logging.getLogger(__name__)
 
@@ -119,28 +117,8 @@ def build(
 
 
 def upload(out_dir: Path, relative_paths: list[str], uri: str, client: Any = None) -> int:
-    """Upload files to gs:// or s3://bucket/prefix, skipping ones already there with the same size."""
-    if parse_bucket_uri(uri)[0] == "s3":
-        return upload_s3(out_dir, relative_paths, uri, client)
-    bucket_name, prefix = parse_gcs_uri(uri)
-    if client is None:
-        from google.cloud import storage
-
-        client = storage.Client()
-
-    existing = {blob.name: blob.size for blob in client.list_blobs(bucket_name, prefix=prefix)}
-    bucket = client.bucket(bucket_name)
-    uploaded = 0
-    for relative in relative_paths:
-        path = out_dir / relative
-        name = prefix + relative
-        if existing.get(name) == path.stat().st_size:
-            logger.info("Already in bucket: %s", relative)
-            continue
-        logger.info("Uploading %s (%d bytes)", relative, path.stat().st_size)
-        bucket.blob(name).upload_from_filename(str(path))
-        uploaded += 1
-    return uploaded
+    """Upload files to s3://bucket/prefix, skipping ones already there with the same size."""
+    return upload_s3(out_dir, relative_paths, uri, client)
 
 
 def upload_s3(out_dir: Path, relative_paths: list[str], uri: str, client: Any = None) -> int:
@@ -170,7 +148,7 @@ def upload_s3(out_dir: Path, relative_paths: list[str], uri: str, client: Any = 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--bucket", required=True, help="gs:// or s3://bucket/prefix to upload to (the service's MODEL_BUCKET)")
+    parser.add_argument("--bucket", required=True, help="s3://bucket/prefix to upload to (the service's MODEL_BUCKET)")
     parser.add_argument("--models", type=Path, default=DEFAULT_MODELS_FILE, help="pinned models file")
     parser.add_argument("--work-dir", type=Path, default=Path("dist/models-staging"), help="local staging directory")
     args = parser.parse_args(argv)

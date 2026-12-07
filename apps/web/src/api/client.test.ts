@@ -342,19 +342,6 @@ describe('ApiClient', () => {
     expect(error).toMatchObject({ status: 429, message: 'This tab already has a clone running', retryAfterSeconds: 120 });
   });
 
-  it('uploads with exactly the signed headers on GCS', async () => {
-    const fetch = stubFetch(() => new Response(null, { status: 200 }));
-    const file = new Blob(['RIFF']);
-    const headers = { 'Content-Type': 'audio/wav', 'x-goog-content-length-range': '1,52428800' };
-
-    await new ApiClient({ fetch }).upload(
-      { uploadUrl: 'https://storage/x', fileName: 'uploads/s/1-a.wav', method: 'PUT', uploadHeaders: headers, expiresAt: later(0) },
-      file,
-    );
-
-    expect(fetch).toHaveBeenCalledWith('https://storage/x', { method: 'PUT', headers, body: file });
-  });
-
   it('uploads as a multipart POST with every signed field on S3', async () => {
     const fetch = stubFetch(() => new Response(null, { status: 204 }));
     await new ApiClient({ fetch }).upload(
@@ -372,7 +359,7 @@ describe('ApiClient', () => {
     const fetch = stubFetch(() => new Response(null, { status: 403 }));
     await expect(
       new ApiClient({ fetch }).upload(
-        { uploadUrl: 'https://storage/x', fileName: 'k', method: 'PUT', expiresAt: later(0) },
+        { uploadUrl: 'https://s3/x', fileName: 'k', method: 'POST', uploadFields: {}, expiresAt: later(0) },
         new Blob(['x']),
       ),
     ).rejects.toMatchObject({ status: 403 });

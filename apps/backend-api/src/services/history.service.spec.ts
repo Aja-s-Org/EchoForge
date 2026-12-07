@@ -10,8 +10,12 @@ import { firstLine, HistoryService } from './history.service';
 import { DatabaseService } from './database.service';
 import { StorageService } from './storage.service';
 import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { FirestoreJobStore } from '../jobs/firestore-job-store';
-import { NewVoiceJob, VoiceJob } from '../jobs/job-store';
+import {
+  JobStore,
+  NewVoiceJob,
+  OwnerHistoryUnsupportedError,
+  VoiceJob,
+} from '../jobs/job-store';
 import { RESULT_AUDIO_TTL_MS } from '../config/voice-constants';
 
 const HOUR = 60 * 60 * 1000;
@@ -172,12 +176,17 @@ describe('HistoryService (#118)', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
-    it('answers 501 where the store has no owner index (Firestore)', async () => {
-      const gcp = new HistoryService(
-        new DatabaseService(new FirestoreJobStore({} as never)),
+    it('answers 501 where the store has no owner index', async () => {
+      const storeWithoutIndex = {
+        listOwnerJobs: async () => {
+          throw new OwnerHistoryUnsupportedError('test');
+        },
+      } as unknown as JobStore;
+      const service = new HistoryService(
+        new DatabaseService(storeWithoutIndex),
         storage as unknown as StorageService
       );
-      await expect(gcp.list('sub-a', { limit: 20 })).rejects.toBeInstanceOf(
+      await expect(service.list('sub-a', { limit: 20 })).rejects.toBeInstanceOf(
         NotImplementedException
       );
     });

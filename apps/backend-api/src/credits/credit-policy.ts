@@ -51,8 +51,8 @@ export interface CreditPlan {
 
 /**
  * `VOICE_CREDITS_ENABLED=false` turns credits off entirely. They are on by
- * default; a deployment on the Firestore store (GCP, shelved) has no credit
- * support and must turn them off to keep web clones working.
+ * default; a deployment whose store has no credit support must turn them off
+ * to keep web clones working.
  */
 export function creditsEnabled(env: Env = process.env): boolean {
   return (env['VOICE_CREDITS_ENABLED'] ?? '').trim().toLowerCase() !== 'false';
@@ -258,7 +258,7 @@ export function summarizeCredits(
   };
 }
 
-/** The Firestore store has no credits: answer 501 instead of a 500. */
+/** A store without credits: answer 501 instead of a 500. */
 export function translateCreditsError(error: unknown): unknown {
   return error instanceof CreditsUnsupportedError
     ? new NotImplementedException(

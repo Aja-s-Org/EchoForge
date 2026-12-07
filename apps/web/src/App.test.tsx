@@ -25,8 +25,8 @@ function setup(jobStatus: () => Response) {
       return json(201, {
         uploadUrl: 'https://storage.example/upload',
         fileName: 'uploads/sid/1-voice.wav',
-        method: 'PUT',
-        uploadHeaders: { 'Content-Type': 'audio/wav' },
+        method: 'POST',
+        uploadFields: { key: 'uploads/sid/1-voice.wav', 'Content-Type': 'audio/wav' },
         expiresAt: new Date().toISOString(),
       });
     }
@@ -76,7 +76,7 @@ describe('App', () => {
     expect(calls.slice(0, 4)).toEqual([
       'POST /api/web/session',
       'POST /api/voice/request-upload',
-      'PUT https://storage.example/upload',
+      'POST https://storage.example/upload',
       'POST /api/voice/clone',
     ]);
     expect(JSON.parse(window.sessionStorage.getItem(JOBS_KEY) ?? '[]')[0]).toMatchObject({

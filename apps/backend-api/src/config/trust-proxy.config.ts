@@ -1,4 +1,4 @@
-/** Direct Cloud Run has one proxy in front of the container. */
+/** Direct ECS/Lambda has one proxy in front of the container. */
 export const DEFAULT_TRUST_PROXY_HOPS = 1;
 const MAX_TRUST_PROXY_HOPS = 10;
 
@@ -11,7 +11,7 @@ export interface ClientRequestLike {
 
 /**
  * Number of trusted proxy hops to skip from the right of X-Forwarded-For.
- * Cloud Run's front end adds one hop; a Firebase Hosting rewrite adds another.
+ * CloudFront's front end adds one hop; an API Gateway/Lambda proxy adds another.
  */
 export function getTrustProxyHops(): number {
   const raw = process.env['TRUST_PROXY_HOPS'];

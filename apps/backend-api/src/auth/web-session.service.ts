@@ -46,7 +46,7 @@ interface JwtHeader {
  * Per-browser-tab credentials. The browser never sees the API key: it trades a
  * Turnstile proof for a short-lived HS256 JWT and uses that JWT on only the four
  * routes the page needs (#58). Nothing here reads a cloud-specific secret API;
- * Cloud Run and ECS/Lambda both inject the same plain environment variables.
+ * ECS/Lambda injects the same plain environment variables.
  */
 @Injectable()
 export class WebSessionService {

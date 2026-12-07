@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from voice_inference.sample_store import GcsSampleStorage, S3SampleStorage, sample_storage_from_env
+from voice_inference.sample_store import S3SampleStorage, sample_storage_from_env
 
 
 class FakeS3:
@@ -59,8 +59,7 @@ def test_s3_needs_a_bucket():
 @pytest.mark.parametrize(
     ("env", "expected"),
     [
-        ({"ECHOFORGE_SAMPLES_BUCKET": "b"}, GcsSampleStorage),
-        ({"ECHOFORGE_SAMPLES_BUCKET": "b", "CLOUD_PROVIDER": "gcp"}, GcsSampleStorage),
+        ({"ECHOFORGE_SAMPLES_BUCKET": "b"}, S3SampleStorage),
         ({"ECHOFORGE_SAMPLES_BUCKET": "b", "CLOUD_PROVIDER": " AWS "}, S3SampleStorage),
     ],
 )

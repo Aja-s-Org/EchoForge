@@ -1,4 +1,4 @@
-# Web app hosting (#79), the AWS counterpart of Firebase Hosting on GCP.
+# Web app hosting (#79).
 #
 # The static build in dist/apps/web goes into a private bucket that only
 # CloudFront can read, through Origin Access Control. CloudFront serves the
@@ -138,7 +138,7 @@ resource "aws_cloudfront_origin_access_control" "web" {
   signing_protocol                  = "sigv4"
 }
 
-# Mirror the Firebase Hosting security headers and HTML no-cache (firebase.json).
+# Apply security headers and disable caching for HTML.
 resource "aws_cloudfront_response_headers_policy" "web" {
   name    = "${var.app_name}-web-security"
   comment = "Security headers for the EchoForge web app (#79)"
@@ -167,7 +167,7 @@ resource "aws_cloudfront_response_headers_policy" "web" {
   }
 
   # Every other path is index.html, which must be revalidated on each visit so
-  # a new release is picked up (firebase.json sets no-cache for HTML).
+  # a new release is picked up.
   custom_headers_config {
     items {
       header   = "Cache-Control"
@@ -178,7 +178,7 @@ resource "aws_cloudfront_response_headers_policy" "web" {
 }
 
 # The same headers plus an immutable Cache-Control for /assets/*, matching
-# firebase.json's one-year cache for hashed Vite files.
+# Use a one-year cache for hashed Vite files.
 resource "aws_cloudfront_response_headers_policy" "web_assets" {
   name    = "${var.app_name}-web-assets-headers"
   comment = "Security and cache headers for hashed EchoForge web assets (#79)"
@@ -333,7 +333,7 @@ resource "aws_cloudfront_distribution" "web" {
   }
 
   # index.html and any other unhashed files are revalidated every time, like
-  # firebase.json's no-cache HTML.
+  # Disable caching for HTML.
   default_cache_behavior {
     target_origin_id       = "web"
     viewer_protocol_policy = "redirect-to-https"

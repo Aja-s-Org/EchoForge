@@ -71,7 +71,7 @@ Returns a presigned URL to upload a sample to. [Details](./clone-a-voice#_1-ask-
 
 | Status | When |
 |---|---|
-| `201` | `{ uploadUrl, fileName, uploadHeaders, method, expiresAt }`, plus `uploadFields` when `method` is `POST` |
+| `201` | `{ uploadUrl, fileName, method: "POST", uploadFields, expiresAt }` |
 | `400` | Bad file name or content type |
 | `401` | No valid credential |
 

@@ -31,7 +31,7 @@ class Settings:
     max_sample_bytes: int
     max_text_chars: int
     port: int
-    # "cpu" for CPU workers; "cuda" for Vertex AI or ECS GPU workers (#52/#73).
+    # "cpu" for CPU workers; "cuda" for ECS GPU workers (#52/#73).
     device: str = "cpu"
     # Longest piece of text per Chatterbox generation (chunking.py).
     chunk_max_chars: int = DEFAULT_MAX_CHARS

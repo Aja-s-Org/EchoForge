@@ -128,8 +128,8 @@ resource "aws_iam_role" "deploy" {
 }
 
 # Terraform manages the whole stack, including IAM roles for ECS tasks and
-# instances, so the deploy identity needs broad service access like the GCP
-# deploy service account did. PowerUserAccess excludes IAM; the policy below
+# instances, so the deploy identity needs broad service access. PowerUserAccess
+# excludes IAM; the policy below
 # adds only the IAM actions Terraform needs. The deploy role is not bounded by
 # the permissions boundary because that boundary blocks the IAM writes Terraform
 # needs (CreateRole, PutRolePolicy, OIDC reads). Instead, explicit denies below

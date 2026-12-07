@@ -6,7 +6,7 @@ import { getTrustProxyHops } from './config/trust-proxy.config';
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
-  // Cloud Run's front end (and a Firebase rewrite in front of it) terminates
+  // CloudFront's front end (and an API Gateway in front of it) terminates
   // TLS and appends X-Forwarded-For. Without this, req.ip is the proxy address
   // and every browser tab shares one per-IP session limit.
   app.set('trust proxy', getTrustProxyHops());

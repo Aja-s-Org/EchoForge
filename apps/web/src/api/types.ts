@@ -22,9 +22,8 @@ export interface UploadTicket {
   uploadUrl: string;
   /** Storage key to pass unchanged to /voice/clone. */
   fileName: string;
-  method: 'PUT' | 'POST';
-  uploadHeaders?: Record<string, string>;
-  uploadFields?: Record<string, string>;
+  method: 'POST';
+  uploadFields: Record<string, string>;
   expiresAt: string;
 }
 

@@ -1,4 +1,4 @@
-"""Cloud Run / ECS job worker tests with fake Chatterbox, store, publisher and storage."""
+"""ECS job worker tests with fake Chatterbox, store, publisher and storage."""
 
 from __future__ import annotations
 
@@ -94,9 +94,8 @@ def test_lost_claim_publishes_nothing_and_exits_zero(
     assert calls == []
 
 
-def test_part_index_prefers_ecs_override_and_falls_back_to_cloud_run() -> None:
-    assert worker._task_index({"PART_INDEX": "2", "CLOUD_RUN_TASK_INDEX": "1"}) == 2
-    assert worker._task_index({"CLOUD_RUN_TASK_INDEX": "1"}) == 1
+def test_part_index_reads_the_ecs_override() -> None:
+    assert worker._task_index({"PART_INDEX": "2"}) == 2
     assert worker._task_index({"PART_INDEX": "invalid"}) == 0
 
 
@@ -155,7 +154,7 @@ def test_ecs_launch_gate_lets_later_parts_in_after_the_first_claim(
     )
 
 
-def test_success_emits_ordered_events_without_writing_stages_to_firestore(
+def test_success_emits_ordered_events_without_writing_stages_to_the_store(
     fake_store: FakeStore,
     fake_publisher: FakePublisher,
     fake_samples: FakeSampleStorage,
@@ -204,7 +203,7 @@ def test_success_emits_ordered_events_without_writing_stages_to_firestore(
         validate_event(event)
 
     # Events are the source of truth: the worker only claims, heartbeats and
-    # falls back to Firestore when a terminal event cannot be published.
+    # falls back to the store when a terminal event cannot be published.
     document = fake_store.get(worker_job["id"])
     assert document is not None
     validate_job(document)
@@ -359,7 +358,7 @@ def test_inference_failure_redacts_request_text_and_publishes_failed(
     assert fake_samples.uploads == []
 
 
-def test_failed_terminal_publish_falls_back_to_firestore(
+def test_failed_terminal_publish_falls_back_to_the_store(
     fake_store: FakeStore,
     fake_samples: FakeSampleStorage,
     worker_settings: Settings,
@@ -506,7 +505,7 @@ def test_main_uses_the_same_claim_and_execution_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("JOB_ID", "a" * 32)
-    monkeypatch.setenv("CLOUD_RUN_EXECUTION", "exec-main")
+    monkeypatch.setenv("VOICE_JOB_EXECUTION_NAME", "exec-main")
     monkeypatch.setattr(worker, "create_job_store", lambda env: fake_store)
     monkeypatch.setattr(worker, "create_event_publisher", lambda env: fake_publisher)
     monkeypatch.setattr(worker, "sample_storage_from_env", lambda env: fake_samples)
@@ -580,7 +579,7 @@ def test_deadline_reports_a_timeout_failure_instead_of_being_killed(
     assert fake_samples.uploads == []
 
 
-def test_deadline_falls_back_to_firestore_when_publish_fails(
+def test_deadline_falls_back_to_the_store_when_publish_fails(
     fake_store: FakeStore,
     fake_publisher: FakePublisher,
     fake_samples: FakeSampleStorage,
@@ -651,7 +650,7 @@ def test_main_reads_the_deadline_from_the_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("JOB_ID", "a" * 32)
-    monkeypatch.setenv("CLOUD_RUN_EXECUTION", "exec-main")
+    monkeypatch.setenv("VOICE_JOB_EXECUTION_NAME", "exec-main")
     monkeypatch.setenv("VOICE_JOB_DEADLINE_SECONDS", "10500")
     monkeypatch.setattr(worker, "create_job_store", lambda env: fake_store)
     monkeypatch.setattr(worker, "create_event_publisher", lambda env: fake_publisher)
@@ -667,169 +666,8 @@ def test_main_reads_the_deadline_from_the_environment(
     assert 10490 < seen["deadline_seconds"] <= 10500
 
 
-class FakeGpuClient:
-    """Stands in for the Vertex AI endpoint client (#52)."""
-
-    def __init__(self, *, scale_up: bool = True, error: Exception | None = None) -> None:
-        self.scale_up = scale_up
-        self.error = error
-        self.instances: list[dict[str, Any]] = []
-        self.time_left: list[float] = []
-
-    def wait_until_ready(self, on_waiting, time_left) -> float:
-        if self.scale_up:
-            on_waiting()
-        return 42.0
-
-    def clone(self, instance: dict[str, Any], time_left) -> dict[str, Any]:
-        self.instances.append(instance)
-        self.time_left.append(time_left())
-        if self.error:
-            raise self.error
-        return {"outputFile": instance["outputObject"], "audioSeconds": 1.0}
-
-
-def gpu_job(fake_store: FakeStore, worker_job: dict[str, Any]) -> dict[str, Any]:
-    fake_store.update(worker_job["id"], {"backend": "gpu", "sampleTranscript": "Hi."})
-    return fake_store.get(worker_job["id"])
-
-
 def must_not_load() -> Any:
-    raise AssertionError("a GPU job must not copy or load models")
-
-
-def test_gpu_job_clones_on_the_endpoint_without_loading_models(
-    fake_store: FakeStore,
-    fake_publisher: FakePublisher,
-    fake_samples: FakeSampleStorage,
-    worker_settings: Settings,
-    worker_job: dict[str, Any],
-) -> None:
-    job = gpu_job(fake_store, worker_job)
-    gpu = FakeGpuClient()
-
-    code = run(
-        fake_store,
-        fake_publisher,
-        fake_samples,
-        worker_settings,
-        must_not_load,
-        gpu_client=gpu,
-        deadline_seconds=600,
-    )
-
-    assert code == 0
-    types = [event["type"] for event in fake_publisher.events]
-    assert types == ["running", "provisioning", "generating", "completed"]
-    for event in fake_publisher.events:
-        validate_event(event)
-    instance = gpu.instances[0]
-    assert instance["sampleObject"] == job["voiceSampleFile"]
-    assert instance["text"] == "secret request words"
-    assert instance["sampleTranscript"] == "Hi."
-    assert instance["outputObject"].startswith(f"voice_results/{job['id']}-")
-    assert fake_publisher.events[-1]["outputFile"] == instance["outputObject"]
-    # The endpoint uploads the result; the job uploads nothing itself.
-    assert fake_samples.uploads == []
-    # The request timeout is the time left before the job's deadline.
-    assert 590 < gpu.time_left[0] <= 600
-
-
-def test_aws_gpu_job_runs_the_worker_engine_on_its_local_cuda_device(
-    fake_store: FakeStore,
-    fake_publisher: FakePublisher,
-    fake_samples: FakeSampleStorage,
-    worker_settings: Settings,
-    worker_job: dict[str, Any],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    job = gpu_job(fake_store, worker_job)
-    monkeypatch.setenv("CLOUD_PROVIDER", "aws")
-    engine = FakeEngine()
-
-    def factory() -> FakeEngine:
-        engine.load()
-        return engine
-
-    endpoint = FakeGpuClient()
-    code = run(
-        fake_store,
-        fake_publisher,
-        fake_samples,
-        worker_settings,
-        factory,
-        gpu_client=endpoint,
-    )
-
-    assert code == 0
-    assert endpoint.instances == []
-    assert engine.requests[0].text == job["transcription"]
-    assert fake_samples.uploads[-1][0].startswith(f"voice_results/{job['id']}-")
-    assert [event["type"] for event in fake_publisher.events] == [
-        "running",
-        "generating",
-        "uploading",
-        "completed",
-    ]
-
-
-def test_gpu_job_without_scale_up_skips_provisioning(
-    fake_store: FakeStore,
-    fake_publisher: FakePublisher,
-    fake_samples: FakeSampleStorage,
-    worker_settings: Settings,
-    worker_job: dict[str, Any],
-) -> None:
-    gpu_job(fake_store, worker_job)
-    run(
-        fake_store,
-        fake_publisher,
-        fake_samples,
-        worker_settings,
-        must_not_load,
-        gpu_client=FakeGpuClient(scale_up=False),
-    )
-    types = [event["type"] for event in fake_publisher.events]
-    assert types == ["running", "generating", "completed"]
-
-
-def test_gpu_endpoint_failure_fails_the_job_without_a_cpu_fallback(
-    fake_store: FakeStore,
-    fake_publisher: FakePublisher,
-    fake_samples: FakeSampleStorage,
-    worker_settings: Settings,
-    worker_job: dict[str, Any],
-) -> None:
-    from voice_inference.gpu_client import GpuEndpointError
-
-    gpu_job(fake_store, worker_job)
-    code = run(
-        fake_store,
-        fake_publisher,
-        fake_samples,
-        worker_settings,
-        must_not_load,
-        gpu_client=FakeGpuClient(error=GpuEndpointError("the GPU endpoint answered 500: boom")),
-    )
-
-    assert code == 1
-    failed = fake_publisher.events[-1]
-    assert failed["type"] == "failed"
-    assert failed["error"] == "GpuEndpointError: the GPU endpoint answered 500: boom"
-
-
-def test_gpu_job_without_an_endpoint_fails_clearly(
-    fake_store: FakeStore,
-    fake_publisher: FakePublisher,
-    fake_samples: FakeSampleStorage,
-    worker_settings: Settings,
-    worker_job: dict[str, Any],
-) -> None:
-    gpu_job(fake_store, worker_job)
-    code = run(fake_store, fake_publisher, fake_samples, worker_settings, must_not_load)
-
-    assert code == 1
-    assert "VOICE_GPU_PREDICT_URL is not set" in fake_publisher.events[-1]["error"]
+    raise AssertionError("a job routed elsewhere must not copy or load models")
 
 
 class PartStorage(FakeSampleStorage):

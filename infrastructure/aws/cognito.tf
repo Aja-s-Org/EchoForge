@@ -124,7 +124,7 @@ resource "aws_cognito_user_pool_client" "web" {
     "ALLOW_REFRESH_TOKEN_AUTH",
   ]
 
-  # No hosted UI or OAuth flows yet; Google sign-in comes later.
+  # No hosted UI or OAuth flows yet.
   supported_identity_providers = ["COGNITO"]
 
   # Unknown emails fail like a wrong password at log-in and password reset.

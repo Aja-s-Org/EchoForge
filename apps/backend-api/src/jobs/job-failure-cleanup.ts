@@ -18,7 +18,7 @@ export type CleanupStore = Pick<JobStore, 'get' | 'releaseDispatch'>;
  *   Lambda for every transition to `failed`, whoever wrote it: the event
  *   handler, the sweep or a worker's own fallback write. The API's own code
  *   paths do nothing more.
- * - `inline` (local, in-memory, tests and the shelved Google Cloud path):
+ * - `inline` (local, in-memory and tests):
  *   there is no stream, so the API runs cleanup straight after its own write
  *   to `failed`. Locally every route to `failed` is one of the API's own
  *   writes, as the local launcher sends its events through the API.

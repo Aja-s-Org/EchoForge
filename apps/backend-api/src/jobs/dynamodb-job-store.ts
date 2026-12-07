@@ -1313,7 +1313,7 @@ export class DynamoDBJobStore implements JobStore {
       }
     }
     // Do not report contention as a stale event: that would silently drop a
-    // valid worker update. The caller can retry, as Firestore transactions do.
+    // valid worker update. The caller can retry.
     throw new Error(
       `DynamoDB contention applying event ${event.seq} to job ${event.jobId}`
     );

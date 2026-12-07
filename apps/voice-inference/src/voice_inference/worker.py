@@ -1,11 +1,10 @@
-"""Cloud Run / ECS job entrypoint: one voice clone per task.
+"""ECS job entrypoint: one voice clone per task.
 
     python -m voice_inference.worker
 
-``JOB_ID`` comes from the execution override; Cloud Run or ECS provides the
-execution identity and optional part index. The job claims its document before
-loading models;
-a lost claim publishes nothing and exits successfully so Cloud Run does not
+``JOB_ID`` comes from the container override; ECS provides the execution
+identity and optional part index. The job claims its document before loading
+models; a lost claim publishes nothing and exits successfully so ECS does not
 retry a job that another execution already owns.
 """
 
@@ -32,7 +31,6 @@ from .engine import (
     Engine,
 )
 from .events import EventEmitter, JobEvent, JobEventPublisher, create_event_publisher
-from .gpu_client import GpuClient, GpuSettings
 from .heartbeat import Heartbeat
 from .job_watch import JobCancelledError, JobWatch
 from .job_store import TERMINAL_STATUSES, JobStore, create_job_store
@@ -102,7 +100,7 @@ class ProgressReporter:
 
 
 class _DroppingPublisher:
-    """Used only when Pub/Sub cannot be configured after a successful claim."""
+    """Used only when SQS cannot be configured after a successful claim."""
 
     def publish(self, event: JobEvent) -> None:
         raise RuntimeError("Job event publisher is unavailable")
@@ -209,57 +207,6 @@ def _upload_while_alive(
         raise
 
 
-def _run_on_gpu(
-    job_id: str,
-    current: Mapping[str, Any],
-    emitter: EventEmitter,
-    gpu_client: GpuClient | None,
-    deadline: Deadline | None,
-) -> str:
-    """Clone on the Vertex AI GPU endpoint (#52) and return the result's key.
-
-    The endpoint downloads the sample, generates and uploads the WAV itself;
-    this job keeps the claim, heartbeat, events and deadline. There are no
-    per-chunk progress events: one request covers the whole clone.
-    """
-    if gpu_client is None:
-        raise RuntimeError("the job is routed to the GPU but VOICE_GPU_PREDICT_URL is not set")
-
-    def time_left() -> float:
-        return deadline.remaining() if deadline is not None else 3 * 60 * 60
-
-    waited = gpu_client.wait_until_ready(
-        lambda: _set_stage(emitter, "provisioning"), time_left
-    )
-    logger.info("GPU endpoint ready for job %s after %.0f s", job_id, waited)
-
-    _set_stage(emitter, "generating")
-    output_file = f"voice_results/{job_id}-{int(time.time() * 1000)}.wav"
-    prediction = gpu_client.clone(
-        {
-            "jobId": job_id,
-            "sampleObject": str(current.get("voiceSampleFile") or ""),
-            "text": str(current.get("transcription") or ""),
-            "sampleTranscript": str(current.get("sampleTranscript") or ""),
-            "language": current.get("language"),
-            "speed": float(current.get("speed") or 1.0),
-            "expressiveness": _job_number(current, "expressiveness", DEFAULT_EXAGGERATION),
-            "pacing": _job_number(current, "pacing", DEFAULT_CFG_WEIGHT),
-            "outputObject": output_file,
-        },
-        time_left,
-    )
-    logger.info(
-        "GPU clone for job %s: %.1f s of audio, prepare %.1f s, generate %.1f s, upload %.1f s",
-        job_id,
-        float(prediction.get("audioSeconds") or 0),
-        float(prediction.get("prepareSeconds") or 0),
-        float(prediction.get("generateSeconds") or 0),
-        float(prediction.get("uploadSeconds") or 0),
-    )
-    return str(prediction["outputFile"])
-
-
 def _finish_part(
     job_id: str,
     part: int,
@@ -340,7 +287,6 @@ def _execute_claimed_job(
     retry_delay_seconds: float = 1.0,
     deadline_seconds: float | None = None,
     exit_process: Callable[[int], None] = _exit_process,
-    gpu_client: GpuClient | None = None,
     part: int | None = None,
     status_check_seconds: float = 10.0,
 ) -> int:
@@ -400,18 +346,6 @@ def _execute_claimed_job(
             text = str(part_texts[part])
         secrets = [str(current.get("transcription") or ""), text]
         _set_stage(emitter, "running")
-
-        if current.get("backend") == "gpu" and os.environ.get("CLOUD_PROVIDER") != "aws":
-            output_file = _run_on_gpu(job_id, current, emitter, gpu_client, deadline)
-            if guard.owner is not None:
-                # The deadline has reported the timeout; leave it at that.
-                guard.timed_out_done.wait()
-                return 1
-            if not guard.take("worker"):
-                guard.timed_out_done.wait()
-                return 1
-            _report_completed(emitter, store, job_id, output_file)
-            return 0
 
         engine = engine_factory()
         # Loading the model takes minutes; don't start on a job that failed.
@@ -559,7 +493,7 @@ def run_job(
     """Claim first; a lost claim intentionally returns 0 without events.
 
     A split clone (#52) runs as one execution with a task per part: each task
-    claims the part at its ``CLOUD_RUN_TASK_INDEX``.
+    claims the part at its ``PART_INDEX``.
     """
     try:
         part_count = len((store.get(job_id) or {}).get("partTexts") or [])
@@ -626,7 +560,7 @@ def _optional_seconds(env: Mapping[str, str], name: str) -> float | None:
 
 def main(argv: list[str] | None = None) -> int:
     # The deadline counts from process start, the closest the worker can get
-    # to the start of the Cloud Run task.
+    # to the start of the ECS task.
     started = time.monotonic()
     logging.basicConfig(
         level=logging.INFO,
@@ -636,12 +570,11 @@ def main(argv: list[str] | None = None) -> int:
     env = os.environ
     job_id = env.get("JOB_ID", "").strip()
     execution_name = (
-        env.get("CLOUD_RUN_EXECUTION")
-        or env.get("VOICE_JOB_EXECUTION_NAME")
+        env.get("VOICE_JOB_EXECUTION_NAME")
         or ""
     ).strip()
     if not job_id or not execution_name:
-        logger.error("JOB_ID and CLOUD_RUN_EXECUTION are required")
+        logger.error("JOB_ID and VOICE_JOB_EXECUTION_NAME are required")
         return 2
 
     settings = Settings.from_env()
@@ -667,9 +600,6 @@ def main(argv: list[str] | None = None) -> int:
     def engine_factory() -> Engine:
         return prepare_engine(settings)
 
-    gpu_settings = GpuSettings.from_env(env)
-    gpu_client = GpuClient(gpu_settings) if gpu_settings else None
-
     deadline_seconds = _optional_seconds(env, "VOICE_JOB_DEADLINE_SECONDS")
     if deadline_seconds is not None:
         deadline_seconds = max(1.0, deadline_seconds - (time.monotonic() - started))
@@ -691,7 +621,6 @@ def main(argv: list[str] | None = None) -> int:
         publish_attempts=3,
         retry_delay_seconds=1.0,
         deadline_seconds=deadline_seconds,
-        gpu_client=gpu_client,
         task_index=_task_index(env),
         status_check_seconds=_positive_float(env, "VOICE_JOB_STATUS_CHECK_SECONDS", 10.0),
     )
@@ -699,9 +628,8 @@ def main(argv: list[str] | None = None) -> int:
 
 def _task_index(env: Mapping[str, str]) -> int:
     # ECS RunTask starts one task per split part and explicitly overrides this
-    # value. Cloud Run still supplies CLOUD_RUN_TASK_INDEX for its multi-task
-    # execution.
-    raw = env.get("PART_INDEX", env.get("CLOUD_RUN_TASK_INDEX", "0")) or "0"
+    # value.
+    raw = env.get("PART_INDEX", "0") or "0"
     try:
         return max(0, int(raw))
     except ValueError:

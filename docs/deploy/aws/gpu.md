@@ -1,6 +1,6 @@
 # AWS GPU on ECS
 
-AWS GPU clones run the full voice-inference worker on an ECS EC2 GPU task. This is separate from the Vertex AI GPU path of the shelved Google Cloud deployment; see [GPU on Vertex AI](../gpu).
+AWS GPU clones run the full voice-inference worker on an ECS EC2 GPU task, with CPU clones remaining the default.
 
 ## Default behaviour
 

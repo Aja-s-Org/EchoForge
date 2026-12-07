@@ -4,13 +4,7 @@ Tear down AWS resources deliberately. The release workflow depends on the deploy
 
 ## Before destroying
 
-1. **Stop releases targeting AWS** if you are not moving to another active target:
-
-   ```bash
-   gh variable set DEPLOY_TARGET --body none
-   ```
-
-   Switching `DEPLOY_TARGET` to `gcp` would release to the [shelved Google Cloud deployment](../gcp), which isn't maintained or tested; do it only if that deployment has been restored and checked.
+1. **Stop releases** if you do not want a new release tag to redeploy: disable `RELEASE_ENABLED`, or remove `AWS_DEPLOY_ROLE_ARN`.
 
 2. **Disable GPU first** if it was enabled, and confirm no active clone tasks remain. This avoids leaving GPU instances or capacity-provider resources in a confusing state.
 
@@ -46,4 +40,4 @@ Check for resources not fully captured by Terraform state or intentionally retai
 
 ## Bringing AWS back
 
-Re-run [One-time setup](./setup), restore `AWS_DEPLOY_ROLE_ARN` / `DEPLOY_TARGET=aws`, stage models, and let a release tag deploy, or run the AWS deploy workflow from a release tag.
+Re-run [One-time setup](./setup), restore `AWS_DEPLOY_ROLE_ARN`, stage models, and let a release tag deploy, or run the AWS deploy workflow from a release tag.

@@ -1,8 +1,7 @@
 """Progress events for voice jobs.
 
-``CLOUD_PROVIDER`` picks the transport: Pub/Sub with the job ID as the
-ordering key on GCP, or an SQS FIFO queue with the job ID as the message group
-on AWS (#75). Every event carries an execution-local ``seq``, which the API
+Events go to the ``job-events`` SQS FIFO queue with the job ID as the message
+group (#75). Every event carries an execution-local ``seq``, which the API
 uses to drop duplicates and late events.
 """
 
@@ -54,52 +53,6 @@ class JobEventPublisher(Protocol):
     def publish(self, event: JobEvent) -> None: ...
 
 
-class PubSubJobEventPublisher:
-    """Publishes to ``job-events`` with ``jobId`` as the ordering key."""
-
-    def __init__(
-        self,
-        project_id: str,
-        topic: str,
-        *,
-        client: Any = None,
-        timeout_seconds: float = 30.0,
-    ) -> None:
-        from google.cloud import pubsub_v1
-
-        self._publisher = client or pubsub_v1.PublisherClient()
-        self._topic_path = (
-            topic
-            if topic.startswith("projects/")
-            else self._publisher.topic_path(project_id, topic)
-        )
-        self._timeout = timeout_seconds
-
-    def publish(self, event: JobEvent) -> None:
-        payload = json.dumps(event, separators=(",", ":"), sort_keys=True).encode("utf-8")
-        ordering_key = event["jobId"]
-        try:
-            future = self._publisher.publish(
-                self._topic_path,
-                data=payload,
-                ordering_key=ordering_key,
-            )
-            future.result(timeout=self._timeout)
-        except Exception:
-            # A failed ordered publish pauses the key in the client until it
-            # is resumed; otherwise every later event for the job is blocked.
-            resume = getattr(self._publisher, "resume_publish", None)
-            if callable(resume):
-                try:
-                    resume(self._topic_path, ordering_key)
-                except Exception:
-                    logger.error("Could not resume Pub/Sub ordering key for job %s", ordering_key)
-            raise
-
-    def close(self) -> None:
-        self._publisher.stop()
-
-
 def event_deduplication_id(event: JobEvent) -> str:
     """Stable ID for one event, so a retried send is dropped by SQS FIFO.
 
@@ -115,9 +68,8 @@ def event_deduplication_id(event: JobEvent) -> str:
 class SqsJobEventPublisher:
     """Sends to the ``job-events`` FIFO queue, grouped by ``jobId`` (#75).
 
-    One message group per job keeps a job's events in order, like the Pub/Sub
-    ordering key. SQS FIFO does not pause a group after a failed send, so there
-    is nothing to resume.
+    One message group per job keeps a job's events in order. SQS FIFO does not
+    pause a group after a failed send, so there is nothing to resume.
     """
 
     def __init__(
@@ -151,38 +103,19 @@ def create_event_publisher(
     env: Mapping[str, str] | None = None,
     *,
     client: Any = None,
-    credentials: Any = None,
 ) -> JobEventPublisher:
     import os
 
     env = os.environ if env is None else env
-    provider = (env.get("CLOUD_PROVIDER") or "gcp").strip().lower()
-    if provider == "aws":
-        queue_url = env.get("JOB_EVENTS_QUEUE_URL")
-        if not queue_url:
-            raise ValueError("JOB_EVENTS_QUEUE_URL is required to publish job events on AWS")
-        region = env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION") or None
-        return SqsJobEventPublisher(queue_url, client=client, region=region)
-    if provider != "gcp":
-        raise ValueError(f"CLOUD_PROVIDER must be aws or gcp, not {provider!r}")
+    provider = (env.get("CLOUD_PROVIDER") or "aws").strip().lower()
+    if provider != "aws":
+        raise ValueError(f"CLOUD_PROVIDER must be aws, not {provider!r}")
 
-    project = env.get("GOOGLE_CLOUD_PROJECT") or env.get("GCLOUD_PROJECT")
-    topic = env.get("JOB_EVENTS_TOPIC") or "job-events"
-    if not project and not topic.startswith("projects/"):
-        raise ValueError("GOOGLE_CLOUD_PROJECT is required to publish job events")
-    if client is None:
-        from google.cloud import pubsub_v1
-        from google.cloud.pubsub_v1.types import PublisherOptions
-
-        options = PublisherOptions(enable_message_ordering=True)
-        client = (
-            pubsub_v1.PublisherClient(
-                credentials=credentials, publisher_options=options
-            )
-            if credentials is not None
-            else pubsub_v1.PublisherClient(publisher_options=options)
-        )
-    return PubSubJobEventPublisher(project or "", topic, client=client)
+    queue_url = env.get("JOB_EVENTS_QUEUE_URL")
+    if not queue_url:
+        raise ValueError("JOB_EVENTS_QUEUE_URL is required to publish job events on AWS")
+    region = env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION") or None
+    return SqsJobEventPublisher(queue_url, client=client, region=region)
 
 
 class EventEmitter:
@@ -190,7 +123,7 @@ class EventEmitter:
 
     Non-terminal events are fire-and-forget from the generation thread: they
     are queued onto a single publisher worker, so ordering is preserved but
-    inference never waits for Pub/Sub. Terminal events are awaited with a few
+    inference never waits for SQS. Terminal events are awaited with a few
     retries; their boolean result tells the worker whether the final status
     must be written straight to the store.
     """
@@ -234,8 +167,7 @@ class EventEmitter:
 
         Progress events are fire-and-forget, so ``True`` means they were
         accepted onto the publisher thread; terminal events are awaited, so
-        their result is the real publish outcome used for the Firestore
-        fallback.
+        their result is the real publish outcome used for the store fallback.
         """
         if throttled and not self._allow_progress():
             return False

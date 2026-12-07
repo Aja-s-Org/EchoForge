@@ -1,5 +1,4 @@
-# Samples and models buckets (#77), the S3 counterparts of
-# google_storage_bucket.samples and .models in infrastructure/gcp.
+# Samples and models buckets (#77).
 #
 # Clients upload samples straight to the samples bucket with a presigned POST
 # whose policy enforces content-length-range (S3 cannot enforce a size on a
@@ -7,7 +6,7 @@
 # only signs; see packages/storage-utils.
 
 locals {
-  # models.json names the prefix the pinned files are staged under, as on GCP.
+  # models.json names the prefix the pinned files are staged under.
   model_prefix     = trim(jsondecode(file("${path.module}/../../apps/voice-inference/models.json")).bucketPrefix, "/")
   model_bucket_uri = "s3://${aws_s3_bucket.models.id}/${local.model_prefix}"
   # Workers may read every staged version (models/v1, models/v2, ...), not
@@ -112,7 +111,7 @@ resource "aws_s3_bucket_policy" "storage" {
 }
 
 # The 24-hour rule (#77): samples and results expire a day after they're
-# written, like the GCP bucket's age = 1 rule. S3 runs lifecycle rules
+# written. S3 runs lifecycle rules
 # asynchronously, so an object can outlive its expiry by up to about a day;
 # the job's own TTL (#74) is what makes expired results unreachable.
 resource "aws_s3_bucket_lifecycle_configuration" "samples" {

@@ -349,9 +349,9 @@ describe('AdminService (#117)', () => {
     ]);
   });
 
-  it('turns the Firestore store’s refusal of usage into 501', async () => {
+  it('turns a store’s refusal of usage into 501', async () => {
     vi.spyOn(store, 'getDailyUsage').mockRejectedValue(
-      new CreditsUnsupportedError('Firestore')
+      new CreditsUnsupportedError('test')
     );
     await expect(service.usage(30)).rejects.toBeInstanceOf(NotImplementedException);
   });

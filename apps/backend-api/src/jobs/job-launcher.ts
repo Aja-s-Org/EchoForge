@@ -1,6 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { VoiceJobBackend, VoiceJob } from './job-store';
-import { GoogleApiClient } from './google-api-client';
 import { JobEvent, JobEventType } from './job-event';
 import { JobEventHandler } from './job-events.service';
 import { JobStore } from './job-store';
@@ -27,65 +26,10 @@ export interface VoiceJobLauncher {
 
 export const VOICE_JOB_LAUNCHER = Symbol('VOICE_JOB_LAUNCHER');
 
-@Injectable()
-export class CloudRunJobLauncher implements VoiceJobLauncher {
-  private readonly logger = new Logger(CloudRunJobLauncher.name);
-
-  constructor(private readonly api: GoogleApiClient) {}
-
-  async launch(jobId: string, options: LaunchOptions = {}): Promise<void> {
-    const project = this.project;
-    const region = this.region;
-    const job = this.jobName;
-    if (!project || !region || !job) {
-      throw new Error(
-        'Voice launcher is not configured (GCP_PROJECT_ID / GCP_REGION / VOICE_CLONE_JOB_NAME)'
-      );
-    }
-
-    const url =
-      `https://${encodeURIComponent(region)}-run.googleapis.com/apis/run.googleapis.com/v1/` +
-      `namespaces/${encodeURIComponent(project)}/jobs/${encodeURIComponent(job)}:run`;
-
-    // A split clone runs one task per part in the same execution; each task
-    // reads CLOUD_RUN_TASK_INDEX to pick its part.
-    const taskCount = options.taskCount && options.taskCount > 1 ? options.taskCount : undefined;
-    await this.api.request({
-      url,
-      method: 'POST',
-      data: {
-        overrides: {
-          containerOverrides: [{ env: [{ name: 'JOB_ID', value: jobId }] }],
-          ...(taskCount ? { taskCount } : {}),
-        },
-      },
-    });
-    this.logger.log(
-      `Started voice clone job ${jobId}${taskCount ? ` with ${taskCount} tasks` : ''}`
-    );
-  }
-
-  private get project(): string | undefined {
-    return (
-      process.env['GCP_PROJECT_ID']?.trim() ||
-      process.env['GOOGLE_CLOUD_PROJECT']?.trim() ||
-      undefined
-    );
-  }
-
-  private get region(): string | undefined {
-    return process.env['GCP_REGION']?.trim() || undefined;
-  }
-
-  private get jobName(): string | undefined {
-    return process.env['VOICE_CLONE_JOB_NAME']?.trim() || undefined;
-  }
-}
-
 /**
  * Local/test launcher. It claims the job through the store, clones through the
  * existing inference HTTP client and sends the same events as the Python
- * worker into the same event handler; no GCP services are involved.
+ * worker into the same event handler; no cloud services are involved.
  */
 @Injectable()
 export class LocalVoiceJobLauncher implements VoiceJobLauncher {

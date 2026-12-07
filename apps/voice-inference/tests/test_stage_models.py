@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -138,49 +137,6 @@ def test_plan_rejects_a_malformed_cache_setting():
 def test_pinned_models_use_full_commit_hashes():
     for model in json.loads(DEFAULT_MODELS_FILE.read_text())["models"]:
         assert len(model["revision"]) == 40, model["repository"]
-
-
-@dataclass
-class FakeBlob:
-    name: str
-    size: int
-    uploaded_from: list[str] = field(default_factory=list)
-
-    def upload_from_filename(self, filename: str) -> None:
-        self.uploaded_from.append(filename)
-
-
-class FakeBucketClient:
-    def __init__(self, existing: dict[str, int]) -> None:
-        self.existing = existing
-        self.created: dict[str, FakeBlob] = {}
-
-    def list_blobs(self, bucket: str, prefix: str):
-        return [FakeBlob(name, size) for name, size in self.existing.items() if name.startswith(prefix)]
-
-    def bucket(self, name: str):
-        client = self
-
-        class Bucket:
-            def blob(self, blob_name: str) -> FakeBlob:
-                return client.created.setdefault(blob_name, FakeBlob(blob_name, 0))
-
-        return Bucket()
-
-
-def test_upload_skips_files_already_in_the_bucket(tmp_path):
-    (tmp_path / "f5-tts").mkdir()
-    (tmp_path / "f5-tts" / "model.safetensors").write_bytes(b"12345")
-    (tmp_path / "f5-tts" / "vocab.txt").write_bytes(b"abc")
-    client = FakeBucketClient({"models/v1/f5-tts/model.safetensors": 5, "models/v1/f5-tts/vocab.txt": 1})
-
-    count = upload(
-        tmp_path, ["f5-tts/model.safetensors", "f5-tts/vocab.txt"], "gs://echoforge-models/models/v1", client=client
-    )
-
-    assert count == 1
-    assert list(client.created) == ["models/v1/f5-tts/vocab.txt"]
-    assert client.created["models/v1/f5-tts/vocab.txt"].uploaded_from == [str(tmp_path / "f5-tts" / "vocab.txt")]
 
 
 class FakeS3Uploads:

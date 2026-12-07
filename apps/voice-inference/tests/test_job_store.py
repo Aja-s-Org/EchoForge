@@ -1,9 +1,7 @@
-"""Python JobStore tests, including a transactional Firestore emulator check."""
+"""Python JobStore tests."""
 
 from __future__ import annotations
 
-import os
-import threading
 from datetime import timedelta
 from typing import Any
 
@@ -11,7 +9,6 @@ import pytest
 
 from voice_inference.job_schema import validate_job
 from voice_inference.job_store import (
-    FirestoreJobStore,
     InMemoryJobStore,
     claim_transition,
     iso_timestamp,
@@ -72,44 +69,6 @@ def test_in_memory_store_claims_once_and_validates_writes() -> None:
     assert updated is not None
     assert updated["heartbeatAt"]
     validate_job(updated)
-
-
-@pytest.mark.skipif(
-    not os.environ.get("FIRESTORE_EMULATOR_HOST"),
-    reason="set FIRESTORE_EMULATOR_HOST to run the Firestore transaction test",
-)
-def test_firestore_claim_is_atomic_against_emulator() -> None:
-    store = FirestoreJobStore(
-        "voice-jobs-python-test",
-        project=os.environ.get("GOOGLE_CLOUD_PROJECT", "echoforge-test"),
-    )
-    created = store.create(job())
-    barrier = threading.Barrier(2)
-    results: list[bool] = []
-
-    def attempt(owner: str) -> None:
-        barrier.wait(timeout=10)
-        results.append(store.claim(created["id"], owner))
-
-    threads = [threading.Thread(target=attempt, args=(owner,)) for owner in ("exec-1", "exec-2")]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(timeout=20)
-        assert not thread.is_alive()
-
-    assert sorted(results) == [False, True]
-    document = store.get(created["id"])
-    assert document is not None
-    assert document["executionName"] in {"exec-1", "exec-2"}
-    validate_job(document)
-
-    updated = store.update(created["id"], {"heartbeatAt": iso_timestamp()})
-    assert updated is not None
-    validate_job(updated)
-    assert store.get(created["id"])["heartbeatAt"] == updated["heartbeatAt"]
-
-    store._collection.document(created["id"]).delete()
 
 
 def test_parts_are_claimed_once_by_one_execution_and_the_last_joins() -> None:

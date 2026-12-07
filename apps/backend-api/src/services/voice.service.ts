@@ -150,7 +150,7 @@ export function canDownload(
 
 /**
  * Request-facing voice job operations. The API holds no in-process queue or
- * job state: submissions publish to Pub/Sub and all state changes arrive as
+ * job state: submissions publish to SQS and all state changes arrive as
  * worker events through the event handler.
  */
 @Injectable()

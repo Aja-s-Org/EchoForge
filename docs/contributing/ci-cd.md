@@ -10,23 +10,23 @@ Repository variables switch the workflows off without editing them. Set them in 
 
 Skipped jobs count as passing, so pull requests can still be merged.
 
-## Deploy target
+## AWS deploy
 
-The repository variable `DEPLOY_TARGET` picks where a release deploys. `aws` is the supported value. `gcp` still selects the [shelved Google Cloud deployment](/deploy/gcp) workflow, which isn't maintained or tested.
+Release tags deploy to AWS through `deploy-aws.yml`, assuming the deploy role through GitHub OIDC. There is no target switch: `DEPLOY_TARGET` is no longer read.
 
-| `DEPLOY_TARGET`         | A release tag runs                                                                        | Also needs                                                      |
-| ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `aws`                   | `Deploy (AWS)` and `Stage models (AWS)` ([AWS › Release and deploy](/deploy/aws/release)) | `AWS_DEPLOY_ROLE_ARN`                                           |
-| `gcp` (shelved)         | `Deploy (GCP)`: `cloudbuild.yaml` in Cloud Build ([Release and deploy](/deploy/release))  | `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_RELEASE_SERVICE_ACCOUNT` |
-| unset, or anything else | Nothing. Releases are still tagged                                                        |                                                                 |
-
-Optional: `AWS_REGION` (default `us-west-2`) and the `BUDGET_ALERT_EMAIL` secret; for the shelved Google Cloud deployment, `GCP_PROJECT_ID` (default `echoforge-494507`) and `GCP_REGION` (default `us-central1`).
+| Configuration                           | Purpose                                                    |
+| --------------------------------------- | ---------------------------------------------------------- |
+| `AWS_DEPLOY_ROLE_ARN`                   | Role assumed by GitHub Actions OIDC                        |
+| `AWS_REGION` (optional)                 | Defaults to `us-west-2`                                    |
+| `BUDGET_ALERT_EMAIL` (secret, optional) | Used when the account has no existing budget alert address |
+| `TURNSTILE_SITE_KEY` (optional)         | Baked into web builds when Turnstile is enabled            |
 
 ```bash
-gh variable set DEPLOY_TARGET --body aws    # next release deploys to AWS
+gh variable set AWS_DEPLOY_ROLE_ARN --body "$(terraform -chdir=infrastructure/aws output -raw deploy_role_arn)"
+gh variable set AWS_REGION --body us-west-2   # optional; defaults to us-west-2
 ```
 
-Switching only changes where the next release goes. The other cloud keeps running its last release until it's torn down ([AWS](/deploy/aws/teardown), [Google Cloud](/deploy/teardown)), and the two don't share data. Jobs, sessions and samples last a day on either, so nothing needs moving. To move a release that's already tagged, run the new target's workflow from that tag (Actions › Deploy › Run workflow).
+To deploy an existing release tag, run **Deploy (AWS)** from that tag (Actions › Deploy › Run workflow). The workflow checks out that tag and applies its Terraform and web build. See [AWS › Release and deploy](/deploy/aws/release).
 
 ```bash
 gh variable set CI_ENABLED --body false     # off
@@ -34,5 +34,5 @@ gh variable delete CI_ENABLED               # back on
 ```
 
 ::: info Current state
-`CI_ENABLED` and `RELEASE_ENABLED` repository variables have been deleted, so CI and releases run by default. `DEPLOY_TARGET` is `aws`: release tags deploy to AWS. The Google Cloud deployment is torn down and [shelved](/deploy/gcp) as of 2026-12-06: its code and Terraform stay in the repo, but it isn't maintained or tested.
+`CI_ENABLED` and `RELEASE_ENABLED` repository variables have been deleted, so CI and releases run by default. A release tag deploys to AWS when `AWS_DEPLOY_ROLE_ARN` is set.
 :::

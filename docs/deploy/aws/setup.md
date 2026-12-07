@@ -44,7 +44,6 @@ The deploy role trusts this repository's release tags (`refs/tags/v*`) by defaul
 
 ```bash
 gh variable set AWS_DEPLOY_ROLE_ARN --body "$(terraform -chdir=infrastructure/aws output -raw deploy_role_arn)"
-gh variable set DEPLOY_TARGET --body aws
 gh variable set AWS_REGION --body us-west-2   # optional; defaults to us-west-2
 ```
 

@@ -122,20 +122,6 @@ export default defineConfig({
             { text: 'Teardown', link: '/deploy/aws/teardown' },
           ],
         },
-        {
-          text: 'Google Cloud (shelved)',
-          items: [
-            { text: 'Overview', link: '/deploy/gcp' },
-            { text: 'One-time setup', link: '/deploy/setup' },
-            { text: 'Release and deploy', link: '/deploy/release' },
-            { text: 'Storage and uploads', link: '/deploy/storage' },
-            { text: 'Web sessions', link: '/deploy/web-sessions' },
-            { text: 'Web hosting', link: '/deploy/hosting' },
-            { text: 'GPU on Vertex AI', link: '/deploy/gpu' },
-            { text: 'Sizing and cost', link: '/deploy/cost' },
-            { text: 'Teardown', link: '/deploy/teardown' },
-          ],
-        },
       ],
       '/performance/': [
         {

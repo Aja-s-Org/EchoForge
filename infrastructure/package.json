@@ -2,5 +2,5 @@
   "name": "@echoforge/infrastructure",
   "version": "0.1.0-alpha.37",
   "private": true,
-  "description": "Terraform for the GCP and AWS deployments. Listed as an nx release project so commits that only change infrastructure still cut a release."
+  "description": "Terraform for the AWS deployment. Listed as an nx release project so commits that only change infrastructure still cut a release."
 }

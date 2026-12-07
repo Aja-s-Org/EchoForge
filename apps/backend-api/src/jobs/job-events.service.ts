@@ -17,7 +17,7 @@ export type JobFinishedListener = (job: VoiceJob) => Promise<void>;
 
 /**
  * The API owns job state from worker events. Using the injected store keeps a
- * local/in-memory pipeline on exactly the same code path as GCP.
+ * local/in-memory pipeline on exactly the same code path as AWS.
  *
  * Any failure fails the whole job at once (#132): when an event (from any
  * part) moves a job to `failed`, the store write frees the slot and refunds

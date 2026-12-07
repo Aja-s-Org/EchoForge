@@ -1,28 +1,24 @@
-import { Firestore } from '@google-cloud/firestore';
-import {
-  FirestoreJobStore,
-  FirestoreJobStoreOptions,
-} from './firestore-job-store';
 import { InMemoryJobStore } from './in-memory-job-store';
 import { DynamoDBJobStore } from './dynamodb-job-store';
 import { JobStore } from './job-store';
 
 export const JOB_STORE = 'JOB_STORE';
 
-export interface JobStoreOptions extends FirestoreJobStoreOptions {
+export interface JobStoreOptions {
   type?: string;
-  firestore?: Firestore;
   dynamodb?: unknown;
   dynamodbEndpoint?: string;
   dynamodbRegion?: string;
   dynamodbTableName?: string;
   dynamodbWebSessionsTableName?: string;
+  ttlMs?: number;
+  idGenerator?: () => string;
 }
 
 /**
- * Select the store with JOB_STORE (`memory` by default, `firestore` on GCP,
- * `dynamodb` on AWS).
- * GCP sets the variable in modules/gcp_backend; local runs and tests do not.
+ * Select the store with JOB_STORE (`memory` by default, `dynamodb` on AWS).
+ * Terraform sets the variable in infrastructure/aws; local runs and tests do
+ * not.
  */
 export function createJobStore(options: JobStoreOptions = {}): JobStore {
   const type = (
@@ -30,21 +26,11 @@ export function createJobStore(options: JobStoreOptions = {}): JobStore {
     process.env['JOB_STORE'] ??
     'memory'
   ).toLowerCase();
-  const collectionName =
-    options.collectionName ??
-    process.env['FIRESTORE_COLLECTION'] ??
-    'voice-jobs';
   const ttlMs = options.ttlMs ?? readPositiveIntEnv('VOICE_JOB_TTL_MS');
 
   switch (type) {
     case 'memory':
       return new InMemoryJobStore({ ...options, ttlMs });
-    case 'firestore':
-      return new FirestoreJobStore(options.firestore, {
-        ...options,
-        collectionName,
-        ttlMs,
-      });
     case 'dynamodb':
       return new DynamoDBJobStore({
         tableName:

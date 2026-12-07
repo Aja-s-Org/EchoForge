@@ -1,97 +1,13 @@
-"""Bucket sync tests with a fake storage client."""
+"""Bucket sync tests with a fake S3 client."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 from voice_inference import model_store
-from voice_inference.model_store import parse_bucket_uri, parse_gcs_uri, parse_s3_uri, sync_from_gcs, sync_from_s3
-
-
-@dataclass
-class FakeBlob:
-    name: str
-    content: bytes = b""
-
-    @property
-    def size(self) -> int:
-        return len(self.content)
-
-    def download_to_filename(self, filename: str) -> None:
-        Path(filename).write_bytes(self.content)
-
-
-class FakeClient:
-    def __init__(self, blobs: list[FakeBlob]) -> None:
-        self.blobs = blobs
-        self.listed: list[tuple[str, str]] = []
-
-    def list_blobs(self, bucket: str, prefix: str):
-        self.listed.append((bucket, prefix))
-        return [blob for blob in self.blobs if blob.name.startswith(prefix)]
-
-
-@pytest.mark.parametrize(
-    ("uri", "expected"),
-    [
-        ("gs://models", ("models", "")),
-        ("gs://models/", ("models", "")),
-        ("gs://models/f5-tts/v1", ("models", "f5-tts/v1/")),
-        ("gs://models/f5-tts/v1/", ("models", "f5-tts/v1/")),
-    ],
-)
-def test_parses_gcs_uris(uri, expected):
-    assert parse_gcs_uri(uri) == expected
-
-
-@pytest.mark.parametrize("uri", ["s3://models/x", "/models", "gs://", "gs:///prefix"])
-def test_rejects_non_gcs_uris(uri):
-    with pytest.raises(ValueError):
-        parse_gcs_uri(uri)
-
-
-def test_downloads_objects_under_prefix_keeping_layout(tmp_path):
-    client = FakeClient(
-        [
-            FakeBlob("v1/f5-tts/model.safetensors", b"weights"),
-            FakeBlob("v1/vocos/config.yaml", b"cfg"),
-            FakeBlob("v1/vocos/", b""),  # directory placeholder
-            FakeBlob("other/file", b"ignored"),
-        ]
-    )
-
-    count = sync_from_gcs("gs://models/v1", tmp_path, client=client)
-
-    assert count == 2
-    assert client.listed == [("models", "v1/")]
-    assert (tmp_path / "f5-tts" / "model.safetensors").read_bytes() == b"weights"
-    assert (tmp_path / "vocos" / "config.yaml").read_bytes() == b"cfg"
-    assert not (tmp_path / "file").exists()
-
-
-def test_skips_files_already_present_with_same_size(tmp_path):
-    (tmp_path / "f5-tts").mkdir()
-    (tmp_path / "f5-tts" / "model.safetensors").write_bytes(b"weights")
-    (tmp_path / "f5-tts" / "vocab.txt").write_bytes(b"old")
-    client = FakeClient(
-        [FakeBlob("f5-tts/model.safetensors", b"weights"), FakeBlob("f5-tts/vocab.txt", b"newer vocab")]
-    )
-
-    count = sync_from_gcs("gs://models", tmp_path, client=client)
-
-    assert count == 1
-    assert (tmp_path / "f5-tts" / "vocab.txt").read_bytes() == b"newer vocab"
-
-
-@pytest.mark.parametrize("name", ["v1/../escape.txt", "v1/a/../../escape.txt"])
-def test_refuses_object_names_that_escape_the_model_dir(tmp_path, name):
-    client = FakeClient([FakeBlob(name, b"x")])
-    with pytest.raises(ValueError, match="unsafe"):
-        sync_from_gcs("gs://models/v1", tmp_path / "models", client=client)
-    assert not (tmp_path / "escape.txt").exists()
+from voice_inference.model_store import parse_bucket_uri, parse_s3_uri, sync_from_s3
 
 
 class FakeS3:
@@ -139,8 +55,9 @@ def test_rejects_non_s3_uris(uri):
 
 
 def test_parse_bucket_uri_names_the_scheme():
-    assert parse_bucket_uri("gs://b/p") == ("gs", "b", "p/")
     assert parse_bucket_uri("s3://b/p") == ("s3", "b", "p/")
+    with pytest.raises(ValueError):
+        parse_bucket_uri("gs://b/p")
     with pytest.raises(ValueError):
         parse_bucket_uri("https://b/p")
 
@@ -181,11 +98,9 @@ def test_s3_sync_refuses_keys_that_escape_the_model_dir(tmp_path):
     assert not (tmp_path / "escape.txt").exists()
 
 
-def test_sync_models_picks_the_store_by_scheme(tmp_path, monkeypatch):
-    calls: list[tuple[str, str]] = []
-    monkeypatch.setattr(model_store, "sync_from_gcs", lambda uri, dest: calls.append(("gcs", uri)) or 1)
-    monkeypatch.setattr(model_store, "sync_from_s3", lambda uri, dest: calls.append(("s3", uri)) or 2)
+def test_sync_models_copies_from_s3(tmp_path, monkeypatch):
+    calls: list[tuple[str, Path]] = []
+    monkeypatch.setattr(model_store, "sync_from_s3", lambda uri, dest: calls.append((uri, dest)) or 2)
 
-    assert model_store.sync_models("gs://b/m", tmp_path) == 1
     assert model_store.sync_models("s3://b/m", tmp_path) == 2
-    assert calls == [("gcs", "gs://b/m"), ("s3", "s3://b/m")]
+    assert calls == [("s3://b/m", tmp_path)]

@@ -4,7 +4,7 @@ import { JobDispatcherService } from './job-dispatcher.service';
 
 /**
  * Local-only bridge from the in-memory queue to the same dispatcher used by
- * the GCP push route. GCP Pub/Sub pushes messages itself and has no subscribe
+ * the AWS SQS path. SQS delivers messages itself and has no subscribe
  * method, so it is left untouched.
  */
 @Injectable()

@@ -3,8 +3,8 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 // The app only ever calls relative /api paths. In development Vite forwards
-// them to the API (local by default); in production the host does the same:
-// a Firebase Hosting rewrite on GCP, a CloudFront behaviour on AWS.
+// them to the API (local by default); in production a CloudFront behaviour
+// does the same.
 const apiTarget = process.env['ECHOFORGE_API_ORIGIN'] ?? 'http://localhost:3000';
 
 export default defineConfig(() => ({

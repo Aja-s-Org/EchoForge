@@ -32,8 +32,8 @@ export interface SweepSummary {
 }
 
 const DEFAULT_HEARTBEAT_TIMEOUT_MS = 3 * 60 * 1000;
-// Pub/Sub already redelivers waiting clone messages with up to 10 minutes of
-// backoff. Republishing more often would add redundant copies at the cap.
+// SQS already redelivers waiting clone messages with backoff. Republishing
+// more often would add redundant copies at the cap.
 const DEFAULT_REPUBLISH_AFTER_MS = 30 * 60 * 1000;
 
 @Injectable()

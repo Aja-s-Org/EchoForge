@@ -5,7 +5,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { FirestoreJobStore } from '../jobs/firestore-job-store';
+import { CreditsUnsupportedError, JobStore } from '../jobs/job-store';
 import { DatabaseService } from '../services/database.service';
 import { WebSessionService } from '../auth/web-session.service';
 import { CreditsService } from './credits.service';
@@ -98,13 +98,18 @@ describe('CreditsService (#115)', () => {
       });
     });
 
-    it('answers 501 on the Firestore store', async () => {
-      const firestore = new CreditsService(
-        new DatabaseService(new FirestoreJobStore({} as never)),
+    it('answers 501 on a store without credit balances', async () => {
+      const storeWithoutCredits = {
+        getCreditBalances: async () => {
+          throw new CreditsUnsupportedError('test');
+        },
+      } as unknown as JobStore;
+      const service = new CreditsService(
+        new DatabaseService(storeWithoutCredits),
         { verifyToken } as unknown as WebSessionService
       );
       await expect(
-        firestore.summary({ webSessionId: SID }, NOW)
+        service.summary({ webSessionId: SID }, NOW)
       ).rejects.toBeInstanceOf(NotImplementedException);
     });
   });

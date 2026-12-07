@@ -39,7 +39,7 @@ export interface VoiceJobProgress {
 
 /**
  * Where a clone runs (#52/#73): the CPU worker or the configured GPU path
- * (Vertex AI on GCP, or a local CUDA ECS task on AWS).
+ * (a local CUDA ECS task on AWS).
  */
 export type VoiceJobBackend = 'cpu' | 'gpu';
 
@@ -48,7 +48,7 @@ export interface JobSlot {
   leaseUntil: Date;
   /** Missing on entries written before #52, which were all CPU jobs. */
   backend?: VoiceJobBackend;
-  /** Cloud Run tasks the job runs: its part count when split (#52). Missing means 1. */
+  /** Worker tasks the job runs: its part count when split (#52). Missing means 1. */
   tasks?: number;
 }
 
@@ -65,13 +65,13 @@ export const JOB_SLOTS_DOCUMENT = 'active';
 /** One document per browser tab session, used for per-IP creation limits (#58). */
 export const WEB_SESSIONS_COLLECTION = 'web-sessions';
 /**
- * CPU Cloud Run tasks at once. A clone is one task, or one task per part when
- * it is split (#52), so this should be at least the largest part count.
+ * CPU worker tasks at once. A clone is one task, or one task per part when it
+ * is split (#52), so this should be at least the largest part count.
  */
 export const DEFAULT_VOICE_JOB_MAX_CONCURRENT = 4;
 /**
- * GPU jobs at once. The AWS task reserves one physical GPU, and GCP's Vertex
- * endpoint is provisioned for one concurrent clone by default (#52/#73).
+ * GPU jobs at once. The AWS task reserves one physical GPU and is provisioned
+ * for one concurrent clone by default (#52/#73).
  */
 export const DEFAULT_VOICE_GPU_MAX_CONCURRENT = 1;
 
@@ -89,7 +89,7 @@ export function countSlots(
     .reduce((sum, [, slot]) => sum + (slot.tasks ?? 1), 0);
 }
 
-/** Cloud Run tasks a job runs: one per part when split, otherwise one. */
+/** Worker tasks a job runs: one per part when split, otherwise one. */
 export function jobTaskCount(job: Pick<VoiceJob, 'partTexts'>): number {
   return job.partTexts && job.partTexts.length > 1 ? job.partTexts.length : 1;
 }
@@ -105,7 +105,7 @@ export function fitsUnderCap(used: number, tasks: number, cap: number): boolean 
 /** Covers the measured ~50 s launch-to-claim window with room to spare. */
 export const DEFAULT_JOB_LEASE_MS = 10 * 60 * 1000;
 
-/** One Firestore document in the `voice-jobs` collection. */
+/** One record in the voice-jobs store. */
 export interface VoiceJob {
   id: string;
   voiceSampleFile: string;
@@ -125,7 +125,7 @@ export interface VoiceJob {
   backend?: VoiceJobBackend;
   /** Best current estimate, including a GPU-to-CPU fallback adjustment (#73). */
   estimatedTime?: number;
-  /** The text split into parts, one Cloud Run task each (#52). */
+  /** The text split into parts, one worker task each (#52). */
   partTexts?: string[];
   /** Per-part progress keyed by part index, written from part events. */
   parts?: Record<string, VoiceJobPart>;
@@ -503,7 +503,7 @@ export interface SweepCandidates {
   /**
    * Every job a worker is running, whatever its heartbeat (#132). The sweep
    * checks each one for a stale or never-claimed part and for the hard upper
-   * limit. Optional: a store without it (Firestore) skips those checks.
+   * limit. Optional: a store without it skips those checks.
    */
   active?: VoiceJob[];
 }
@@ -544,8 +544,9 @@ export class InvalidCursorError extends Error {
 }
 
 /**
- * Clone history (#118) is AWS only. The Firestore store keeps working for
- * every other operation but refuses the owner queries with this error.
+ * Clone history (#118) needs an owner index. A store without one keeps
+ * working for every other operation but refuses the owner queries with this
+ * error.
  */
 export class OwnerHistoryUnsupportedError extends Error {
   constructor(store: string) {
@@ -555,7 +556,7 @@ export class OwnerHistoryUnsupportedError extends Error {
 }
 
 /**
- * Credits (#115) are AWS only. The Firestore store refuses credit
+ * Credits (#115) need store support. A store without it refuses credit
  * reservations, balances and claims with this error.
  */
 export class CreditsUnsupportedError extends Error {
@@ -596,7 +597,7 @@ export interface JobStore {
   /**
    * Count one use of a per-account allowance (#116), e.g. email-change codes
    * or password attempts, with a conditional write. Optional: a store without
-   * it (Firestore) does not limit these settings routes.
+   * it does not limit these settings routes.
    */
   takeAccountAllowance?(
     input: AccountAllowanceInput,
@@ -641,7 +642,7 @@ export interface JobStore {
    * Fail a job a worker is running while `shouldFail` still holds (#132): a
    * stale or never-claimed part, or the hard upper limit. Like
    * `failStaleRunning` it frees the slot and refunds the credits in the same
-   * atomic write. Optional: the Firestore store does not implement it.
+   * atomic write. Optional: not every store implements it.
    */
   failActiveJob?(input: FailActiveJobInput): Promise<boolean>;
   /**
@@ -649,8 +650,8 @@ export interface JobStore {
    * (#120): set `notifiedAt` to `now` only if the job has none, in one
    * conditional write. True when this call made the claim; false when the
    * job is gone, not finished, or already claimed (a redelivered stream
-   * record or a replayed event). Optional: Firestore does not implement it,
-   * and the notifier then sends nothing.
+   * record or a replayed event). Optional: a store without it makes the
+   * notifier send nothing.
    */
   claimNotification?(jobId: string, now?: Date): Promise<boolean>;
   /**
@@ -769,7 +770,7 @@ export interface JobStore {
    * it exists, `createWebSessionJob` refuses jobs owned by that account
    * (`owner-disabled`) in the same transaction as the insert, and the admin
    * routes treat the account as disabled, without waiting for its ID token
-   * to expire. Firestore keeps no marker.
+   * to expire. A store without markers treats every account as enabled.
    */
   setOwnerDisabled(ownerSub: string, disabled: boolean): Promise<void>;
   /** Whether the account has a disabled marker, from a consistent read. */
@@ -891,7 +892,7 @@ export function generateJobId(): string {
 
 /**
  * Decide whether `ownerId` can claim `job`, and return the fields to write.
- * Kept here so the in-memory and Firestore stores cannot drift apart.
+ * Kept here so the in-memory and cloud stores cannot drift apart.
  */
 export function claimTransition(
   job: VoiceJob,
@@ -932,7 +933,7 @@ export function isWorkerActiveStatus(status: VoiceJobStatus): boolean {
 }
 
 /**
- * Decide how an event changes a job. Shared so the in-memory and Firestore
+ * Decide how an event changes a job. Shared so the in-memory and cloud
  * stores use identical ordering and terminal-state rules.
  */
 export function eventTransition(

@@ -1,5 +1,5 @@
 # Lambda container image for the backend API (#78).
-# Built from the Nx dist output, like the GCP Dockerfile.
+# Built from the Nx dist output.
 FROM public.ecr.aws/lambda/nodejs:24
 
 WORKDIR ${LAMBDA_TASK_ROOT}
