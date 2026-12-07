@@ -7,14 +7,48 @@ AWS releases are deployed by the GitHub Actions workflow `deploy-aws.yml`. The r
 1. A merge to `main` runs the normal release flow. Release tags are created only for releasable changes; see [Releases](/contributing/releases) for the `#102` release-projects behavior and versioning details.
 2. With `DEPLOY_TARGET=aws`, the release tag starts [`deploy-aws.yml`](https://github.com/Aja-s-Org/EchoForge/blob/main/.github/workflows/deploy-aws.yml). It assumes the AWS deploy role through GitHub OIDC; GitHub holds no AWS keys.
 3. The workflow:
-   - builds and pushes `backend-api`, `voice-inference`, and `voice-inference-gpu` to ECR as immutable `v*` release tags (skips tags already present);
+   - builds and pushes `backend-api`, `voice-inference`, and `voice-inference-gpu` to ECR, tagged `inputs-<hash>` and with the release tag. An image whose inputs haven't changed since it was last built is reused, not rebuilt (see [Image tags and skipped builds](#image-tags-and-skipped-builds));
    - builds `dist/apps/web` as a workflow artifact;
    - runs [`stage-models-aws.yml`](https://github.com/Aja-s-Org/EchoForge/blob/main/.github/workflows/stage-models-aws.yml) to stage `models.json`'s `bucketPrefix` when needed, writing a `_STAGED` marker;
-   - runs `terraform plan` and `apply` in `infrastructure/aws` with `voice_inference_image_tag=<tag>` and `backend_api_image_tag=<tag>`;
+   - runs `terraform plan` and `apply` in `infrastructure/aws` with each image's `inputs-<hash>` tag in `backend_api_image_tag`, `voice_inference_image_tag` and `voice_inference_gpu_image_tag`;
    - syncs the web build to the private S3 bucket and invalidates CloudFront `/*`.
 4. The deploy stops before apply if a prior step fails or the plan would destroy/replace resources unexpectedly (unless explicitly allowed for the rollback/redeploy case described below).
 
 Changes to the deploy role itself (`infrastructure/aws/ci.tf`) cannot be applied by the release workflow deploy role. Apply those as an AWS administrator first; see [One-time setup](./setup#_4-admin-only-deploy-role-policy-apply).
+
+## Image tags and skipped builds
+
+Each image is tagged `inputs-<hash>` (#143). The hash covers everything that goes into the image, so the same inputs always give the same tag. [`scripts/image-inputs.mjs`](https://github.com/Aja-s-Org/EchoForge/blob/main/scripts/image-inputs.mjs) computes it from:
+
+- the build recipe: the Dockerfile path, the nx build command, the platforms and an `epoch` number;
+- every git-tracked file under the image's input paths, by path, mode and content. Untracked files such as `dist/` and `node_modules/` never count;
+- the script itself, so changing the scheme changes every tag.
+
+| Image                 | Input paths                                                                                                                                                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `backend-api`         | `apps/backend-api/`, `packages/storage-utils/`, `package.json`, `package-lock.json`, `nx.json`, `tsconfig.base.json`, `.github/workflows/.node-version`, `.dockerignore`, `docs/job-schema.json`, `docs/job-event-schema.json` |
+| `voice-inference`     | `apps/voice-inference/` (without `Dockerfile.gpu`), `.dockerignore`, `docs/job-schema.json`, `docs/job-event-schema.json`                                                                                                      |
+| `voice-inference-gpu` | `apps/voice-inference/` (without `Dockerfile`), `.dockerignore`, `docs/job-schema.json`, `docs/job-event-schema.json`                                                                                                          |
+
+`apps/voice-inference/` includes `requirements.txt`, `f5-tts.json` (the pinned F5-TTS release) and `scripts/f5-tts.mjs`, which builds its wheel. The lists err on the side of including too much: tests and READMEs count too. The Dockerfiles copy only the two schema files from `docs/`, so other docs changes leave every image alone.
+
+Every release commit bumps `version` in each workspace `package.json`. No image reads it, so `package.json` files are hashed with `version` and the `@echoforge/*` dependency versions blanked. Any other change to them counts.
+
+In the workflow:
+
+1. The `release` job computes the three tags and writes them to the run summary.
+2. Each `images` job checks ECR for its `inputs-<hash>` tag. If it's there, the job only adds the release tag to that image with `aws ecr put-image` (no push or rebuild) and stops: no checkout, `npm ci`, QEMU or build. That takes seconds. Otherwise it builds and pushes the image with both tags, as before.
+3. Terraform gets each image's `inputs-<hash>` tag. An unchanged image keeps its URI, so its ECS task definition and the API Lambda stay as they are; the plan only shows changes for the images that were rebuilt.
+
+The release tag on each image shows in ECR which releases shipped it; Terraform doesn't use it.
+
+**Time saved.** The arm64 half of the CPU worker builds under QEMU, which takes about 12 to 18 minutes. Before #143 every release rebuilt every image. Now a release that doesn't touch the worker (most API, web or docs changes) skips it, and the images stage takes as long as the API build alone, a few minutes. A release that only touches web app source or docs skips all three. A release that changes the worker still builds it, so it takes as long as before.
+
+**Not covered.** Git can't see the base images (`python:3.12-slim-bookworm`, `public.ecr.aws/lambda/nodejs:24`), apt packages, unpinned pip build tools, or the settings of the build step in the workflow (build args, provenance). An image isn't rebuilt only because its base image has new security fixes. To force a rebuild, bump that image's `epoch` in `scripts/image-inputs.mjs`. When you add an input to a Dockerfile or an nx build target, add it there too; `scripts/image-inputs.test.mjs` checks that every `COPY` source in each Dockerfile is hashed.
+
+To see what's hashed for an image: `node scripts/image-inputs.mjs files voice-inference`.
+
+**Native arm64 runners.** GitHub's standard arm64 Linux runner (2 cores) is available to private repositories at $0.005 a minute, against $0.006 for x64, so it would cost less than QEMU. It isn't used yet: the CPU worker is a single multi-architecture image, so building each half on its own runner needs a separate job per architecture and a step that merges them into one manifest. With unchanged workers now skipped, the QEMU build only runs for releases that change the worker.
 
 ## Required repository configuration
 
@@ -28,7 +62,14 @@ Changes to the deploy role itself (`infrastructure/aws/ci.tf`) cannot be applied
 
 ## Roll back or redeploy
 
-Use Actions › **Deploy (AWS)** › **Run workflow**, and select the older release tag under **Use workflow from**. The workflow reuses immutable images already in ECR, applies that tag's Terraform, and uploads that tag's web build.
+Use Actions › **Deploy (AWS)** › **Run workflow**, and select the older release tag under **Use workflow from**. The workflow runs from that tag's checkout, applies that tag's Terraform, and uploads that tag's web build.
+
+Images:
+
+- **Releases since #143:** the hashes are computed from that tag's checkout, so they name exactly the images it deployed. If they're still in ECR they're reused, and Terraform goes back to the same image URIs. If the lifecycle policy has expired one, the workflow rebuilds it from that checkout under the same tag, which takes as long as a normal build.
+- **Older releases:** they run the workflow as it was then, which looks for the release tag. Their images are kept until three newer images have been pushed to that repository; after that they're rebuilt from that checkout.
+
+The ECR lifecycle policy keeps the newest `ecr_release_images_to_keep` (3) `inputs-*` images per repository, by push time. Images are only pushed when their inputs change, so three images can cover many releases. The deployed image is the newest one unless several deploys in a row pushed images and then failed before `apply`. An image with an `inputs-*` tag is never expired by the rule for `v*` tags, however many release tags it has.
 
 If the plan would destroy or replace resources, the run fails unless **allow_destroy** is explicitly selected. Use that only when the destruction/replacement is intended.
 
