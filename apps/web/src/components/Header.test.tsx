@@ -7,11 +7,7 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  ACCOUNT_KEY,
-  AccountService,
-  type AccountUser,
-} from '../api/accounts';
+import { ACCOUNT_KEY, AccountService, type AccountUser } from '../api/accounts';
 import { ApiClient } from '../api/client';
 import { AppContext } from '../state/AppContext';
 import { JobStore } from '../state/jobStore';
@@ -64,11 +60,9 @@ describe('header account menu (#141)', () => {
     expect(button.textContent).toBe('Aja');
     expect(button.getAttribute('aria-haspopup')).toBe('menu');
     expect(button.getAttribute('aria-expanded')).toBe('false');
-    expect(button.getAttribute('title')).toBe('aja@example.com');
+    expect(button.getAttribute('title')).toBe('Aja · aja@example.com');
     // The name is the right-most (last) control in the header.
-    const controls = screen
-      .getByRole('banner')
-      .querySelectorAll('a, button');
+    const controls = screen.getByRole('banner').querySelectorAll('a, button');
     expect(controls[controls.length - 1]).toBe(button);
     expect(menu()).toBeNull();
   });
@@ -76,6 +70,29 @@ describe('header account menu (#141)', () => {
   it('falls back to the email, not capitalised, then to "your account"', () => {
     setup({ name: undefined, email: 'ada@example.com' });
     expect(menuButton().textContent).toBe('ada@example.com');
+    expect(menuButton().getAttribute('title')).toBe('ada@example.com');
+  });
+
+  it('treats a whitespace-only name as no name', () => {
+    setup({ name: '   ', email: 'ada@example.com' });
+    expect(menuButton().textContent).toBe('ada@example.com');
+    expect(menuButton().getAttribute('title')).toBe('ada@example.com');
+  });
+
+  it('puts the full name in the title for a long, truncated name', () => {
+    const name = 'ada augusta king, countess of lovelace';
+    setup({ name: `  ${name} ` });
+    expect(menuButton().textContent).toBe(
+      'Ada augusta king, countess of lovelace'
+    );
+    expect(menuButton().getAttribute('title')).toBe(
+      'Ada augusta king, countess of lovelace · aja@example.com'
+    );
+  });
+
+  it('titles a name without an email with the name alone', () => {
+    setup({ email: undefined });
+    expect(menuButton().getAttribute('title')).toBe('Aja');
   });
 
   it('says "your account" without a name or email', () => {
@@ -137,6 +154,15 @@ describe('header account menu (#141)', () => {
     expect(menu()).toBeNull();
   });
 
+  it('closes when the route changes some other way', async () => {
+    const { user } = setup();
+    window.location.hash = '#/';
+    await user.click(menuButton());
+    window.location.hash = '#/settings';
+    await waitFor(() => expect(menu()).toBeNull());
+    expect(menuButton().getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('closes when clicking a non-focusable spot outside', async () => {
     const { user } = setup();
     await user.click(menuButton());
@@ -170,14 +196,17 @@ describe('header account menu (#141)', () => {
     expect(document.activeElement).toBe(item('Log out'));
   });
 
-  it.each(['{Enter}', ' '])('opens with %s and focuses the first item', async (key) => {
-    const { user } = setup();
-    menuButton().focus();
-    await user.keyboard(key);
-    expect(document.activeElement).toBe(
-      screen.getByRole('menuitem', { name: 'History' })
-    );
-  });
+  it.each(['{Enter}', ' '])(
+    'opens with %s and focuses the first item',
+    async (key) => {
+      const { user } = setup();
+      menuButton().focus();
+      await user.keyboard(key);
+      expect(document.activeElement).toBe(
+        screen.getByRole('menuitem', { name: 'History' })
+      );
+    }
+  );
 
   it('closes on Tab', async () => {
     const { user } = setup();
@@ -242,7 +271,9 @@ describe('header account menu (#141)', () => {
   it('keeps the logged-out links unchanged', () => {
     setup(null);
     const links = within(nav()).getAllByRole('link');
-    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+    expect(
+      links.map((link) => [link.textContent, link.getAttribute('href')])
+    ).toEqual([
       ['Settings', '#/settings'],
       ['Log in', '#/log-in'],
       ['Sign up', '#/sign-up'],

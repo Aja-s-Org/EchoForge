@@ -22,7 +22,8 @@ import { ChevronDownIcon, TabIcon } from './icons';
 
 /** The name shown in the header: the capitalised name, else the email, else a placeholder. */
 function displayName(user: AccountSession['user']): string {
-  if (user.name) return capitalise(user.name);
+  const name = user.name?.trim();
+  if (name) return capitalise(name);
   return user.email || 'your account';
 }
 
@@ -72,8 +73,14 @@ function UserMenu({
     const onPointerDown = (event: Event) => {
       if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
     };
+    // So does a route change made some other way (back button, a link).
+    const onHashChange = () => setOpen(false);
     document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('hashchange', onHashChange);
+    };
   }, [open]);
 
   const openMenu = (where: 'first' | 'last') => {
@@ -154,6 +161,12 @@ function UserMenu({
   };
 
   const who = displayName(session.user);
+  // The full name and email, for a name truncated in the button.
+  const name = session.user.name?.trim();
+  const email = session.user.email || undefined;
+  const title = name
+    ? [capitalise(name), email].filter(Boolean).join(' · ')
+    : email;
   return (
     <div className="user-menu" ref={wrapRef} onBlur={onBlur}>
       <button
@@ -164,7 +177,7 @@ function UserMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        title={session.user.email}
+        title={title}
         // Keep focus in the open menu on mousedown, so the click toggles it
         // closed rather than a blur closing it first.
         onMouseDown={(event) => {
