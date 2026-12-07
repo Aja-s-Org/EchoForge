@@ -80,7 +80,6 @@ One project at a time:
 | Web app | `npx nx test web` | `npx nx coverage web` |
 | Voice inference | `npx nx run voice-inference:test-python` | `npx nx run voice-inference:coverage-python` |
 | Storage utils | `npx nx test @echoforge/storage-utils` | `npx nx coverage @echoforge/storage-utils` |
-| Voice cloning addon | `npx nx test @echoforge/voice-cloning-addon` | `npx nx coverage @echoforge/voice-cloning-addon` |
 
 Add `-- --watch` to a TypeScript `test` target to rerun on changes, or `-- -k <name>` to the Python one to pick tests.
 

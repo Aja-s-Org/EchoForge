@@ -85,26 +85,26 @@ jobs:
           AWS_REGION: us-west-2
         run: |
           npm run test
-      - name: check for affected native or Python tests
-        id: native
+      - name: check for affected Python tests
+        id: python
         run: |
-          if [ -n "$(npx nx show projects --affected --base=origin/main --withTarget=test-native,test-python)" ]; then
+          if [ -n "$(npx nx show projects --affected --base=origin/main --withTarget=test-python)" ]; then
             echo "affected=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: install native and Python test dependencies
-        if: steps.native.outputs.affected == 'true'
+      - name: install Python test dependencies
+        if: steps.python.outputs.affected == 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libsndfile1-dev portaudio19-dev libgtest-dev python3-venv
-      - name: native and Python tests
-        if: steps.native.outputs.affected == 'true'
+          sudo apt-get install -y --no-install-recommends libsndfile1 python3-venv
+      - name: Python tests
+        if: steps.python.outputs.affected == 'true'
         env:
           DYNAMODB_ENDPOINT: http://localhost:8000
           AWS_ACCESS_KEY_ID: test
           AWS_SECRET_ACCESS_KEY: test
           AWS_REGION: us-west-2
         run: |
-          npx nx affected --base=origin/main --targets=test-native,test-python
+          npx nx affected --base=origin/main --target=test-python
       - name: Comment Code Coverage on PR
         uses: dkhunt27/action-nx-code-coverage@v3
         with:

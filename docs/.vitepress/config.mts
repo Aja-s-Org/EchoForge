@@ -91,10 +91,6 @@ export default defineConfig({
             { text: 'Voice inference', link: '/components/voice-inference' },
             { text: 'Web app', link: '/components/web-app' },
             { text: 'Storage utils', link: '/components/storage-utils' },
-            {
-              text: 'Voice cloning addon',
-              link: '/components/voice-cloning-addon',
-            },
           ],
         },
       ],

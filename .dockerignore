@@ -3,7 +3,7 @@
 # .git, caches or test virtualenvs.
 *
 
-# apps/backend-api/Dockerfile
+# apps/backend-api/Dockerfile.lambda
 !dist/apps/backend-api/
 !dist/packages/storage-utils/
 

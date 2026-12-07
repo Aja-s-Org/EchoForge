@@ -19,7 +19,7 @@ Releases use the alpha track (`--preid=alpha`). From `0.0.1`, the first releasab
 The release job:
 
 - commits `chore(release): publish <version>` to `main`;
-- bumps every release project together: `backend-api`, `web`, `voice-inference`, `infrastructure`, `@echoforge/storage-utils` and `@echoforge/voice-cloning-addon`;
+- bumps every release project together: `backend-api`, `web`, `voice-inference`, `infrastructure` and `@echoforge/storage-utils`;
 - tags that commit `v<version>`;
 - creates a GitHub release with the same notes as the entry in [`CHANGELOG.md`](https://github.com/Aja-s-Org/EchoForge/blob/main/CHANGELOG.md).
 

@@ -189,7 +189,6 @@ Chatterbox has **no `speed` parameter**. The API takes `speed` (0.5–2.0) and p
 - [ ] Replace the CC-BY-NC-4.0 lines in `README.md`, `apps/voice-inference/README.md`, `docs/components/voice-inference.md` (also its "F5-TTS version" section), `docs/deploy/aws/index.md`, `docs/guide/overview.md` and the footer in `docs/.vitepress/config.mts` with the MIT notice and the watermark wording above.
 - [ ] Update `docs/api/clone-a-voice.md` (`sampleTranscript`, `speed`, the new fields) and `docs/api/configuration.md`.
 - [ ] Add a note to [Measurements](/performance/) that the figures are F5-TTS's and carried over to Chatterbox unmeasured.
-- [ ] `packages/voice-cloning-addon` still wraps F5-TTS (`f5_tts_wrapper`); decide whether it's in scope.
 
 ## Open risks
 

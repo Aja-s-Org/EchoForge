@@ -6,15 +6,14 @@ EchoForge clones a voice. Give it a short recording of someone speaking and a sc
 
 It's an Nx monorepo.
 
-| Project                                                           | What it is                                                                               |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| [`apps/backend-api`](/components/backend-api)                     | NestJS API: signs uploads, queues clones, reports progress                               |
-| [`apps/voice-inference`](/components/voice-inference)             | Python Chatterbox service and the worker that runs each clone                            |
-| [`apps/web`](/components/web-app)                                 | React browser app                                                                        |
-| [`packages/storage-utils`](/components/storage-utils)             | S3 signing helpers                                                                       |
-| [`packages/voice-cloning-addon`](/components/voice-cloning-addon) | Planned native addon (placeholder)                                                       |
-| `infrastructure/aws`                                              | Terraform for the [AWS deployment](/deploy/aws/)                                         |
-| `docs`                                                            | This site                                                                                |
+| Project                                               | What it is                                                    |
+| ----------------------------------------------------- | ------------------------------------------------------------- |
+| [`apps/backend-api`](/components/backend-api)         | NestJS API: signs uploads, queues clones, reports progress    |
+| [`apps/voice-inference`](/components/voice-inference) | Python Chatterbox service and the worker that runs each clone |
+| [`apps/web`](/components/web-app)                     | React browser app                                             |
+| [`packages/storage-utils`](/components/storage-utils) | S3 signing helpers                                            |
+| `infrastructure/aws`                                  | Terraform for the [AWS deployment](/deploy/aws/)              |
+| `docs`                                                | This site                                                     |
 
 ## Key ideas
 
