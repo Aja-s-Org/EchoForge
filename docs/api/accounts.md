@@ -104,7 +104,7 @@ One window remains: ID tokens are checked statelessly, so one issued before the 
 
 ## In the web app
 
-The pages are at `#/sign-up`, `#/confirm`, `#/log-in`, `#/forgot-password` and `#/settings`; the header has the log-in, sign-up and log-out buttons, **Settings**, and **History** when logged in. The login is kept in `localStorage`, so it lasts across tabs until logout.
+The pages are at `#/sign-up`, `#/confirm`, `#/log-in`, `#/forgot-password` and `#/settings`; logged out, the header has **Settings**, **Log in** and **Sign up**; logged in, it ends with the account name (first letter capitalised for display), which opens a menu with **History**, **Settings**, **Admin** for admins, and **Log out**. See [Account menu](/components/web-app). The login is kept in `localStorage`, so it lasts across tabs until logout.
 
 The theme (light, dark, or follow the system, the default) is on the settings page for everyone. It applies at once and is kept in `localStorage` (`echoforge.theme`). For a logged-in user it is also saved as the `custom:theme` attribute; logging in on another browser applies the saved theme. Saves go one at a time and only the newest choice is sent next, so quick changes always leave the account on the last one. A small script in `index.html` sets the theme before the page paints, so light mode never flashes dark.
 
