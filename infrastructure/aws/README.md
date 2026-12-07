@@ -13,7 +13,7 @@ The old starter configuration (default VPC, one always-on ECS service, port
 | `aws_vpc_endpoint.s3`, `aws_vpc_endpoint.dynamodb`                         | Free gateway endpoints so AWS traffic stays off the internet path                                                          |
 | `aws_security_group.worker`                                                | Clone workers: **no inbound rules**, egress for AWS APIs                                                                   |
 | `aws_ecr_repository.images`                                                | `backend-api`, `voice-inference` and `voice-inference-gpu` repositories                                                    |
-| `aws_ecr_lifecycle_policy.images`                                          | Keeps the last 3 `v*` release images, expires untagged layers                                                              |
+| `aws_ecr_lifecycle_policy.images`                                          | Keeps the last 3 `inputs-*` images (and 3 older `v*`-only ones), expires untagged layers                                   |
 | `aws_iam_openid_connect_provider.github`                                   | GitHub Actions OIDC, no long-lived AWS keys                                                                                |
 | `aws_iam_role.deploy`                                                      | Deploy role limited to this repository's release tags (#80)                                                                |
 | `aws_budgets_budget.monthly`                                               | Account-wide budget with email alerts                                                                                      |
@@ -136,9 +136,11 @@ deploy service account: anyone who can push a release tag can change the
 stack. Remove the OIDC provider or tighten the trust policy to stop deploys.
 
 The release workflow, `.github/workflows/deploy-aws.yml` (#80), runs on every
-release tag. It pushes images as `<repository-url>:<release-tag>`, stages new
-model files, and applies this configuration with
-`voice_inference_image_tag=<release-tag>`. It stays off until the
+release tag. It pushes images as `<repository-url>:inputs-<hash>` (plus the
+release tag) only when their inputs changed, stages new model files, and
+applies this configuration with each image's `inputs-<hash>` tag in
+`backend_api_image_tag`, `voice_inference_image_tag` and
+`voice_inference_gpu_image_tag` (#143). It stays off until the
 `AWS_DEPLOY_ROLE_ARN` repository variable is set to
 `terraform output -raw deploy_role_arn` and `DEPLOY_TARGET` is `aws` (#82;
 `gcp` sends releases to Google Cloud instead). See
@@ -150,11 +152,19 @@ administrator.
 
 ## Images and retention
 
-The three repositories are immutable: a release tag cannot be overwritten, so
-re-running a release for an earlier tag rebuilds and pushes the same name only
-if that tag does not already exist. The lifecycle policy keeps the newest
-`ecr_release_images_to_keep` `v*` images and expires untagged layers after
-seven days. Repositories use `force_delete = true` so a teardown is not blocked
+The three repositories are immutable: a tag cannot be overwritten. The release
+workflow tags each image `inputs-<hash>`, a hash of everything that goes into
+it (`scripts/image-inputs.mjs`), and builds it only if that tag isn't in ECR
+yet; a reused image just gets the release tag added (#143). See
+[Image tags and skipped builds](../../docs/deploy/aws/release.md#image-tags-and-skipped-builds).
+
+The lifecycle policy keeps the newest `ecr_release_images_to_keep` `inputs-*`
+images by push time and the newest `ecr_release_images_to_keep` images that
+only have `v*` tags (pushed before #143), and expires untagged layers after
+seven days. ECR applies the first rule whose tag filter matches an image, so
+the `v*` rule never expires an `inputs-*` image, even one carrying many release
+tags. Images are only pushed when their inputs change, so the deployed image is
+the newest one unless deploys pushed images and then failed before `apply`. Repositories use `force_delete = true` so a teardown is not blocked
 by leftover images.
 
 ## Storage
@@ -234,7 +244,7 @@ The API launches one Fargate task per clone part with `RunTask`, passing `JOB_ID
 
 The CPU task definition is 4 vCPU / 16 GiB with 30 GiB ephemeral storage and `TORCH_NUM_THREADS=4`, sized for the model copy and CPU inference. The task role has the same scoped storage, DynamoDB and queue permissions as the GCP worker service account. The sweep marks stale/expired jobs failed or requeued; `StopTask` for the task ARNs recorded in job metadata comes from the requeue path and, for failed jobs, from the [failure cleanup stream](#failure-cleanup-stream), because ECS has no task timeout. Model copy vs Mountpoint-for-S3 startup tradeoff is tracked in #81.
 
-Set `voice_inference_image_tag` and `backend_api_image_tag` to pushed `v*` release image tags before applying Terraform (ECR repositories are immutable, so `:latest` is not usable). The API Lambda (#78) is configured with these ECS/queue/DynamoDB/storage env vars by Terraform and has `ecs_api_policy_arn` attached.
+Set `voice_inference_image_tag` and `backend_api_image_tag` (and optionally `voice_inference_gpu_image_tag`, which defaults to `voice_inference_image_tag`) to pushed image tags before applying Terraform: `inputs-<hash>` tags as the release workflow uses, or `v*` release tags (ECR repositories are immutable, so `:latest` is not usable). The API Lambda (#78) is configured with these ECS/queue/DynamoDB/storage env vars by Terraform and has `ecs_api_policy_arn` attached.
 
 ## GPU clones
 

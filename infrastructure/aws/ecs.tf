@@ -168,7 +168,8 @@ resource "aws_ecs_task_definition" "voice_inference_cpu" {
   container_definitions = jsonencode([
     {
       name = "voice-inference"
-      # ECR repositories are immutable; release workflow (#80) pushes v* tags.
+      # ECR repositories are immutable; the release workflow (#80) deploys the
+      # image's inputs-<hash> tag (#143), unchanged while its inputs are.
       image     = "${aws_ecr_repository.images["voice-inference"].repository_url}:${var.voice_inference_image_tag}"
       essential = true
       command   = ["python", "-m", "voice_inference.worker"]
