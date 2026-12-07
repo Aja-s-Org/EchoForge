@@ -14,7 +14,12 @@ import { ACCOUNT_ERROR } from '../api/accounts';
 import { ApiError } from '../api/errors';
 import { TurnstileError } from '../api/turnstile';
 import { useServices } from '../state/AppContext';
-import { accountHref, navigate, type AccountPage } from '../state/useRoute';
+import {
+  accountHref,
+  navigate,
+  takeReturnTo,
+  type AccountPage,
+} from '../state/useRoute';
 import { AlertIcon, CheckIcon } from './icons';
 
 /** Turnstile widget actions; they match the API's ACCOUNT_TURNSTILE_ACTIONS. */
@@ -385,7 +390,8 @@ export function LogInPage() {
         throw caught;
       }
       accounts.pendingEmail = '';
-      navigate('#/');
+      // Back to the clone a "clone finished" email linked to (#120).
+      navigate(takeReturnTo() ?? '#/');
     });
   };
 

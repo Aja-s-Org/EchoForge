@@ -16,6 +16,11 @@ export interface AccountUser {
   name?: string;
   /** Saved theme preference (#116): light, dark or system. */
   theme?: string;
+  /**
+   * "Email me when long clones finish" (#120). Only `false` means off;
+   * logins kept from before #120 have no value, which means on.
+   */
+  notifyLongClones?: boolean;
   /** In the `admin` Cognito group (#117). Shows the admin tools; the API checks it again. */
   admin?: boolean;
 }

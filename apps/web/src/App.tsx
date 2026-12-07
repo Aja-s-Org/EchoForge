@@ -126,7 +126,7 @@ export function App() {
         {route.name === 'account' ? (
           <AccountPages page={route.page} />
         ) : route.name === 'history' ? (
-          <HistoryPage />
+          <HistoryPage focusJobId={route.jobId} />
         ) : route.name === 'admin' ? (
           <AdminPage jobId={route.jobId} />
         ) : route.name === 'settings' ? (

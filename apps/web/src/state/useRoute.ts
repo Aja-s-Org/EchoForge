@@ -13,13 +13,16 @@ export type Route =
   | { name: 'home' }
   | { name: 'job'; jobId: string }
   | { name: 'account'; page: AccountPage }
-  | { name: 'history' }
+  /** `jobId` highlights one clone: the link in a "clone finished" email (#120). */
+  | { name: 'history'; jobId?: string }
   | { name: 'settings' }
   /** Admin tools (#117); `jobId` opens one clone's details. */
   | { name: 'admin'; jobId?: string };
 
 /** The logged-in user's clone history (#118). */
 export const HISTORY_HREF = '#/history';
+/** One clone on the history page, as the "clone finished" email links it (#120). */
+export const historyCloneHref = (jobId: string) => `${HISTORY_HREF}/${jobId}`;
 /** Settings (#116): the theme for everyone, the account when logged in. */
 export const SETTINGS_HREF = '#/settings';
 /** Admin tools (#117), for members of the admin group. */
@@ -30,6 +33,8 @@ export function parseRoute(hash: string): Route {
   const match = /^#\/jobs\/([a-f0-9]{32})$/.exec(hash);
   if (match?.[1]) return { name: 'job', jobId: match[1] };
   if (hash === HISTORY_HREF) return { name: 'history' };
+  const historyClone = /^#\/history\/([a-f0-9]{32})$/.exec(hash);
+  if (historyClone?.[1]) return { name: 'history', jobId: historyClone[1] };
   if (hash === SETTINGS_HREF) return { name: 'settings' };
   if (hash === ADMIN_HREF) return { name: 'admin' };
   const clone = /^#\/admin\/clones\/([a-f0-9]{32})$/.exec(hash);
@@ -42,6 +47,33 @@ export function parseRoute(hash: string): Route {
 
 export const jobHref = (jobId: string) => `#/jobs/${jobId}`;
 export const accountHref = (page: AccountPage) => `#/${page}`;
+
+/**
+ * Where to go after logging in, kept in the tab's sessionStorage (#120): a
+ * logged-out visitor who opens the link in a "clone finished" email logs in
+ * and lands back on that clone. Only history links are kept.
+ */
+export const RETURN_TO_KEY = 'echoforge.returnTo';
+
+export function rememberReturnTo(hash: string): void {
+  if (parseRoute(hash).name !== 'history') return;
+  try {
+    window.sessionStorage.setItem(RETURN_TO_KEY, hash);
+  } catch {
+    // Storage blocked: the visitor lands on the home page after logging in.
+  }
+}
+
+/** The page to open after logging in, once; undefined when there is none. */
+export function takeReturnTo(): string | undefined {
+  try {
+    const hash = window.sessionStorage.getItem(RETURN_TO_KEY);
+    window.sessionStorage.removeItem(RETURN_TO_KEY);
+    return hash && parseRoute(hash).name === 'history' ? hash : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Moves to another page of this single-page app. */
 export function navigate(hash: string): void {
