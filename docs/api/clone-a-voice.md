@@ -88,7 +88,7 @@ Only go on to step 3 if the upload succeeded.
 | ------------------ | ---------------- | ------------------------------------------------------------------------------------------------ |
 | `voiceSampleFile`  | yes              | The `fileName` from step 1                                                                       |
 | `transcription`    | yes              | The text to say. Up to 5000 characters, and less on a deployment with a time limit (see below)   |
-| `language`         | no               | `ar`, `da`, `de`, `el`, `en` (default), `es`, `fi`, `fr`, `he`, `hi`, `it`, `ko`, `ms`, `nl`, `no`, `pl`, `pt`, `ru`, `sv`, `sw`, `tr` or `zh`. Japanese is not offered |
+| `language`         | no               | `ar`, `da`, `de`, `el`, `en` (default), `es`, `fi`, `fr`, `he`, `hi`, `it`, `ko`, `ms`, `nl`, `no`, `pl`, `pt`, `ru`, `sv`, `sw`, `tr` or `zh`. Japanese is not offered. Hebrew and Russian are read without added diacritics or stress marks |
 | `expressiveness`   | no               | `0.25` to `2.0`, default `0.5`. Higher is more emotional and dramatic (Chatterbox `exaggeration`) |
 | `pacing`           | no               | `0` to `1.0`, default `0.5`. Lower is slower and more deliberate, and `0` carries the least accent over from the sample (Chatterbox `cfg_weight`) |
 | `speed`            | no               | `0.5` to `2.0`. Accepted and ignored since #121: Chatterbox has no speed setting, so use `pacing` |

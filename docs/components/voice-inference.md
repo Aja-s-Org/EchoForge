@@ -74,7 +74,7 @@ This downloads about 3.2 GB into `dist/models-staging`, arranges it in the layou
 Why the shelved Google Cloud deployment copies the files instead of mounting them is on [Performance › Model access](/performance/#model-access-copy-or-mount).
 
 ::: info Model licences and watermark
-Chatterbox's code and the `ResembleAI/chatterbox` weights are MIT (© 2025 Resemble AI), so commercial use is allowed. EchoForge's own code is ISC. Japanese is not offered: its kanji reading needs `pykakasi`, which is GPL-3.0, so the images leave it out.
+Chatterbox's code and the `ResembleAI/chatterbox` weights are MIT (© 2025 Resemble AI), so commercial use is allowed. EchoForge's own code is ISC. Japanese is not offered: its kanji reading needs `pykakasi`, which is GPL-3.0, so the images leave it out. Hebrew is read without added diacritics (niqqud) and Russian without stress marks: Chatterbox adds them only when the optional `dicta_onnx` and `russian_text_stresser` packages are installed, and the images leave both out, so the model guesses vowels and stress from plain text.
 
 Every clone carries Resemble AI's [Perth](https://github.com/resemble-ai/Perth) watermark, an imperceptible mark that identifies the audio as AI-generated. It stays on: the worker refuses to start if the watermarker is missing.
 :::
