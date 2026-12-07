@@ -11,7 +11,7 @@ The clone workers run [Chatterbox](https://github.com/resemble-ai/chatterbox) Mu
 1. The browser uploads a sample directly to S3 using a presigned POST from the API.
 2. `POST /api/voice/clone` writes a job record to DynamoDB and sends `{ jobId }` to the SQS `clone-jobs` queue. The API returns `202` with an estimate.
 3. The API Lambda consumes the SQS message, reserves capacity, and launches an ECS clone task (one task per part for split clones). CPU clones run on Fargate; optional GPU-routed clones run on an EC2 GPU capacity provider.
-4. The worker claims the job, copies models, transcribes if needed, generates audio, uploads the WAV to S3, and publishes ordered job events to the SQS FIFO `job-events` queue.
+4. The worker claims the job, copies models, generates audio, uploads the WAV to S3, and publishes ordered job events to the SQS FIFO `job-events` queue.
 5. The API Lambda consumes job events and applies them to DynamoDB. Clients poll `GET /api/voice/jobs/:id` and download the result from a signed S3 URL.
 6. An EventBridge Scheduler rule invokes the API Lambda every minute to sweep stale leases, expired jobs, and lost queue messages.
 7. When a job moves to `failed`, by any route, the jobs table's DynamoDB Stream invokes the API Lambda (filtered to that transition only), which stops the job's other ECS tasks and deletes its files. See [When a part fails](/performance/#when-a-part-fails).

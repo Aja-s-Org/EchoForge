@@ -7,7 +7,7 @@ The API never generates audio. It signs storage URLs, keeps job state, and hands
 1. **Upload.** The client asks the API for a signed URL and uploads the sample straight to object storage.
 2. **Queue.** The client calls `POST /voice/clone`. The API checks the stored sample, writes a job record, and publishes the job ID to the clone queue. It answers `202` with an estimate.
 3. **Dispatch.** The API consumes the queue message, reserves capacity, and starts a worker: one task, or one per part for a split clone. At the cap, the message is retried later.
-4. **Clone.** The worker claims the job, copies the models, transcribes the sample if needed, generates the speech, and uploads the WAV. It publishes progress as ordered events and heartbeats.
+4. **Clone.** The worker claims the job, copies the models, generates the speech, and uploads the WAV. It publishes progress as ordered events and heartbeats.
 5. **Record.** The API consumes the events and folds them into the job record in order. Duplicate or stale events are ignored. The client polls the job and, when it's done, asks for a signed download URL.
 
 ## Keeping clones moving
