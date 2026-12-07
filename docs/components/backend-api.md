@@ -21,7 +21,7 @@ Coverage reports are written to `coverage/apps/backend-api/`.
 - `fileName` values with `..` or null bytes are rejected, and object keys are always `uploads/{timestamp}-{name}` (or `uploads/{sid}/...` for a web session).
 - The content type is checked when the upload is signed, again by storage, and once more against the stored object before `/voice/clone` queues a job.
 - One `VOICE_SAMPLE_MAX_BYTES` controls the signed range, the API check and the worker.
-- Request text (`transcription` and `sampleTranscript`) is stored in the job but never logged or returned in a status response.
+- Request text (`transcription`) is stored in the job but never logged or returned in a status response. `sampleTranscript` is accepted but no longer stored (#121).
 
 ## Source layout
 

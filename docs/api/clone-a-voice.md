@@ -78,7 +78,8 @@ Only go on to step 3 if the upload succeeded.
   "voiceSampleFile": "uploads/1730000000000-audio.wav",
   "transcription": "Hello, this is a test message.",
   "language": "en",
-  "speed": 1.0,
+  "expressiveness": 0.5,
+  "pacing": 0.5,
   "voiceConsent": { "accepted": true, "version": "consent-v1" }
 }
 ```
@@ -87,9 +88,11 @@ Only go on to step 3 if the upload succeeded.
 | ------------------ | ---------------- | ------------------------------------------------------------------------------------------------ |
 | `voiceSampleFile`  | yes              | The `fileName` from step 1                                                                       |
 | `transcription`    | yes              | The text to say. Up to 5000 characters, and less on a deployment with a time limit (see below)   |
-| `language`         | no               | `en` (default) or `zh`                                                                           |
-| `speed`            | no               | `0.5` to `2.0`, default `1.0`                                                                    |
-| `sampleTranscript` | no               | What the sample says. Only useful for samples of about 12 seconds or less                        |
+| `language`         | no               | `ar`, `da`, `de`, `el`, `en` (default), `es`, `fi`, `fr`, `he`, `hi`, `it`, `ko`, `ms`, `nl`, `no`, `pl`, `pt`, `ru`, `sv`, `sw`, `tr` or `zh`. Japanese is not offered |
+| `expressiveness`   | no               | `0.25` to `2.0`, default `0.5`. Higher is more emotional and dramatic (Chatterbox `exaggeration`) |
+| `pacing`           | no               | `0` to `1.0`, default `0.5`. Lower is slower and more deliberate, and `0` carries the least accent over from the sample (Chatterbox `cfg_weight`) |
+| `speed`            | no               | `0.5` to `2.0`. Accepted and ignored since #121: Chatterbox has no speed setting, so use `pacing` |
+| `sampleTranscript` | no               | Up to 1000 characters. Accepted and ignored since #121: Chatterbox needs no transcript of the sample |
 | `voiceConsent`     | with a web token | The [voice-consent attestation](#voice-consent): `{ "accepted": true, "version": "consent-v1" }` |
 
 ### Voice consent
@@ -144,7 +147,7 @@ Before queuing, the API checks the text and the stored object:
 | Stored content type not allowed                                                                    | `422`  |
 | With a web token, a sample uploaded by another session                                             | `404`  |
 
-When `VOICE_JOB_DEADLINE_SECONDS` is set, as on the shelved Google Cloud deployment, the text limit comes from the measured generation rate and that deadline. It is lower without a `sampleTranscript`, because Whisper then transcribes the sample first. Local runs have no deadline, and AWS Terraform doesn't set one, so only the 5000-character limit applies there.
+When `VOICE_JOB_DEADLINE_SECONDS` is set, as on the shelved Google Cloud deployment, the text limit comes from the measured generation rate and that deadline. It is lower without a `sampleTranscript`: that allowance was measured for the Whisper transcription F5-TTS needed, and is carried over unchanged (#121). Local runs have no deadline, and AWS Terraform doesn't set one, so only the 5000-character limit applies there.
 
 Response, `202 Accepted`:
 
@@ -158,8 +161,8 @@ Response, `202 Accepted`:
 
 `estimatedTime` is the expected number of seconds from when the job starts to the result: a fixed start-up cost plus the configured rate per character. It doesn't count time spent queued behind other clones. If a GPU job falls back to CPU, the next `GET /voice/jobs/{jobId}` includes the updated, longer estimate.
 
-::: tip The 12-second rule
-F5-TTS uses only about the first 12 seconds of the reference. If a longer sample comes with a `sampleTranscript`, the worker drops the transcript with a warning in its log and transcribes the clipped audio instead. The API response doesn't say so. Long samples without a transcript work normally.
+::: tip The 10-second rule
+Chatterbox uses only about the first 10 seconds of the reference, so a clean 5 to 10 seconds of one speaker is all it needs. Longer samples work, but the rest is ignored.
 :::
 
 Long scripts are split into parts and generated side by side; see [Performance › Long clones are split](/performance/#long-clones-are-split).

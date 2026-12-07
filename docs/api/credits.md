@@ -29,9 +29,9 @@ The estimate is taken from the exact `transcription` sent, untrimmed, at least 1
 
 `ceil(units × 0.094 / speed)` seconds
 
-- **Units.** Each character is 1 unit: Latin, Cyrillic, Greek, Arabic and other alphabets. CJK ideographs, kana, hangul and other syllabic scripts (Yi, Ethiopic, Cherokee, Canadian syllabics, and fullwidth forms) are 3 units each, so about 0.282 s per character. F5-TTS sizes its output by UTF-8 bytes, `reference audio length × text bytes ÷ reference text bytes ÷ speed`, and these characters are 3 bytes each. Against a reference read at the measured 0.094 s per Latin character, that's 0.282 s, which is more than natural Chinese, Japanese or Korean speech (about 0.15–0.25 s per character). A reference in the same language makes less audio.
-- **Speed.** The worker passes `speed` to F5-TTS, which divides the length by it, so the estimate does too. Speed is clamped to the accepted 0.5–2.0, so it can never shrink the estimate further than F5-TTS shrinks the audio.
-- **Very short scripts.** F5-TTS reads a text under 10 UTF-8 bytes at 0.3 × speed, so the estimate does too.
+- **Units.** Each character is 1 unit: Latin, Cyrillic, Greek, Arabic and other alphabets. CJK ideographs, kana, hangul and other syllabic scripts (Yi, Ethiopic, Cherokee, Canadian syllabics, and fullwidth forms) are 3 units each, so about 0.282 s per character. The rule comes from F5-TTS, the model before Chatterbox (#121), which sized its output by UTF-8 bytes, `reference audio length × text bytes ÷ reference text bytes ÷ speed`, and these characters are 3 bytes each. It is carried over unchanged. Against a reference read at the measured 0.094 s per Latin character, that's 0.282 s, which is more than natural Chinese, Japanese or Korean speech (about 0.15–0.25 s per character). A reference in the same language makes less audio.
+- **Speed.** Since #121 the API reserves as for `speed` 1.0 whatever is sent: Chatterbox has no speed setting, so `speed` is accepted and ignored. The web app never sends it.
+- **Very short scripts.** A text under 10 UTF-8 bytes is reserved as if read at 0.3 × speed, a rule carried over from F5-TTS.
 
 The web app uses a copy of the same function to show the cost of a script before it's sent, and a test keeps the two identical. The real length can still come out a little longer (a slow speaker in the sample, long pauses). That overrun is charged as described above.
 

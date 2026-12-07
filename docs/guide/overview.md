@@ -1,6 +1,6 @@
 # Overview
 
-EchoForge clones a voice. Give it a short recording of someone speaking and a script, and it returns a WAV of that voice reading the script. It uses [F5-TTS](https://github.com/SWivid/F5-TTS) for the speech and Whisper to transcribe the recording when you don't supply a transcript.
+EchoForge clones a voice. Give it a short recording of someone speaking and a script, and it returns a WAV of that voice reading the script. It uses [Chatterbox](https://github.com/resemble-ai/chatterbox) Multilingual V3 for the speech, in 22 languages, with sliders for expressiveness and pacing.
 
 ## What's in the repository
 
@@ -9,7 +9,7 @@ It's an Nx monorepo.
 | Project                                                           | What it is                                                                               |
 | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | [`apps/backend-api`](/components/backend-api)                     | NestJS API: signs uploads, queues clones, reports progress                               |
-| [`apps/voice-inference`](/components/voice-inference)             | Python F5-TTS service and the worker that runs each clone                                |
+| [`apps/voice-inference`](/components/voice-inference)             | Python Chatterbox service and the worker that runs each clone                            |
 | [`apps/web`](/components/web-app)                                 | React browser app                                                                        |
 | [`packages/storage-utils`](/components/storage-utils)             | S3 and Cloud Storage signing helpers                                                     |
 | [`packages/voice-cloning-addon`](/components/voice-cloning-addon) | Planned native addon (placeholder)                                                       |
@@ -28,7 +28,7 @@ It's an Nx monorepo.
 
 EchoForge is an alpha. It deploys to [AWS](/deploy/aws/), with optional GPU clones. The Google Cloud deployment is shelved: it's [torn down](/deploy/teardown) and no longer maintained, but its code and Terraform stay in the repo.
 
-The F5-TTS model weights are licensed **CC-BY-NC-4.0**, which allows non-commercial use only.
+Chatterbox's code and model weights are licensed **MIT**, so commercial use is allowed. Every clone carries Chatterbox's imperceptible Perth watermark, which marks the audio as AI-generated.
 
 ## Where next
 

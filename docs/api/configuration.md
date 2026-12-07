@@ -107,7 +107,7 @@ See [Clone-finished emails](/api/accounts#clone-finished-emails) (#120). A signe
 
 ## Time estimates and splitting
 
-The defaults are the measured CPU rates from [Performance](/performance/).
+The defaults are the measured CPU rates from [Performance](/performance/). They were measured with F5-TTS and are carried over unchanged to Chatterbox (#121); they will be measured again only if Chatterbox clones turn out slower. The `*_TRANSCRIBE_SECONDS` allowances were for Whisper, which Chatterbox doesn't need, so they now only make the estimate for a clone without a `sampleTranscript` a little more generous.
 
 | Variable                            | Default | Notes                                                                                                                                         |
 | ----------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |

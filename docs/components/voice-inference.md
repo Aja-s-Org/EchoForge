@@ -1,6 +1,6 @@
 # Voice inference
 
-`apps/voice-inference` is a small Python service that runs [F5-TTS](https://github.com/SWivid/F5-TTS) voice cloning on CPU. One image has two entrypoints:
+`apps/voice-inference` is a small Python service that runs [Chatterbox](https://github.com/resemble-ai/chatterbox) Multilingual V3 voice cloning, on CPU or on a CUDA GPU (#121). One image has two entrypoints:
 
 - an **HTTP service**, which the API's local launcher calls; and
 - a **worker**, which runs one clone per task: an ECS task on AWS, or a Cloud Run job execution on the shelved Google Cloud deployment.
@@ -16,12 +16,15 @@ The HTTP service isn't meant to be public.
 
 `/v1/clone` form fields:
 
-| Field               | Required | Description                                                                                                        |
-| ------------------- | -------- | ------------------------------------------------------------------------------------------------------------------ |
-| `voice_sample`      | yes      | WAV, FLAC, OGG or MP3, at most `VOICE_SAMPLE_MAX_BYTES`. F5-TTS uses up to about 12 seconds of it                  |
-| `text`              | yes      | At most `MAX_TEXT_CHARS` characters                                                                                |
-| `sample_transcript` | no       | What `voice_sample` says. Only for samples of about 12 seconds or less; longer ones have it dropped with a warning |
-| `speed`             | no       | `0.5` to `2.0`, default `1.0`                                                                                      |
+| Field               | Required | Description                                                                                                              |
+| ------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `voice_sample`      | yes      | WAV, FLAC, OGG or MP3, at most `VOICE_SAMPLE_MAX_BYTES`. Chatterbox uses up to about the first 10 seconds of it          |
+| `text`              | yes      | At most `MAX_TEXT_CHARS` characters                                                                                      |
+| `language`          | no       | One of `ar da de el en es fi fr he hi it ko ms nl no pl pt ru sv sw tr zh`, default `en`                                 |
+| `expressiveness`    | no       | Chatterbox `exaggeration`, `0.25` to `2.0`, default `0.5`                                                                |
+| `pacing`            | no       | Chatterbox `cfg_weight`, `0` to `1.0`, default `0.5`                                                                     |
+| `sample_transcript` | no       | Accepted and ignored: Chatterbox needs no transcript of the sample                                                       |
+| `speed`             | no       | `0.5` to `2.0`. Accepted and ignored: Chatterbox has no speed setting, so use `pacing`                                   |
 
 Errors: `400` invalid input, `413` oversized sample, `422` missing fields, `503` (with `Retry-After`) while the model loads, `500` if inference fails. Request text is never logged.
 
@@ -33,14 +36,16 @@ One instance runs one clone at a time, because CPU inference already uses every 
 
 1. Claims the `JOB_ID` document, with `CLOUD_RUN_EXECUTION` as the owner. A lost claim publishes nothing and exits 0.
 2. Downloads the sample and checks `VOICE_SAMPLE_MAX_BYTES` again.
-3. Clips it with F5-TTS's own preprocessing.
-4. Transcribes the clip once with Whisper, unless a usable `sampleTranscript` was given (only for samples of about 12 seconds or less).
-5. Generates the WAV, one F5-TTS chunk at a time on `TORCH_NUM_THREADS` threads.
-6. Uploads it to the samples bucket under `voice_results/`.
+3. Conditions Chatterbox on the sample once (its first 10 seconds for the speech decoder, 6 for the text-to-speech model), with the job's `expressiveness`. Jobs written before #121 have no sliders and get the defaults.
+4. Splits the text at sentence ends into pieces of at most `VOICE_CHUNK_MAX_CHARS` (`chunking.py`; CJK characters count 3), because one Chatterbox generation stops at about 40 seconds of speech. A sentence that is still too long is split at commas, then between words.
+5. Generates each piece in turn on `TORCH_NUM_THREADS` threads, with the job's `language` and `pacing`, and joins them with the 0.15-second crossfade in `assemble.py`, the same one that joins the parts of a split clone.
+6. Uploads the WAV to the samples bucket under `voice_results/`.
+
+There is no transcription stage any more: Chatterbox doesn't need to know what the sample says.
 
 While it runs, the worker writes a heartbeat straight to the job store every 30 seconds and publishes ordered events: on AWS to the `JOB_EVENTS_QUEUE_URL` FIFO queue with `jobId` as the message group, and on the shelved Google Cloud deployment to `JOB_EVENTS_TOPIC` with `jobId` as the ordering key. Events are the source of truth for job state: the API's event handler applies stages and progress. The worker writes only its claim, the heartbeat, and a fallback result when a final event still can't be published after retries.
 
-A part of a split clone writes its own heartbeat too, `partHeartbeats.<i>` (#132). Each heartbeat returns the job, and between chunks the worker reads the job's status again, at most every `VOICE_JOB_STATUS_CHECK_SECONDS` (10). Once another part or the sweep has failed the job, the worker stops at the next chunk boundary, drops the chunks it hasn't started, and exits without uploading or publishing anything. It does the same before generating if the job failed while the model loaded. See [When a part fails](/performance/#when-a-part-fails).
+A part of a split clone writes its own heartbeat too, `partHeartbeats.<i>` (#132). Each heartbeat returns the job, and between pieces the worker reads the job's status again, at most every `VOICE_JOB_STATUS_CHECK_SECONDS` (10). Once another part or the sweep has failed the job, the worker stops at the next piece, drops the pieces it hasn't started, and exits without uploading or publishing anything. It does the same before generating if the job failed while the model loaded. See [When a part fails](/performance/#when-a-part-fails).
 
 Events follow [`docs/job-event-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-event-schema.json); the job document follows [`docs/job-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-schema.json). Request text is never logged or written into event errors.
 
@@ -49,27 +54,29 @@ Events follow [`docs/job-event-schema.json`](https://github.com/Aja-s-Org/EchoFo
 Nothing is downloaded from Hugging Face at runtime (`HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`). At startup the service copies everything under `MODEL_BUCKET` into `MODEL_DIR`, skipping files already there with the same size. With `MODEL_BUCKET` unset it reads whatever is in `MODEL_DIR`, so a read-only mount works too.
 
 ```text
-f5-tts/model.safetensors   F5-TTS checkpoint
-f5-tts/vocab.txt           F5-TTS vocabulary
-vocos/config.yaml          Vocos vocoder
-vocos/pytorch_model.bin
-huggingface/               Hugging Face cache with openai/whisper-large-v3-turbo,
-                           used when a request has no sample_transcript
+chatterbox/t3_mtl23ls_v3.safetensors             Multilingual V3 text-to-speech model (~2.1 GB)
+chatterbox/s3gen.pt                              speech decoder (~1.1 GB)
+chatterbox/ve.pt                                 voice encoder
+chatterbox/grapheme_mtl_merged_expanded_v1.json  text tokenizer
+chatterbox/models--ResembleAI--chatterbox/       Hugging Face cache holding Cangjie5_TC.json,
+                                                 which Chinese needs
 ```
 
-`models.json` pins each of these to a Hugging Face commit. To fill a bucket:
+`models.json` pins each of these to one commit of [`ResembleAI/chatterbox`](https://huggingface.co/ResembleAI/chatterbox) and names the bucket prefix, `models/v2` since #121 (`models/v1` holds the F5-TTS files, kept for rollback). To fill a bucket:
 
 ```bash
-MODEL_BUCKET=s3://BUCKET/models/v1 npx nx run voice-inference:stage-models   # AWS
-MODEL_BUCKET=gs://BUCKET/models/v1 npx nx run voice-inference:stage-models   # Google Cloud (shelved)
+MODEL_BUCKET=s3://BUCKET/models/v2 npx nx run voice-inference:stage-models   # AWS
+MODEL_BUCKET=gs://BUCKET/models/v2 npx nx run voice-inference:stage-models   # Google Cloud (shelved)
 ```
 
-This downloads about 3 GB into `dist/models-staging`, arranges it in the layout above, and uploads whatever the bucket doesn't already have. It needs write access to the bucket: `gcloud auth application-default login` for `gs://`, or an AWS profile (`AWS_PROFILE`) for `s3://`. On AWS, `terraform output model_bucket_uri` in `infrastructure/aws` gives the URI.
+This downloads about 3.2 GB into `dist/models-staging`, arranges it in the layout above, and uploads whatever the bucket doesn't already have. It needs write access to the bucket: `gcloud auth application-default login` for `gs://`, or an AWS profile (`AWS_PROFILE`) for `s3://`. On AWS, `terraform output -raw models_bucket_name` in `infrastructure/aws` gives the bucket. A release deploy stages the prefix itself, before it rolls out the images (`stage-models-aws.yml`).
 
 Why the shelved Google Cloud deployment copies the files instead of mounting them is on [Performance › Model access](/performance/#model-access-copy-or-mount).
 
-::: warning Model licences
-The F5-TTS checkpoint is licensed **CC-BY-NC-4.0**, which allows non-commercial use only. Vocos and Whisper are MIT. EchoForge's own code is ISC.
+::: info Model licences and watermark
+Chatterbox's code and the `ResembleAI/chatterbox` weights are MIT (© 2025 Resemble AI), so commercial use is allowed. EchoForge's own code is ISC. Japanese is not offered: its kanji reading needs `pykakasi`, which is GPL-3.0, so the images leave it out.
+
+Every clone carries Resemble AI's [Perth](https://github.com/resemble-ai/Perth) watermark, an imperceptible mark that identifies the audio as AI-generated. It stays on: the worker refuses to start if the watermarker is missing.
 :::
 
 ## Configuration
@@ -78,8 +85,9 @@ The F5-TTS checkpoint is licensed **CC-BY-NC-4.0**, which allows non-commercial 
 | --------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `MODEL_BUCKET`                                                  | none                   | `gs://bucket/prefix` or `s3://bucket/prefix` to copy model files from. Unset to use files already in `MODEL_DIR`                                                                                        |
 | `MODEL_DIR`                                                     | `/models`              | Local model directory                                                                                                                                                                                   |
-| `F5TTS_MODEL`                                                   | `F5TTS_v1_Base`        | F5-TTS model config name                                                                                                                                                                                |
-| `F5TTS_CKPT_FILE`, `F5TTS_VOCAB_FILE`, `VOCODER_DIR`, `HF_HOME` | under `MODEL_DIR`      | Override individual paths                                                                                                                                                                               |
+| `CHATTERBOX_DIR`                                                | `MODEL_DIR/chatterbox` | Where the Chatterbox files are                                                                                                                                                                          |
+| `VOICE_CHUNK_MAX_CHARS`                                         | `250`                  | Longest piece of text per Chatterbox generation (CJK characters count 3)                                                                                                                                |
+| `VOICE_DEVICE`                                                  | `cpu`                  | `cuda` on GPU workers                                                                                                                                                                                   |
 | `VOICE_SAMPLE_MAX_BYTES`                                        | `52428800`             | Shared with the API                                                                                                                                                                                     |
 | `MAX_TEXT_CHARS`                                                | `5000`                 | Longest accepted text                                                                                                                                                                                   |
 | `PORT`                                                          | `8080`                 | HTTP port (Cloud Run sets this)                                                                                                                                                                         |
@@ -99,25 +107,27 @@ The F5-TTS checkpoint is licensed **CC-BY-NC-4.0**, which allows non-commercial 
 | `JOB_EVENT_MIN_INTERVAL_SECONDS`                                | `3`                    | Minimum gap between generation events                                                                                                                                                                   |
 | `TORCH_NUM_THREADS`                                             | CPU limit              | Set to the job's vCPU count                                                                                                                                                                             |
 
-## F5-TTS version
+## Chatterbox version
 
-`f5-tts.json` pins the F5-TTS release by tag, commit SHA and archive SHA-256. The cached `fetch-f5-tts` and `build-f5-tts` Nx targets download that commit's source archive from GitHub, reject it if the checksum doesn't match, and build a wheel into `dist/third_party/f5-tts/wheel` for the Dockerfile to install.
+`chatterbox.json` pins the Chatterbox source by version, commit SHA and archive SHA-256. Multilingual V3 is newer than the last PyPI release (0.1.7), so the pin is a commit of [`resemble-ai/chatterbox`](https://github.com/resemble-ai/chatterbox), whose `pyproject.toml` still says 0.1.7. The cached `fetch-chatterbox` and `build-chatterbox` Nx targets download that commit's source archive from GitHub, reject it if the checksum doesn't match, and build a wheel into `dist/third_party/chatterbox/wheel` for the Dockerfiles to install.
 
-To upgrade:
+The Dockerfiles install the wheel with `--no-deps`. Its declared dependencies pin an old `torch` and pull in `gradio` and the GPL-3.0 `pykakasi`, so `requirements.txt` lists what the worker needs instead: `torch`/`torchaudio` 2.6.0 from the PyTorch CPU or CUDA 12.6 index, and the rest pinned. All of it has wheels for x86_64 and arm64 except `antlr4-python3-runtime`, a pure-Python sdist that `omegaconf` needs.
+
+Chatterbox's upstream says it is no longer maintained, so the pin doesn't move on its own. To upgrade:
 
 1. Change `version` and `commit`, and clear `sha256`.
-2. Run `npx nx run voice-inference:fetch-f5-tts` to print the new archive's checksum.
+2. Run `npx nx run voice-inference:fetch-chatterbox` to print the new archive's checksum.
 3. Pin it.
 
-`node apps/voice-inference/scripts/f5-tts.mjs install` builds the wheel and installs it into the current Python environment, for running F5-TTS locally.
+`node apps/voice-inference/scripts/chatterbox.mjs install` builds the wheel and installs it, without its dependencies, into the current Python environment, for running Chatterbox locally.
 
 ## Development
 
 ```bash
-# Tests (F5-TTS is stubbed; needs python3-venv)
+# Tests (Chatterbox and PyTorch are stubbed; needs python3-venv)
 npx nx run voice-inference:test-python
 
-# Image (builds the pinned f5-tts wheel first). The only configuration, gcp,
+# Image (builds the pinned Chatterbox wheel first). The only configuration, gcp,
 # tags it for the shelved Google Cloud registry; AWS images are built by deploy-aws.yml
 npx nx run voice-inference:docker-build -c gcp
 ```

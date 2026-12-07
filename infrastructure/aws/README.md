@@ -280,7 +280,7 @@ the idle window. The account needs sufficient G/VT vCPU quota in `aws_region`.
 
 The existing release workflow builds `voice-inference-gpu`. The ECS GPU task
 overrides that image's Vertex entrypoint with `python -m voice_inference.worker`,
-reserves one GPU, and runs F5-TTS locally on CUDA. It uses bridge networking
+reserves one GPU, and runs Chatterbox locally on CUDA. It uses bridge networking
 with no task ENI or per-task public IP; the container shares its EC2 host's
 public egress, so SQS and other AWS APIs work without NAT or paid interface
 endpoints. GCP keeps its separate Vertex endpoint path.

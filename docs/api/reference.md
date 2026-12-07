@@ -83,9 +83,11 @@ Queues a clone from an uploaded sample. [Details](./clone-a-voice#_3-queue-the-c
 |---|---|---|---|
 | `voiceSampleFile` | string | yes | `fileName` from `request-upload` |
 | `transcription` | string | yes | 1 to 5000 characters, less if the deployment has a time limit |
-| `language` | string | no | `en` (default) or `zh` |
-| `speed` | number | no | `0.5` to `2.0`, default `1.0` |
-| `sampleTranscript` | string | no | Ignored for samples longer than about 12 seconds |
+| `language` | string | no | `ar`, `da`, `de`, `el`, `en` (default), `es`, `fi`, `fr`, `he`, `hi`, `it`, `ko`, `ms`, `nl`, `no`, `pl`, `pt`, `ru`, `sv`, `sw`, `tr` or `zh` |
+| `expressiveness` | number | no | `0.25` to `2.0`, default `0.5` |
+| `pacing` | number | no | `0` to `1.0`, default `0.5` |
+| `speed` | number | no | `0.5` to `2.0`; ignored since #121 |
+| `sampleTranscript` | string | no | Ignored since #121 |
 | `voiceConsent` | object | web token, except admins | `{ "accepted": true, "version": "consent-v1" }`: the [voice-consent attestation](./clone-a-voice#voice-consent). API-key clients and admins are exempt; the key holder is responsible for consent |
 
 With a web token, an optional `X-Account-Token: <Cognito ID token>` header saves the clone to that account's [history](./history) and keeps its record for 30 days. API-key requests ignore the header.
@@ -143,9 +145,11 @@ Uploads a small sample and queues the clone in one `multipart/form-data` request
 |---|---|---|
 | `voiceSample` | yes | The audio file, **10 MB at most**, same types as `request-upload` |
 | `transcription` | yes | Up to 5000 characters |
-| `language` | no | Default `en` |
-| `speed` | no | `0.5` to `2.0`, default `1.0` |
-| `sampleTranscript` | no | Same 12-second rule |
+| `language` | no | Default `en`; same list as `/voice/clone` |
+| `expressiveness` | no | `0.25` to `2.0`, default `0.5`. An empty field counts as not sent |
+| `pacing` | no | `0` to `1.0`, default `0.5`. An empty field counts as not sent |
+| `speed` | no | `0.5` to `2.0`; ignored since #121 |
+| `sampleTranscript` | no | Ignored since #121 |
 
 Returns the same `202` as `/voice/clone`. The API buffers the file in memory, which is why the limit is lower; use the presigned flow for anything larger.
 

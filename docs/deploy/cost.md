@@ -71,7 +71,7 @@ With no traffic and no running clone tasks, expected fixed monthly costs are dom
 ### Clone job
 
 - 4 vCPU and 16 GiB by default (`voice_inference_cpu`, `voice_inference_memory`).
-- `TORCH_NUM_THREADS=4`, so PyTorch doesn't see the host's 6 to 8 cores. One F5-TTS chunk at a time.
+- `TORCH_NUM_THREADS=4`, so PyTorch doesn't see the host's 6 to 8 cores. One Chatterbox piece at a time.
 - A 3-hour task timeout (`voice_job_task_timeout_seconds`) and `max_retries = 0`; a retry would find the Firestore claim already taken.
 - Runs as `echoforge-voice-clone-sa`, which can only read models and samples, create sample objects, use Firestore, and publish to `job-events`.
 - Copies the models bucket into `/models` at startup. The copied files count against the container's in-memory filesystem, which is why it needs 16 GiB; see [Performance › Model access](/performance/#model-access-copy-or-mount).

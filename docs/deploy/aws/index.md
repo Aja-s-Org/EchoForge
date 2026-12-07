@@ -2,8 +2,8 @@
 
 The Terraform in `infrastructure/aws` deploys EchoForge to AWS. The API runs as a Lambda Function URL behind CloudFront, clone work runs as ECS tasks, and state/queues use DynamoDB and SQS.
 
-::: warning Model licences
-The F5-TTS checkpoint (`SWivid/F5-TTS`, `F5TTS_v1_Base`) is licensed **CC-BY-NC-4.0 (non-commercial)**. The Vocos vocoder and Whisper turbo are MIT. Check that non-commercial use is acceptable before deploying these weights. The pinned sources are in `apps/voice-inference/models.json`.
+::: info Model licence and watermark
+The clone workers run [Chatterbox](https://github.com/resemble-ai/chatterbox) Multilingual V3 (#121). Its code and the `ResembleAI/chatterbox` weights are **MIT** (© 2025 Resemble AI), so commercial use is allowed. Every clone carries Resemble AI's imperceptible Perth watermark, which marks the audio as AI-generated. The pinned sources are in `apps/voice-inference/models.json` and `apps/voice-inference/chatterbox.json`.
 :::
 
 ## How a clone runs
