@@ -25,7 +25,7 @@ Every public route, grouped by what it's for. Paths are relative to `/api`. For 
 | [`/voice/admin/metrics`, `/performance`, `/queue-stats`, `/alerts`](./admin#admin-routes) | `sk_` service key or admin account's ID token |
 | [`/voice/admin/jobs`](./admin#admin-routes) | `sk_` service key only (returns job text) |
 
-Admin and internal routes are on [their own page](./admin), with what an admin account may do (#117). The account routes (`/auth/*`) are described in [Accounts](./accounts).
+Admin routes are on [their own page](./admin), with what an admin account may do (#117). The account routes (`/auth/*`) are described in [Accounts](./accounts).
 
 ## Web sessions
 
@@ -162,3 +162,18 @@ Legacy. Checks that an uploaded object exists and returns `{ "status": "ok" }`. 
 ```
 
 New clients should call `/voice/clone`.
+
+## Error response {#error-response}
+
+Voice routes that pass an unexpected AWS SDK error, or any error whose message contains an ARN, return HTTP `500` with a generic body:
+
+```json
+{
+  "status": "error",
+  "message": "An internal error occurred while processing your request.",
+  "errorCode": "INTERNAL_ERROR",
+  "timestamp": "2026-12-07T18:00:00.000Z"
+}
+```
+
+The API logs the underlying error for operators. It does not return the AWS message, ARN, `details`, or request context to the caller. Other validation and authentication errors keep their route-specific status and message.

@@ -24,7 +24,7 @@ CloudFront serves the web app from a private S3 bucket and forwards `/api/*` to 
 
 ## Job states
 
-<a class="diagram" href="/EchoForge/diagrams/job-lifecycle.drawio.svg" target="_blank" title="Open full size"><img src="/diagrams/job-lifecycle.drawio.svg" alt="Job lifecycle: queued, dispatched, running, transcribing (skipped when a transcript is given), generating, uploading, completed; any stage can end in failed"></a>
+<a class="diagram" href="/EchoForge/diagrams/job-lifecycle.drawio.svg" target="_blank" title="Open full size"><img src="/diagrams/job-lifecycle.drawio.svg" alt="Job lifecycle: queued, dispatched, running, a legacy transcribing state for older jobs, generating, uploading and completed; current Chatterbox jobs skip transcription, and any stage can fail"></a>
 
 Only the worker's events move a job forward after `running`. That keeps a single writer for progress, and ordered queue delivery keeps the events in sequence. The job and event formats are fixed by [`docs/job-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-schema.json) and [`docs/job-event-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-event-schema.json), which both the TypeScript and Python code validate against.
 

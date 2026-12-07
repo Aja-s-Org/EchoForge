@@ -3,7 +3,7 @@
 Samples go straight to cloud storage through a presigned URL, so files up to 50 MB never pass through the API. Storage itself rejects an upload that is too big or the wrong type, before any job is queued.
 
 ```text
-request-upload → PUT to storage → clone → poll jobs/:id → download
+request-upload → S3 POST → clone → poll jobs/:id → download
 ```
 
 Each step works the same with an [API key](./#authentication) or a [web token](./web-sessions).
@@ -177,7 +177,7 @@ Poll every few seconds. A finished job carries a signed download link:
 }
 ```
 
-Status moves through `queued`, `dispatched`, `running`, `transcribing`, `generating` and `uploading`, and ends at `completed` or `failed`. `progress` goes from 0 to 100 across the whole clone, split or not; with an API key, `parts` and `progressDetail` add each part's chunk counts.
+Current Chatterbox jobs move through `queued`, `dispatched`, `running`, `generating` and `uploading`, then end at `completed` or `failed`; there is no transcription step. `transcribing` remains a valid legacy status for older jobs. `progress` goes from 0 to 100 across the whole clone, split or not; with an API key, `parts` and `progressDetail` add each part's chunk counts.
 
 - A failed job has an `error`. One that ran out of time starts with `TimeoutError:`: the worker stops itself at `VOICE_JOB_DEADLINE_SECONDS`, a few minutes before the task timeout, instead of being killed. A web token gets a short friendly message instead of the worker's error.
 - A clone fails as soon as any part fails, a part stops heartbeating or never starts, or it runs well past its estimate; its other tasks are stopped, its files deleted and its credits refunded. See [When a part fails](/performance/#when-a-part-fails).

@@ -77,7 +77,7 @@ export default defineConfig({
           text: 'Reference',
           items: [
             { text: 'Endpoints', link: '/api/reference' },
-            { text: 'Admin and internal routes', link: '/api/admin' },
+            { text: 'Admin routes', link: '/api/admin' },
             { text: 'Configuration', link: '/api/configuration' },
           ],
         },
@@ -122,13 +122,7 @@ export default defineConfig({
       '/performance/': [
         {
           text: 'Performance',
-          items: [
-            { text: 'Measurements', link: '/performance/' },
-            {
-              text: 'Chatterbox evaluation',
-              link: '/performance/chatterbox-evaluation',
-            },
-          ],
+          items: [{ text: 'Current measurements', link: '/performance/' }],
         },
       ],
       '/contributing/': [

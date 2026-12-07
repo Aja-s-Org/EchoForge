@@ -53,4 +53,4 @@ Don't run `nx release 1.0.0` locally. The ruleset would reject its push, and wit
 
 ## Dependabot
 
-Dependabot patch and minor updates are squash-merged by the bot once CI is green. Major updates stay open for manual review.
+Dependabot patch and minor updates are squash-merged by the bot once CI is green. Major updates get a PR comment explaining they are not auto-merged and stay open for manual review and merge.
