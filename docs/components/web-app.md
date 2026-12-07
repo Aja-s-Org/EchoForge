@@ -30,5 +30,4 @@ Port 4200 is the origin the samples bucket's CORS rule allows by default (`cors_
 
 ## Not done yet
 
-- Cloudflare Turnstile (#62). The client already sends a `turnstileToken` when given one.
 - Recording from the microphone, which the wireframes show. Browsers record WebM/Opus, which the API doesn't accept yet.

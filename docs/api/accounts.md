@@ -68,7 +68,7 @@ The ID token carries `name`, `email`, `custom:theme` and `custom:notify_long`, s
 
 ### Clone-finished emails {#clone-finished-emails}
 
-A clone expected to take more than 5 minutes (`VOICE_NOTIFY_MIN_SECONDS`, see [configuration](./configuration#clone-finished-emails)) can finish long after the user stopped watching. When a signed-in user's long clone completes or fails, the API emails them once (#120):
+A clone estimated over 5 minutes (`VOICE_NOTIFY_MIN_SECONDS`, see [configuration](./configuration#clone-finished-emails)) can finish long after the user stopped watching. At the current default estimate (110 seconds plus 0.45 seconds per character), that is about 420 Latin characters and up. When a signed-in user's long clone completes or fails, the API emails them at most once (#120):
 
 - whether the clone completed or failed;
 - a link to it on the [History page](./history), `<site>/#/history/<jobId>`, never a file link: the page signs a fresh download for the signed-in owner, so a forwarded email gives nobody else the audio;

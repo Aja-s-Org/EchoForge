@@ -9,12 +9,15 @@ The API keeps voice jobs behind the `JobStore` interface in `apps/backend-api/sr
 
 On AWS, jobs live in the DynamoDB `echoforge-voice-jobs` table, and browser-tab sessions live in `echoforge-web-sessions`; both table names can be overridden with `DYNAMODB_TABLE` and `DYNAMODB_WEB_SESSIONS_TABLE`. There is one record per job ID. The record is defined by [`docs/job-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-schema.json), which both the TypeScript tests and the Python worker validate against.
 
+The API's least-privilege jobs-table policy includes `dynamodb:ConditionCheckItem` for the signed-in account-disabled check and `dynamodb:BatchGetItem` for batched admin usage reports (#155). The worker role does not need either action.
+
 ## Lifecycle
 
 ```text
-queued → dispatched → running → transcribing / generating / uploading → completed | failed
+queued → dispatched → running → generating → uploading → completed | failed
 ```
 
+- Current Chatterbox jobs skip transcription. `transcribing` remains a valid status for older jobs only.
 - **queued:** the API accepted the clone and published it to the clone queue (SQS on AWS).
 - **dispatched:** the dispatcher started a worker (an ECS task on AWS) and took a concurrency slot with a lease.
 - **running:** the worker claimed the job.

@@ -25,13 +25,14 @@ The balance can go slightly over the allowance when a clone runs longer than est
 
 ### The estimate {#estimate}
 
-The estimate is taken from the exact `transcription` sent, untrimmed, at least 1 second:
+The API estimates a reservation from the exact `transcription` sent, untrimmed, with a minimum reservation of one second:
 
-`ceil(units × 0.094 / speed)` seconds
+`ceil(units × 0.094 / effectiveSpeed)` seconds
 
-- **Units.** Each character is 1 unit: Latin, Cyrillic, Greek, Arabic and other alphabets. CJK ideographs, kana, hangul and other syllabic scripts (Yi, Ethiopic, Cherokee, Canadian syllabics, and fullwidth forms) are 3 units each, so about 0.282 s per character. The rule comes from F5-TTS, the model before Chatterbox (#121), which sized its output by UTF-8 bytes, `reference audio length × text bytes ÷ reference text bytes ÷ speed`, and these characters are 3 bytes each. It is carried over unchanged. Against a reference read at the measured 0.094 s per Latin character, that's 0.282 s, which is more than natural Chinese, Japanese or Korean speech (about 0.15–0.25 s per character). A reference in the same language makes less audio.
-- **Speed.** Since #121 the API reserves as for `speed` 1.0 whatever is sent: Chatterbox has no speed setting, so `speed` is accepted and ignored. The web app never sends it.
-- **Very short scripts.** A text under 10 UTF-8 bytes is reserved as if read at 0.3 × speed, a rule carried over from F5-TTS.
+- **Current observed output.** The AWS Graviton Chatterbox measurement (#158) produced about **0.05 seconds of speech per Latin character**. The reservation formula still uses its inherited **0.094 seconds per unit** estimate, so it is conservative for typical Latin text. The completed clone is charged from its actual WAV duration; any unused reservation is returned.
+- **Units.** Latin, Cyrillic, Greek, Arabic and other alphabets count as 1 unit per character. CJK ideographs, kana, hangul and other syllabic characters (Yi, Ethiopic, Cherokee, Canadian syllabics and fullwidth forms) count as 3, or 0.282 reserved seconds per character. This weighting and the 0.094-second rate are historical estimates from the model used before Chatterbox; they remain in the reservation formula, not a claim about current speech duration.
+- **Speed.** Chatterbox has no speed setting, so the API accepts `speed` for compatibility but ignores it and reserves as if it were `1.0`. The web app doesn't send it; use `pacing` to change delivery.
+- **Very short scripts.** A text under 10 UTF-8 bytes uses an effective speed of `0.3` as a small-reservation safety margin, inherited from the earlier estimator.
 
 The web app uses a copy of the same function to show the cost of a script before it's sent, and a test keeps the two identical. The real length can still come out a little longer (a slow speaker in the sample, long pauses). That overrun is charged as described above.
 

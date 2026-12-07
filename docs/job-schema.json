@@ -54,6 +54,7 @@
       "maximum": 1
     },
     "status": {
+      "description": "transcribing is retained for legacy jobs; current Chatterbox jobs skip transcription.",
       "type": "string",
       "enum": [
         "queued",

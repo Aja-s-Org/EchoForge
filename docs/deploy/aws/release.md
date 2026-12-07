@@ -92,8 +92,8 @@ If the plan would destroy or replace resources, the run fails unless **allow_des
 Don't roll back to a release older than the one that added voice consent while jobs carrying `voiceConsent` or `voiceConsentExempt` are still queued or running. Older workers validate each job against a `job-schema.json` with `additionalProperties: false` that has neither field, so those jobs would fail. Wait for the queue to drain first.
 :::
 
-::: warning Rolling back past Chatterbox (#121)
-The same applies to the release that switched to Chatterbox. Its API writes `expressiveness` and `pacing` on every job, and the F5-TTS workers of older releases reject a job with fields their `job-schema.json` doesn't list. Rolling back past it fails every job it created that hasn't finished, including queued ones. Wait for the queue to drain first. Model files are not a problem: workers can read every prefix in the models bucket, and `models/v1` (F5-TTS) is kept.
+::: warning Rolling back to a pre-Chatterbox release (#121)
+The current API writes `expressiveness` and `pacing` on every job. Worker images from before the Chatterbox migration reject fields their `job-schema.json` does not list, so rolling back to one fails unfinished jobs created by the current API, including queued ones. Wait for the queue to drain first. Model files are not a problem: workers can read every prefix in the models bucket, and the legacy `models/v1` prefix is retained.
 :::
 
 ## New model files
