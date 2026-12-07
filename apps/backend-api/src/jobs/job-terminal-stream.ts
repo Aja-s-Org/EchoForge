@@ -104,32 +104,46 @@ export class JobTerminalStreamHandler {
   /**
    * Handle every finished job in the batch. Cleanup re-reads the job (the
    * stream image is only used for its key) and frees the slot if a worker's
-   * own write left one; the notifier re-reads it too. A record worth a retry
-   * (the job could not be read, a task could not be stopped, an email could
-   * not be sent for a transient reason) is reported by sequence number:
-   * Lambda then retries from it, so every record after it is processed again
-   * too. Cleanup is idempotent and the email claim on the job sends each
-   * email at most once, so that is harmless.
+   * own write left one; the notifier re-reads it too.
+   *
+   * Every record is handled, even after one that needs a retry, so a record
+   * stuck asking for one (an email that keeps failing, say) can never keep
+   * the failed jobs after it from being cleaned up before Lambda gives up on
+   * the batch. Only the lowest sequence number worth a retry (the job could
+   * not be read, a task could not be stopped, a slot could not be freed, an
+   * email could not be sent for a transient reason) is reported: Lambda
+   * retries from it, so every record after it is processed again too.
+   * Cleanup is idempotent (stopping a stopped task, deleting a deleted file
+   * and freeing a free slot do nothing) and the email claim on the job sends
+   * each email at most once, so that is harmless.
+   *
+   * Within a failed record, cleanup always runs first and on its own: its
+   * result asks for a retry whatever the email does, and an email problem
+   * (a retry or a throw) can neither skip nor undo it.
    */
   async handle(event: DynamoDbStreamEvent): Promise<StreamBatchResponse> {
+    let lowest: string | undefined;
     for (const record of event.Records) {
       const transition = terminalTransitionFrom(record);
       if (!transition) continue;
       const { jobId, status } = transition;
-      let retry = false;
-      if (status === 'failed') {
-        retry = (await this.cleanUp(jobId)).retry;
-      }
-      if (this.notifier) {
-        retry = (await this.notify(this.notifier, jobId, status)) || retry;
-      }
+      const cleanupRetry = status === 'failed' ? (await this.cleanUp(jobId)).retry : false;
+      const notifyRetry = this.notifier
+        ? await this.notify(this.notifier, jobId, status)
+        : false;
       const sequenceNumber = record.dynamodb?.SequenceNumber;
-      if (retry && sequenceNumber) {
-        this.logger.warn(`Handling job ${jobId} ${status} is incomplete; asking for a retry`);
-        return { batchItemFailures: [{ itemIdentifier: sequenceNumber }] };
+      if ((cleanupRetry || notifyRetry) && sequenceNumber) {
+        this.logger.warn(
+          `Handling job ${jobId} ${status} is incomplete (` +
+            [cleanupRetry ? 'cleanup' : '', notifyRetry ? 'email' : ''].filter(Boolean).join(', ') +
+            '); asking for a retry'
+        );
+        if (lowest === undefined || compareSequenceNumbers(sequenceNumber, lowest) < 0) {
+          lowest = sequenceNumber;
+        }
       }
     }
-    return { batchItemFailures: [] };
+    return { batchItemFailures: lowest === undefined ? [] : [{ itemIdentifier: lowest }] };
   }
 
   private async cleanUp(jobId: string): Promise<JobCleanupResult> {
@@ -153,6 +167,19 @@ export class JobTerminalStreamHandler {
       return true;
     }
   }
+}
+
+/**
+ * Orders DynamoDB Streams sequence numbers, which are decimal strings too
+ * long for a JavaScript number. Falls back to string order for anything else.
+ */
+export function compareSequenceNumbers(a: string, b: string): number {
+  if (/^\d+$/.test(a) && /^\d+$/.test(b)) {
+    const x = BigInt(a);
+    const y = BigInt(b);
+    return x < y ? -1 : x > y ? 1 : 0;
+  }
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function errorMessage(error: unknown): string {

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   DynamoDbStreamRecord,
   JobTerminalStreamHandler,
+  compareSequenceNumbers,
   failedJobIdFrom,
   isDynamoDbStreamEvent,
   terminalTransitionFrom,
@@ -70,26 +71,36 @@ describe('jobs table stream (#132)', () => {
     ]);
   });
 
-  it('reports the first record worth a retry and stops there', async () => {
+  it('handles every record and reports only the lowest one worth a retry', async () => {
     const cleanup = {
       afterFailure: vi
         .fn()
         .mockResolvedValueOnce({ retry: false })
         .mockResolvedValueOnce({ retry: true })
-        .mockResolvedValue({ retry: false }),
+        .mockResolvedValueOnce({ retry: false })
+        .mockResolvedValueOnce({ retry: true }),
     };
     const handler = new JobTerminalStreamHandler(cleanup);
 
     const response = await handler.handle({
       Records: [
-        record('running', 'failed', {}, 'a'.repeat(32), '1'),
-        record('running', 'failed', {}, 'b'.repeat(32), '2'),
-        record('running', 'failed', {}, 'c'.repeat(32), '3'),
+        record('running', 'failed', {}, 'a'.repeat(32), '9000000000000000000001'),
+        record('running', 'failed', {}, 'b'.repeat(32), '9000000000000000000002'),
+        record('running', 'failed', {}, 'c'.repeat(32), '9000000000000000000003'),
+        record('running', 'failed', {}, 'd'.repeat(32), '9000000000000000000004'),
       ],
     });
 
-    expect(response).toEqual({ batchItemFailures: [{ itemIdentifier: '2' }] });
-    expect(cleanup.afterFailure).toHaveBeenCalledTimes(2);
+    expect(response).toEqual({
+      batchItemFailures: [{ itemIdentifier: '9000000000000000000002' }],
+    });
+    expect(cleanup.afterFailure).toHaveBeenCalledTimes(4);
+  });
+
+  it('orders sequence numbers as numbers, not text', () => {
+    expect(compareSequenceNumbers('900', '1000')).toBe(-1);
+    expect(compareSequenceNumbers('49668000000000000000000000002', '49668000000000000000000000001')).toBe(1);
+    expect(compareSequenceNumbers('7', '7')).toBe(0);
   });
 
   it('treats a throw as worth a retry', async () => {
@@ -186,5 +197,52 @@ describe('jobs table stream: finished clones (#120)', () => {
     });
     expect(response).toEqual({ batchItemFailures: [{ itemIdentifier: '4' }] });
     expect(notifier.notify).toHaveBeenCalledWith(JOB);
+  });
+
+  it('still cleans up the failed jobs after a completed one whose email needs a retry', async () => {
+    const cleanup = { afterFailure: vi.fn().mockResolvedValue({ retry: false }) };
+    const done = 'b'.repeat(32);
+    const failedLater = 'c'.repeat(32);
+    const notifier = {
+      notify: vi.fn(async (id: string) => ({ retry: id === done })),
+    };
+
+    const response = await new JobTerminalStreamHandler(cleanup, notifier).handle({
+      Records: [
+        record('uploading', 'completed', {}, done, '11'),
+        record('running', 'failed', {}, JOB, '12'),
+        record('generating', 'failed', {}, failedLater, '13'),
+      ],
+    });
+
+    // Only the completed record is reported; Lambda retries from it, and the
+    // later records' cleanup is repeated, harmlessly.
+    expect(response).toEqual({ batchItemFailures: [{ itemIdentifier: '11' }] });
+    expect(cleanup.afterFailure.mock.calls).toEqual([
+      [JOB, { freeSlot: true }],
+      [failedLater, { freeSlot: true }],
+    ]);
+    expect(notifier.notify.mock.calls.map(([id]) => id)).toEqual([done, JOB, failedLater]);
+  });
+
+  it('runs cleanup before the email in a failed record, and a throwing email cannot hide its retry', async () => {
+    const calls: string[] = [];
+    const cleanup = {
+      afterFailure: vi.fn(async () => {
+        calls.push('cleanup');
+        return { retry: true };
+      }),
+    };
+    const notifier = {
+      notify: vi.fn(async () => {
+        calls.push('notify');
+        throw new Error('boom');
+      }),
+    };
+    const response = await new JobTerminalStreamHandler(cleanup, notifier).handle({
+      Records: [record('running', 'failed', {}, JOB, '21')],
+    });
+    expect(calls).toEqual(['cleanup', 'notify']);
+    expect(response).toEqual({ batchItemFailures: [{ itemIdentifier: '21' }] });
   });
 });
