@@ -24,7 +24,8 @@ Port 4200 is the origin the samples bucket's CORS rule allows by default (`cors_
 - **Progress (#132).** Every clone, split or not, shows one bar from the API's `progress` (0 to 100), plain stages (Queued → Starting → Generating n% → Saving → Ready, or Failed) and "about N min left", worked out from the estimate and the progress so it never counts down to zero and stays there. The app never mentions parts, chunks or joining; the API doesn't send them to a web session. A failed clone shows a short friendly message and **Try again**, with no download; its credits are refunded. See [When a part fails](/performance/#when-a-part-fails) for how quickly a broken clone turns **Failed**.
 - **Play and download** each ask for a fresh signed link, since links expire: play uses `GET /voice/results/:id/playback`, download `GET /voice/results/:id`. An anonymous visitor's clones are listen-only: a **Sign up to download** link replaces the WAV button.
 - **Credits.** Above the start button, the form shows the minutes of audio left (from `GET /voice/credits`, once the tab has a session), when they reset, and roughly how much the typed script will use. After logging in, the app claims the tab's clones for the account and re-reads statuses and the balance. See [Credits](/api/credits).
-- **Routing** is hash-based (`#/jobs/<id>`), so the host needs no rewrite rules for pages.
+- **Settings and emails (#120).** A logged-in user's settings page has **Email me when long clones finish**, ticked by default, saved straight away with `PATCH /account/profile` (`notifyLongClones`). The [clone-finished email](/api/accounts#clone-finished-emails) links to `#/history/<id>`, which highlights that clone; a logged-out visitor logs in first and comes back to it (sessionStorage, `echoforge.returnTo`).
+- **Routing** is hash-based (`#/jobs/<id>`, `#/history/<id>`), so the host needs no rewrite rules for pages.
 
 ## Not done yet
 
