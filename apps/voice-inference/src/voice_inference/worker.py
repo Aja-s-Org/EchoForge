@@ -24,7 +24,13 @@ import numpy as np
 from .assemble import join_wavs, read_wav, wav_bytes
 from .config import Settings
 from .deadline import Deadline, TerminalGuard, timeout_error
-from .engine import CloneRequest, Engine, F5Engine, transcript_for_reference
+from .engine import (
+    DEFAULT_CFG_WEIGHT,
+    DEFAULT_EXAGGERATION,
+    ChatterboxEngine,
+    CloneRequest,
+    Engine,
+)
 from .events import EventEmitter, JobEvent, JobEventPublisher, create_event_publisher
 from .gpu_client import GpuClient, GpuSettings
 from .heartbeat import Heartbeat
@@ -53,7 +59,7 @@ def _set_stage(emitter: EventEmitter, status: str) -> None:
 
 
 class ProgressReporter:
-    """Throttled F5-TTS progress callback for a single generation."""
+    """Throttled progress callback for one clone, counted in text pieces."""
 
     def __init__(
         self,
@@ -237,6 +243,8 @@ def _run_on_gpu(
             "sampleTranscript": str(current.get("sampleTranscript") or ""),
             "language": current.get("language"),
             "speed": float(current.get("speed") or 1.0),
+            "expressiveness": _job_number(current, "expressiveness", DEFAULT_EXAGGERATION),
+            "pacing": _job_number(current, "pacing", DEFAULT_CFG_WEIGHT),
             "outputObject": output_file,
         },
         time_left,
@@ -312,7 +320,7 @@ def prepare_engine(
     if settings.model_bucket:
         count = sync(settings.model_bucket, settings.model_dir)
         logger.info("Synced %d model files from %s", count, settings.model_bucket)
-    engine = F5Engine(settings)
+    engine = ChatterboxEngine(settings)
     engine.load()
     return engine
 
@@ -390,11 +398,7 @@ def _execute_claimed_job(
             if not 0 <= part < len(part_texts):
                 raise ValueError(f"Job has no text for part {part}")
             text = str(part_texts[part])
-        secrets = [
-            str(current.get("transcription") or ""),
-            str(current.get("sampleTranscript") or ""),
-            text,
-        ]
+        secrets = [str(current.get("transcription") or ""), text]
         _set_stage(emitter, "running")
 
         if current.get("backend") == "gpu" and os.environ.get("CLOUD_PROVIDER") != "aws":
@@ -424,22 +428,6 @@ def _execute_claimed_job(
                 raise ValueError("Voice sample exceeds the configured limit")
             sample_path.write_bytes(sample_bytes)
 
-            supplied_transcript = transcript_for_reference(
-                sample_path,
-                str(current.get("sampleTranscript") or ""),
-            )
-            if not supplied_transcript:
-                _set_stage(emitter, "transcribing")
-            # F5-TTS clips the reference to ~12 s; prepare the clip and its
-            # transcript together so their lengths still match at inference.
-            reference_path, reference_text = engine.prepare_reference(
-                sample_path,
-                supplied_transcript,
-                current.get("language"),
-            )
-            if reference_text:
-                secrets.append(reference_text)
-
             progress = ProgressReporter(emitter, progress_interval_seconds)
 
             def on_chunk(current_chunk: int, total_chunks: int) -> None:
@@ -449,10 +437,11 @@ def _execute_claimed_job(
 
             result = engine.clone(
                 CloneRequest(
-                    sample_path=reference_path,
+                    sample_path=sample_path,
                     text=text,
-                    sample_transcript=reference_text,
-                    speed=float(current.get("speed") or 1.0),
+                    language=str(current.get("language") or "en"),
+                    exaggeration=_job_number(current, "expressiveness", DEFAULT_EXAGGERATION),
+                    cfg_weight=_job_number(current, "pacing", DEFAULT_CFG_WEIGHT),
                     progress=on_chunk,
                 )
             )
@@ -537,6 +526,12 @@ def _execute_claimed_job(
         emitter.close()
 
     return exit_code
+
+
+def _job_number(job: Mapping[str, Any], key: str, default: float) -> float:
+    """A slider value from the job (#121), or its default for older jobs."""
+    value = job.get(key)
+    return default if value is None else float(value)
 
 
 def _utc_now_iso() -> str:

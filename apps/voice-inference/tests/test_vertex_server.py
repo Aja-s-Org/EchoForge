@@ -75,9 +75,20 @@ def test_clone_writes_the_wav_to_the_output_object(settings, engine: FakeEngine)
     assert key == "voice_results/out.wav"
     assert content_type == "audio/wav"
     assert sf.info(io.BytesIO(data)).samplerate == 24000
-    # The supplied transcript was kept for a short sample.
-    assert engine.references[0][1] == "Hi."
-    assert engine.requests[0].text == "secret request words"
+    request = engine.requests[0]
+    assert request.text == "secret request words"
+    assert (request.language, request.exaggeration, request.cfg_weight) == ("en", 0.5, 0.5)
+
+
+def test_clone_passes_the_language_and_sliders(settings, engine: FakeEngine):
+    with make_client(settings, engine) as client:
+        response = client.post(
+            "/v1/predict",
+            json={"instances": [clone_instance(language="zh", expressiveness=0.8, pacing=0)]},
+        )
+    assert response.status_code == 200
+    request = engine.requests[0]
+    assert (request.language, request.exaggeration, request.cfg_weight) == ("zh", 0.8, 0)
 
 
 def test_a_second_clone_while_one_runs_gets_429(settings, engine: FakeEngine):
@@ -113,11 +124,17 @@ def test_bad_input_is_400_and_engine_errors_do_not_echo_text(settings, engine: F
     with make_client(settings, engine) as client:
         missing = client.post("/v1/predict", json={"instances": [clone_instance(text="")]})
         too_fast = client.post("/v1/predict", json={"instances": [clone_instance(speed=3)]})
+        too_dramatic = client.post(
+            "/v1/predict", json={"instances": [clone_instance(expressiveness=3)]}
+        )
+        unsupported = client.post("/v1/predict", json={"instances": [clone_instance(language="xx")]})
         not_one = client.post("/v1/predict", json={"instances": []})
         failed = client.post("/v1/predict", json={"instances": [clone_instance()]})
 
     assert missing.status_code == 400
     assert too_fast.status_code == 400
+    assert too_dramatic.status_code == 400
+    assert unsupported.status_code == 400
     assert not_one.status_code == 400
     assert failed.status_code == 500
     assert "secret" not in failed.text

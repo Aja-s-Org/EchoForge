@@ -51,7 +51,7 @@ steps:
       - _IMAGE_TAG=$_IMAGE_TAG
       - TAG_NAME=$TAG_NAME
 
-  # Compile the API, the web app (#59) and the pinned f5-tts wheel that the voice-inference image
+  # Compile the API, the web app (#59) and the pinned chatterbox wheel that the voice-inference image
   # installs. node:24 (Debian) has Python 3; pip builds the pure-Python wheel.
   - id: build-dist
     name: node:24-bookworm
@@ -62,7 +62,7 @@ steps:
       apt-get update -qq && apt-get install -y -qq --no-install-recommends python3-pip >/dev/null
       npm ci --no-audit --no-fund
       PYTHON=python3 npx nx run-many -t build -p backend-api web --skip-nx-cache
-      PYTHON=python3 npx nx run voice-inference:build-f5-tts --skip-nx-cache
+      PYTHON=python3 npx nx run voice-inference:build-chatterbox --skip-nx-cache
     env:
       - HUSKY=0
       - PIP_BREAK_SYSTEM_PACKAGES=1

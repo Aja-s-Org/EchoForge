@@ -277,6 +277,24 @@ describe('IMAGES', () => {
     assert.ok(!gpu.includes('apps/voice-inference/Dockerfile'));
   });
 
+  it('builds the Chatterbox wheel the worker Dockerfiles mount, from hashed pins', () => {
+    for (const image of ['voice-inference', 'voice-inference-gpu']) {
+      const config = IMAGES[image];
+      assert.match(config.build, /nx run voice-inference:build-chatterbox /);
+      const dockerfile = readFileSync(join(root, config.dockerfile), 'utf8');
+      assert.match(dockerfile, /source=dist\/third_party\/chatterbox\/wheel,/);
+      const paths = imageInputs(image, config, root).files.map((f) => f.path);
+      for (const path of [
+        'apps/voice-inference/chatterbox.json',
+        'apps/voice-inference/scripts/chatterbox.mjs',
+        'apps/voice-inference/project.json',
+        'apps/voice-inference/requirements.txt',
+      ]) {
+        assert.ok(paths.includes(path), );
+      }
+    }
+  });
+
   it('includes the backend-api workspace package and lockfile', () => {
     const api = imageInputs(
       'backend-api',

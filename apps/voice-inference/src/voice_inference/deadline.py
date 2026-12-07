@@ -6,7 +6,7 @@ about three minutes later. Terraform passes ``VOICE_JOB_DEADLINE_SECONDS``, a
 few minutes under the timeout; when it passes, the worker reports a timeout
 failure itself and exits.
 
-F5-TTS generation cannot be interrupted from Python, so the deadline runs on a
+Model generation cannot be interrupted from Python, so the deadline runs on a
 timer thread. ``TerminalGuard`` makes sure only one of the worker and the
 timer publishes the job's terminal event.
 """

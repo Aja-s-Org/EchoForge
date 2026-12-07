@@ -1,8 +1,9 @@
 """Join the parts of a split clone (#52) into one recording.
 
-Parts end at sentence boundaries, where F5-TTS already joins its own batches
-with a short linear crossfade; the same crossfade is used here so the joins
-between parts sound like the joins inside a part.
+Parts end at sentence boundaries. The engine generates each part in pieces
+that also end at sentence boundaries (chunking.py) and joins them with this
+same short linear crossfade, so the joins between parts sound like the joins
+inside a part.
 """
 
 from __future__ import annotations

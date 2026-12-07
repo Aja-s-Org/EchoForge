@@ -20,9 +20,11 @@ to wait for scale-up without sending the text), or a clone:
       "jobId": "...",
       "sampleObject": "voice_samples/...",   key in the samples bucket
       "text": "...",
-      "sampleTranscript": "...",             optional
+      "sampleTranscript": "...",             optional, ignored (#121)
       "language": "en",                      optional
-      "speed": 1.0,                          optional
+      "speed": 1.0,                          optional, ignored (#121)
+      "expressiveness": 0.5,                 optional
+      "pacing": 0.5,                         optional
       "outputObject": "voice_results/....wav"
     }
 
@@ -52,7 +54,14 @@ from fastapi.responses import JSONResponse
 
 from .app import ModelState, _load_models
 from .config import Settings
-from .engine import CloneRequest, Engine, F5Engine, transcript_for_reference
+from .engine import (
+    DEFAULT_CFG_WEIGHT,
+    DEFAULT_EXAGGERATION,
+    ChatterboxEngine,
+    CloneRequest,
+    Engine,
+    check_clone_settings,
+)
 from .model_store import sync_from_gcs
 from .sample_store import GcsSampleStorage, SampleStorage
 
@@ -64,6 +73,11 @@ MAX_SPEED = 2.0
 
 class CloneInputError(ValueError):
     """The instance is malformed; answered with 400 so the worker doesn't retry."""
+
+
+def _number(instance: dict[str, Any], key: str, default: float) -> float:
+    value = instance.get(key)
+    return default if value is None else float(value)
 
 
 def _clone_instance(
@@ -85,6 +99,13 @@ def _clone_instance(
         raise CloneInputError("speed must be a number") from None
     if not MIN_SPEED <= speed <= MAX_SPEED:
         raise CloneInputError(f"speed must be between {MIN_SPEED} and {MAX_SPEED}")
+    language = str(instance.get("language") or "en").strip().lower()
+    try:
+        exaggeration = _number(instance, "expressiveness", DEFAULT_EXAGGERATION)
+        cfg_weight = _number(instance, "pacing", DEFAULT_CFG_WEIGHT)
+        check_clone_settings(language, exaggeration, cfg_weight)
+    except (TypeError, ValueError) as error:
+        raise CloneInputError(str(error)) from None
 
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="voice-gpu-") as work_dir:
@@ -95,19 +116,14 @@ def _clone_instance(
         sample_path = Path(work_dir) / f"sample{suffix}"
         sample_path.write_bytes(sample_bytes)
 
-        supplied = transcript_for_reference(
-            sample_path, str(instance.get("sampleTranscript") or "")
-        )
-        reference_path, reference_text = engine.prepare_reference(
-            sample_path, supplied, instance.get("language") or None
-        )
         prepared = time.monotonic()
         result = engine.clone(
             CloneRequest(
-                sample_path=reference_path,
+                sample_path=sample_path,
                 text=text,
-                sample_transcript=reference_text,
-                speed=speed,
+                language=language,
+                exaggeration=exaggeration,
+                cfg_weight=cfg_weight,
             )
         )
     generated = time.monotonic()
@@ -121,7 +137,7 @@ def _clone_instance(
         "outputFile": output_key,
         "sampleRate": result.sample_rate,
         "audioSeconds": round(len(result.audio) / result.sample_rate, 2),
-        "transcribed": not supplied,
+        "transcribed": False,
         "prepareSeconds": round(prepared - started, 2),
         "generateSeconds": round(generated - prepared, 2),
         "uploadSeconds": round(finished - generated, 2),
@@ -138,7 +154,7 @@ def create_vertex_app(
 ) -> FastAPI:
     env = dict(os.environ) if env is None else env
     settings = settings or Settings.from_env(env)
-    engine = engine or F5Engine(settings)
+    engine = engine or ChatterboxEngine(settings)
     samples = samples or GcsSampleStorage(env.get("ECHOFORGE_SAMPLES_BUCKET", ""))
     state = ModelState()
     busy = threading.Lock()

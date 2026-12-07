@@ -1,38 +1,51 @@
 # syntax=docker/dockerfile:1
-# CUDA image for the Vertex AI endpoint (#52) and ECS GPU tasks (#73). It keeps
-# the Vertex server as the default command; the ECS GPU task definition
-# overrides it with `python -m voice_inference.worker` to run a local clone.
-# Build it with apps/voice-inference/scripts/build-gpu-image.sh: the CUDA wheels
-# make the image several GB, too much to push over a slow upstream.
+# CUDA image for ECS GPU tasks (#73) and the shelved Vertex AI endpoint (#52).
+# It keeps the Vertex server as the default command; the ECS GPU task
+# definition overrides it with `python -m voice_inference.worker` to run a
+# local clone. Build it from the repository root after
+# `nx run voice-inference:build-chatterbox`.
 
 FROM docker.io/python:3.12-slim-bookworm
 
-# FFmpeg is used by pydub and torchcodec to decode samples; libsndfile by soundfile.
+# FFmpeg lets librosa decode MP3 and other compressed samples; libsndfile is
+# used by soundfile.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ffmpeg libsndfile1 \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# PyTorch from the CUDA 12.6 index. PyPI's default torch wheels (2.15) are built
-# for CUDA 13.2, which the Vertex AI L4 driver doesn't support: the #52 smoke
-# test saw torch.cuda.is_available() == False with them. CUDA 12.x wheels run
-# on any CUDA 12 driver. The installed versions are then pinned as constraints,
-# so f5-tts's dependencies can't pull the CUDA 13 build back in from PyPI.
+# PyTorch 2.6.0 (the version Chatterbox pins) from the CUDA 12.6 index. PyPI's
+# default torch wheels have moved to CUDA 13, which the GPU drivers don't
+# support: the #52 smoke test saw torch.cuda.is_available() == False with
+# them. CUDA 12.x wheels run on any CUDA 12 driver. The installed versions are
+# then pinned as constraints, so no dependency can pull a CUDA 13 build back
+# in from PyPI. Chatterbox's wheel goes in with --no-deps (requirements.txt
+# lists its dependencies, without gradio and the GPL-3.0 pykakasi).
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cu126
 COPY apps/voice-inference/requirements.txt ./
-RUN --mount=type=bind,source=dist/third_party/f5-tts/wheel,target=/tmp/f5-tts-wheel \
-  pip install --no-cache-dir --index-url "$TORCH_INDEX" torch torchaudio torchcodec \
-  && pip freeze | grep -E '^(torch|torchaudio|torchcodec)==' > /tmp/torch-constraints.txt \
+RUN --mount=type=bind,source=dist/third_party/chatterbox/wheel,target=/tmp/chatterbox-wheel \
+  pip install --no-cache-dir --index-url "$TORCH_INDEX" torch==2.6.0 torchaudio==2.6.0 \
+  && pip freeze | grep -E '^(torch|torchaudio)==' > /tmp/torch-constraints.txt \
   && cat /tmp/torch-constraints.txt \
-  && pip install --no-cache-dir -c /tmp/torch-constraints.txt -r requirements.txt /tmp/f5-tts-wheel/*.whl \
+  && pip install --no-cache-dir -c /tmp/torch-constraints.txt -r requirements.txt \
+  && pip install --no-cache-dir --no-deps /tmp/chatterbox-wheel/*.whl \
+  && python -c "import importlib.util as u; assert not any(u.find_spec(m) for m in ('pykakasi', 'gradio'))" \
+  && python -c "import perth; assert perth.PerthImplicitWatermarker is not None, 'Perth did not load'" \
   && python -c "import torch; assert torch.version.cuda.startswith('12.'), torch.version.cuda; print('torch', torch.__version__)"
+
+# Chinese text is segmented with pkuseg, which downloads its model on first
+# use. Fetch it now (spacy-pkuseg checks its hash), so tasks start offline.
+ENV PKUSEG_HOME=/opt/pkuseg
+RUN python -c "import spacy_pkuseg; spacy_pkuseg.pkuseg()" \
+  && chmod -R a+rX "$PKUSEG_HOME"
 
 COPY apps/voice-inference/src ./src
 # Only the shared schemas, so a docs change keeps the image (scripts/image-inputs.mjs).
 COPY docs/job-schema.json docs/job-event-schema.json ./docs/
 
-# Models are copied from MODEL_BUCKET into MODEL_DIR at startup, as on the job.
+# Models are copied from MODEL_BUCKET into MODEL_DIR at startup, as on the CPU
+# task. TQDM_DISABLE keeps Chatterbox's per-token progress bars out of the logs.
 RUN useradd --system --uid 10001 --create-home app \
   && mkdir -p /models \
   && chown app /models
@@ -41,6 +54,7 @@ ENV PYTHONPATH=/app/src \
   MODEL_DIR=/models \
   HF_HUB_OFFLINE=1 \
   TRANSFORMERS_OFFLINE=1 \
+  TQDM_DISABLE=1 \
   VOICE_DEVICE=cuda
 USER app
 

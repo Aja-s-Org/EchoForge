@@ -1,10 +1,13 @@
 # Runtime dependencies of the voice inference service.
-# f5-tts itself (and PyTorch) is installed from the wheel built by
-# `nx run voice-inference:build-f5-tts` (pinned in f5-tts.json); see the Dockerfile.
+# PyTorch (torch and torchaudio 2.6.0, the versions Chatterbox pins) comes from
+# the PyTorch index in each Dockerfile. Chatterbox itself is installed with
+# --no-deps from the wheel built by `nx run voice-inference:build-chatterbox`
+# (pinned in chatterbox.json); see the Dockerfiles.
 fastapi>=0.115,<1
 uvicorn>=0.30,<1
 python-multipart>=0.0.9
-numpy>=1.26
+# Chatterbox needs numpy 1.x on Python < 3.13.
+numpy>=1.26,<2
 soundfile>=0.12
 jsonschema>=4.21,<5
 google-cloud-storage>=2.18,<4
@@ -13,4 +16,21 @@ boto3>=1.35,<2
 google-cloud-firestore>=2.20,<4
 google-cloud-pubsub>=2.21,<3
 
-boto3>=1.35,<2
+# Chatterbox's own dependencies (its pyproject.toml at the pinned commit), less
+# gradio (its demo UI) and pykakasi (GPL-3.0, used only for Japanese, which
+# the API doesn't offer). Pinned exactly: Chatterbox is no longer maintained,
+# so nothing upstream will adapt it to newer releases.
+librosa==0.11.0
+s3tokenizer==0.3.0
+transformers==5.2.0
+diffusers==0.29.0
+conformer==0.3.2
+safetensors==0.5.3
+spacy-pkuseg==1.0.2
+pyloudnorm==0.1.1
+omegaconf==2.3.0
+# The Perth watermarker (MIT). Chatterbox asks for its git master branch;
+# this is the same code's PyPI release.
+resemble-perth==1.0.1
+# Perth imports pkg_resources, which newer setuptools releases (84 at least) drop.
+setuptools==80.9.0

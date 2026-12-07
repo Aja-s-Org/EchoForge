@@ -1,19 +1,27 @@
 #!/usr/bin/env node
 /**
- * Fetch and build the pinned F5-TTS release.
+ * Fetch and build the pinned Chatterbox release (#121).
  *
- *   node scripts/f5-tts.mjs fetch    Download the pinned source archive from GitHub
- *   node scripts/f5-tts.mjs wheel    Build a wheel from it (runs fetch first)
- *   node scripts/f5-tts.mjs install  Build the wheel and pip-install it locally
+ *   node scripts/chatterbox.mjs fetch    Download the pinned source archive from GitHub
+ *   node scripts/chatterbox.mjs wheel    Build a wheel from it (runs fetch first)
+ *   node scripts/chatterbox.mjs install  Build the wheel and pip-install it locally, without
+ *                                        dependencies (requirements.txt lists them)
  *
- * The version is pinned in ../f5-tts.json by tag and commit SHA. The archive is
- * downloaded by commit SHA, so the content cannot change under a moved tag. If
- * "sha256" is set in f5-tts.json the download is verified against it; otherwise
+ * The source is pinned in ../chatterbox.json by commit SHA and the archive's
+ * sha256. Chatterbox's Multilingual V3 model arrived after its last PyPI
+ * release (chatterbox-tts 0.1.7), so the wheel is built from the commit; it
+ * keeps the 0.1.7 version number. The project is retired and unmaintained,
+ * so the pin never moves on its own. If "sha256" is unset in chatterbox.json
  * the computed hash is printed so it can be pinned.
  *
+ * The Dockerfiles install the wheel with --no-deps: its own dependency list
+ * pulls in gradio (the demo UI) and pykakasi (GPL-3.0), which the service
+ * doesn't use, and pins resemble-perth to a git branch. requirements.txt
+ * lists the dependencies the service needs instead.
+ *
  * Output (under dist/, so it is git-ignored and outside every Nx project root):
- *   dist/third_party/f5-tts/src    extracted source
- *   dist/third_party/f5-tts/wheel  built wheel
+ *   dist/third_party/chatterbox/src    extracted source
+ *   dist/third_party/chatterbox/wheel  built wheel
  *
  * Set PYTHON to choose the interpreter (defaults to python3, then python).
  */
@@ -25,18 +33,18 @@ import { fileURLToPath } from 'node:url';
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const workspaceRoot = resolve(packageRoot, '..', '..');
-const outRoot = join(workspaceRoot, 'dist', 'third_party', 'f5-tts');
+const outRoot = join(workspaceRoot, 'dist', 'third_party', 'chatterbox');
 const srcDir = join(outRoot, 'src');
 const wheelDir = join(outRoot, 'wheel');
-const markerFile = join(srcDir, '.f5-tts-commit');
+const markerFile = join(srcDir, '.chatterbox-commit');
 
-const pin = JSON.parse(readFileSync(join(packageRoot, 'f5-tts.json'), 'utf8'));
+const pin = JSON.parse(readFileSync(join(packageRoot, 'chatterbox.json'), 'utf8'));
 if (!/^[\w.-]+\/[\w.-]+$/.test(pin.repository) || !/^[0-9a-f]{40}$/.test(pin.commit)) {
-  fail('f5-tts.json needs "repository" as owner/name and "commit" as a full 40-character SHA');
+  fail('chatterbox.json needs "repository" as owner/name and "commit" as a full 40-character SHA');
 }
 
 function fail(message) {
-  console.error(`f5-tts: ${message}`);
+  console.error(`chatterbox: ${message}`);
   process.exit(1);
 }
 
@@ -57,12 +65,12 @@ function findPython() {
 
 async function fetchSource() {
   if (existsSync(markerFile) && readFileSync(markerFile, 'utf8').trim() === pin.commit) {
-    console.log(`f5-tts: ${pin.version} (${pin.commit.slice(0, 7)}) already fetched`);
+    console.log(`chatterbox: ${pin.version} (${pin.commit.slice(0, 7)}) already fetched`);
     return;
   }
 
   const url = `https://github.com/${pin.repository}/archive/${pin.commit}.tar.gz`;
-  console.log(`f5-tts: downloading ${pin.version} from ${url}`);
+  console.log(`chatterbox: downloading ${pin.commit.slice(0, 7)} from ${url}`);
   const response = await fetch(url);
   if (!response.ok) fail(`download failed: HTTP ${response.status}`);
   const archive = Buffer.from(await response.arrayBuffer());
@@ -71,7 +79,7 @@ async function fetchSource() {
   if (pin.sha256) {
     if (sha256 !== pin.sha256) fail(`sha256 mismatch: expected ${pin.sha256}, got ${sha256}`);
   } else {
-    console.warn(`f5-tts: no sha256 pinned in f5-tts.json; this archive is ${sha256}`);
+    console.warn(`chatterbox: no sha256 pinned in chatterbox.json; this archive is ${sha256}`);
   }
 
   // Extract next to the destination so the final rename stays on one filesystem.
@@ -92,38 +100,52 @@ async function fetchSource() {
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
-  console.log(`f5-tts: source ready in ${srcDir}`);
+  console.log(`chatterbox: source ready in ${srcDir}`);
 }
 
-/** Files the service needs from the wheel; checked after every build. */
-const REQUIRED_WHEEL_FILES = ['f5_tts/api.py', 'f5_tts/configs/F5TTS_v1_Base.yaml'];
+/**
+ * Files the service needs from the wheel; checked after every build. Several
+ * of Chatterbox's subpackages have no __init__.py, so a packaging change that
+ * drops namespace packages would leave them out without an error.
+ */
+const REQUIRED_WHEEL_FILES = [
+  'chatterbox/mtl_tts.py',
+  'chatterbox/models/t3/modules/t3_config.py',
+  'chatterbox/models/t3/inference/t3_hf_backend.py',
+  'chatterbox/models/s3gen/utils/mel.py',
+  'chatterbox/models/s3gen/matcha/flow_matching.py',
+  'chatterbox/models/tokenizers/tokenizer.py',
+];
 
 function buildWheel(python) {
   rmSync(wheelDir, { recursive: true, force: true });
   mkdirSync(wheelDir, { recursive: true });
-  // F5-TTS relies on setuptools-scm to pick the package data files (model
-  // configs, example audio) from git, and the archive has no .git, so list them
-  // in a MANIFEST.in instead. Without it the wheel only contains .py files.
-  writeFileSync(
-    join(srcDir, 'MANIFEST.in'),
-    'graft src/f5_tts\nglobal-exclude __pycache__ *.py[cod]\n',
-  );
-  // Likewise tell setuptools-scm the version explicitly.
-  const env = { ...process.env, SETUPTOOLS_SCM_PRETEND_VERSION: pin.version };
-  run(python, ['-m', 'pip', 'wheel', '--no-deps', '--wheel-dir', wheelDir, srcDir], { env });
+  if (readPyprojectVersion() !== pin.version) {
+    fail(`the source's pyproject.toml is not version ${pin.version}; update chatterbox.json`);
+  }
+  run(python, ['-m', 'pip', 'wheel', '--no-deps', '--wheel-dir', wheelDir, srcDir]);
   const wheel = readdirSync(wheelDir).find((name) => name.endsWith('.whl'));
   if (!wheel) fail(`no wheel produced in ${wheelDir}`);
   const wheelPath = join(wheelDir, wheel);
   checkWheel(python, wheelPath);
-  console.log(`f5-tts: built ${wheelPath}`);
+  console.log(`chatterbox: built ${wheelPath}`);
   return wheelPath;
 }
 
+function readPyprojectVersion() {
+  const pyproject = readFileSync(join(srcDir, 'pyproject.toml'), 'utf8');
+  return /^version\s*=\s*"([^"]+)"/m.exec(pyproject)?.[1];
+}
+
 function checkWheel(python, wheelPath) {
+  // The MIT notice has to travel with the code (#121): the wheel's dist-info
+  // carries LICENSE, wherever the setuptools version puts it.
   const script = [
     'import sys, zipfile',
     'names = set(zipfile.ZipFile(sys.argv[1]).namelist())',
     'missing = [name for name in sys.argv[2:] if name not in names]',
+    'if not any(n.split("/")[0].endswith(".dist-info") and n.endswith("LICENSE") for n in names):',
+    '    missing.append("<dist-info>/LICENSE")',
     'print("\\n".join(missing))',
     'sys.exit(1 if missing else 0)',
   ].join('\n');
@@ -143,7 +165,7 @@ if (command === 'fetch') {
 } else if (command === 'install') {
   const python = findPython();
   await fetchSource();
-  run(python, ['-m', 'pip', 'install', buildWheel(python)]);
+  run(python, ['-m', 'pip', 'install', '--no-deps', buildWheel(python)]);
 } else {
-  fail('usage: node scripts/f5-tts.mjs <fetch|wheel|install>');
+  fail('usage: node scripts/chatterbox.mjs <fetch|wheel|install>');
 }

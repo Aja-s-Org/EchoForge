@@ -83,16 +83,56 @@ def test_build_downloads_pinned_revisions_and_copies_real_files(tmp_path):
 
 
 def test_layout_matches_what_the_service_loads(tmp_path):
-    """The staged F5-TTS and Vocos paths must be the service's default paths."""
-    files, _ = plan(json.loads(DEFAULT_MODELS_FILE.read_text()))
+    """The staged Chatterbox files must be where the engine loads them from."""
+    from voice_inference.engine import MODEL_FILES
+
+    config = json.loads(DEFAULT_MODELS_FILE.read_text())
+    files, extras = plan(config)
     targets = {f.target for f in files}
     settings = Settings.from_env({"MODEL_DIR": "/models"})
-    for path in (settings.ckpt_file, settings.vocab_file):
-        assert str(path.relative_to("/models")) in targets
-    vocoder = str(settings.vocoder_dir.relative_to("/models"))
-    assert {f"{vocoder}/config.yaml", f"{vocoder}/pytorch_model.bin"} <= targets
-    hf_home = str(settings.hf_home.relative_to("/models"))
-    assert any(t.startswith(f"{hf_home}/hub/models--openai--whisper-large-v3-turbo/snapshots/") for t in targets)
+    model_dir = settings.chatterbox_dir.relative_to("/models").as_posix()
+    for name in MODEL_FILES:
+        assert f"{model_dir}/{name}" in targets
+    # Cangjie5_TC.json is looked up with hf_hub_download(cache_dir=<model dir>).
+    [revision] = {model["revision"] for model in config["models"]}
+    cache = f"{model_dir}/models--ResembleAI--chatterbox"
+    assert f"{cache}/snapshots/{revision}/Cangjie5_TC.json" in targets
+    assert extras == {f"{cache}/refs/main": revision}
+
+
+def test_only_mit_licensed_chatterbox_weights_are_staged():
+    config = json.loads(DEFAULT_MODELS_FILE.read_text())
+    assert config["bucketPrefix"] == "models/v2"
+    for model in config["models"]:
+        assert model["repository"] == "ResembleAI/chatterbox"
+        assert model["license"] == "mit"
+
+
+def test_plan_puts_a_cache_under_a_custom_root():
+    config = {
+        "models": [
+            {
+                "repository": "ResembleAI/chatterbox",
+                "revision": "c" * 40,
+                "huggingface_cache": "chatterbox/",
+                "files": {"Cangjie5_TC.json": None},
+            }
+        ]
+    }
+    files, extras = plan(config)
+    cache = "chatterbox/models--ResembleAI--chatterbox"
+    assert [f.target for f in files] == [f"{cache}/snapshots/{'c' * 40}/Cangjie5_TC.json"]
+    assert extras == {f"{cache}/refs/main": "c" * 40}
+
+
+def test_plan_rejects_a_malformed_cache_setting():
+    config = {
+        "models": [
+            {"repository": "x/y", "revision": "c" * 40, "huggingface_cache": 1, "files": {"a": None}}
+        ]
+    }
+    with pytest.raises(ValueError, match="huggingface_cache"):
+        plan(config)
 
 
 def test_pinned_models_use_full_commit_hashes():

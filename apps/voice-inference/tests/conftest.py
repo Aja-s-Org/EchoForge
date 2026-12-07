@@ -1,8 +1,10 @@
-"""Shared fixtures. F5-TTS is never imported for real: the HTTP tests use a
-fake engine, and the engine tests install a fake f5_tts package."""
+"""Shared fixtures. Chatterbox is never imported for real: the HTTP tests use a
+fake engine, and the engine tests install fake chatterbox, perth and torch
+packages, so no model weights are needed."""
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import io
 import sys
@@ -37,7 +39,7 @@ def settings(tmp_path: Path) -> Settings:
 
 
 class FakeEngine:
-    """Stands in for F5Engine in the HTTP tests."""
+    """Stands in for ChatterboxEngine in the HTTP and worker tests."""
 
     def __init__(self) -> None:
         self.loaded = False
@@ -45,8 +47,6 @@ class FakeEngine:
         self.sample_existed: list[bool] = []
         self.error: Exception | None = None
         self.load_error: Exception | None = None
-        self.transcriptions: list[tuple[Path, str | None]] = []
-        self.references: list[tuple[Path, str, str | None]] = []
         self.release_load = threading.Event()
         self.release_load.set()
 
@@ -59,21 +59,6 @@ class FakeEngine:
         if self.load_error:
             raise self.load_error
         self.loaded = True
-
-    def transcribe(self, sample_path: Path, language: str | None = None) -> str:
-        self.transcriptions.append((sample_path, language))
-        return "fake sample transcript"
-
-    def prepare_reference(
-        self,
-        sample_path: Path,
-        ref_text: str = "",
-        language: str | None = None,
-    ) -> tuple[Path, str]:
-        self.references.append((sample_path, ref_text, language))
-        clipped = sample_path.with_name(f"{sample_path.stem}.clipped{sample_path.suffix}")
-        clipped.write_bytes(sample_path.read_bytes() if sample_path.exists() else b"clipped")
-        return clipped, ref_text or "fake sample transcript"
 
     def clone(self, request: CloneRequest) -> CloneResult:
         self.requests.append(request)
@@ -90,89 +75,79 @@ def engine() -> FakeEngine:
     return FakeEngine()
 
 
-class FakeF5TTS:
-    """Mimics f5_tts.api.F5TTS: records its arguments and returns silence."""
+class FakeWatermarker:
+    """Stands in for perth.PerthImplicitWatermarker."""
 
-    instances: list[FakeF5TTS] = []
 
-    def __init__(self, **kwargs: object) -> None:
-        self.kwargs = kwargs
-        self.calls: list[dict[str, object]] = []
-        self.transcriptions: list[tuple[str, str | None]] = []
-        FakeF5TTS.instances.append(self)
+class FakeChatterboxTTS:
+    """Mimics chatterbox.mtl_tts.ChatterboxMultilingualTTS; returns a tone per piece."""
 
-    def transcribe(self, ref_audio: str, language: str | None = None) -> str:
-        self.transcriptions.append((ref_audio, language))
-        return "sample words"
+    instances: list[FakeChatterboxTTS] = []
+    sr = 24000
+    samples_per_piece = 4800
 
-    def infer(self, **kwargs: object):
-        # Like F5-TTS, print the request text to stdout.
-        print("gen_text", kwargs["gen_text"], "ref_text", kwargs["ref_text"])
-        self.calls.append(kwargs)
+    def __init__(self, ckpt_dir: Path, device: str, t3_model: str | None) -> None:
+        self.ckpt_dir = Path(ckpt_dir)
+        self.device = device
+        self.t3_model = t3_model
+        self.watermarker: object = FakeWatermarker()
+        self.tokenizer = types.SimpleNamespace(
+            cangjie_converter=types.SimpleNamespace(word2cj={"中": "l"}, segmenter=object())
+        )
+        self.conditionals: list[tuple[str, float]] = []
+        self.calls: list[dict[str, Any]] = []
 
-        # Pinned F5-TTS hands futures to progress.tqdm(); each yielded future is
-        # one text chunk. Three chunks keep the worker progress test precise.
-        progress = kwargs.get("progress")
-        if progress is not None and hasattr(progress, "tqdm"):
-            for _ in progress.tqdm(range(3)):
-                pass
+    @classmethod
+    def from_local(cls, ckpt_dir: Path, device: str, t3_model: str | None = None) -> FakeChatterboxTTS:
+        instance = cls(ckpt_dir, device, t3_model)
+        cls.instances.append(instance)
+        return instance
 
-        # Simulate F5-TTS caching the processed sample as a temp file.
-        utils = sys.modules["f5_tts.infer.utils_infer"]
-        cached = Path(str(kwargs["ref_file"])).with_suffix(".processed.wav")
-        cached.write_bytes(b"processed")
-        utils._ref_audio_cache["hash"] = str(cached)
-        utils._ref_text_cache["hash"] = "transcribed"
-        return np.ones(4800), 24000, None
+    def prepare_conditionals(self, wav_fpath: str, exaggeration: float = 0.5) -> None:
+        self.conditionals.append((wav_fpath, exaggeration))
+
+    def generate(self, text: str, language_id: str, **kwargs: Any) -> np.ndarray:
+        # Print the request text, so tests can check the engine keeps it out
+        # of stdout and the logs.
+        print("generating", text)
+        self.calls.append({"text": text, "language_id": language_id, **kwargs})
+        return np.full((1, self.samples_per_piece), 0.1, dtype=np.float32)
 
 
 @pytest.fixture
-def fake_f5_tts(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
-    FakeF5TTS.instances = []
-    package = types.ModuleType("f5_tts")
-    api = types.ModuleType("f5_tts.api")
-    api.F5TTS = FakeF5TTS
-    infer = types.ModuleType("f5_tts.infer")
-    utils = types.ModuleType("f5_tts.infer.utils_infer")
-    utils._ref_audio_cache = {}
-    utils._ref_text_cache = {}
-
-    def preprocess_ref_audio_text(ref_audio_orig, ref_text, show_info=print):
-        """Mimic the pinned helper: clip first, then transcribe the clip."""
-        original = Path(ref_audio_orig)
-        clipped = original.with_name(f"{original.stem}.clipped{original.suffix}")
-        clipped.write_bytes(b"clipped")
-        utils._ref_audio_cache["hash"] = str(clipped)
-        text = str(ref_text)
-        if not text.strip():
-            text = str(FakeF5TTS.instances[-1].transcribe(str(clipped))).strip()
-            if not text.endswith("."):
-                text += ". "
-            utils._ref_text_cache["hash"] = text
-        elif not text.endswith("."):
-            text += ". "
-        # The real helper prints the reference text; the engine must suppress it.
-        show_info("ref_text", text)
-        print("ref_text", text)
-        return str(clipped), text
-
-    utils.preprocess_ref_audio_text = preprocess_ref_audio_text
-    infer.utils_infer = utils
-    package.api = api
-    package.infer = infer
+def fake_chatterbox(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
+    """Install fake chatterbox, perth and torch modules; returns the fake torch."""
+    FakeChatterboxTTS.instances = []
+    package = types.ModuleType("chatterbox")
+    mtl_tts = types.ModuleType("chatterbox.mtl_tts")
+    mtl_tts.ChatterboxMultilingualTTS = FakeChatterboxTTS
+    package.mtl_tts = mtl_tts
+    perth = types.ModuleType("perth")
+    perth.PerthImplicitWatermarker = FakeWatermarker
     torch = types.ModuleType("torch")
     torch.threads = []
     torch.set_num_threads = torch.threads.append
-    utils.torch = torch  # lets tests check the thread count
+    torch.inference_mode = contextlib.nullcontext
+    torch.cuda = types.SimpleNamespace(
+        is_available=lambda: False, get_device_name=lambda _index: "NVIDIA T4"
+    )
     for name, module in {
-        "f5_tts": package,
-        "f5_tts.api": api,
-        "f5_tts.infer": infer,
-        "f5_tts.infer.utils_infer": utils,
+        "chatterbox": package,
+        "chatterbox.mtl_tts": mtl_tts,
+        "perth": perth,
         "torch": torch,
     }.items():
         monkeypatch.setitem(sys.modules, name, module)
-    return utils
+    return torch
+
+
+def write_model_files(settings: Settings) -> None:
+    """Create the model files ChatterboxEngine.load checks for."""
+    from voice_inference.engine import MODEL_FILES
+
+    settings.chatterbox_dir.mkdir(parents=True, exist_ok=True)
+    for name in MODEL_FILES:
+        (settings.chatterbox_dir / name).write_bytes(b"weights")
 
 
 class FakeStore(InMemoryJobStore):

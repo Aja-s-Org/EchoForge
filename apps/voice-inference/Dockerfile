@@ -1,24 +1,42 @@
 # syntax=docker/dockerfile:1
-# Build from the repository root after `nx run voice-inference:docker-build`'s
-# dependency has built the f5-tts wheel into dist/third_party/f5-tts/wheel.
+# Build from the repository root after `nx run voice-inference:build-chatterbox`
+# has built the Chatterbox wheel into dist/third_party/chatterbox/wheel.
+# Multi-architecture: Fargate runs the CPU task on x86 or Graviton
+# (voice_cpu_architecture); every dependency has a linux/arm64 wheel.
 
 FROM docker.io/python:3.12-slim-bookworm
 
-# FFmpeg is used by pydub and torchcodec to decode samples; libsndfile by soundfile.
+# FFmpeg lets librosa decode MP3 and other compressed samples; libsndfile is
+# used by soundfile.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ffmpeg libsndfile1 \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Dependencies first so code changes don't reinstall PyTorch. PyTorch comes from
-# the CPU-only index (Cloud Run and Fargate have no GPU), which also keeps the
-# CUDA libraries out of the image. The wheel is bind-mounted, not copied.
+# Dependencies first so code changes don't reinstall PyTorch. PyTorch 2.6.0,
+# the version Chatterbox pins, comes from the CPU-only index (Fargate has no
+# GPU), which also keeps the CUDA libraries out of the image; the installed
+# versions are then pinned as constraints so nothing pulls a CUDA build from
+# PyPI. Chatterbox's wheel goes in with --no-deps (requirements.txt lists its
+# dependencies, without gradio and the GPL-3.0 pykakasi). The wheel is
+# bind-mounted, not copied.
+ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
 COPY apps/voice-inference/requirements.txt ./
-RUN --mount=type=bind,source=dist/third_party/f5-tts/wheel,target=/tmp/f5-tts-wheel \
-  pip install --no-cache-dir \
-    --extra-index-url https://download.pytorch.org/whl/cpu \
-    -r requirements.txt /tmp/f5-tts-wheel/*.whl
+RUN --mount=type=bind,source=dist/third_party/chatterbox/wheel,target=/tmp/chatterbox-wheel \
+  pip install --no-cache-dir --index-url "$TORCH_INDEX" torch==2.6.0 torchaudio==2.6.0 \
+  && pip freeze | grep -E '^(torch|torchaudio)==' > /tmp/torch-constraints.txt \
+  && cat /tmp/torch-constraints.txt \
+  && pip install --no-cache-dir -c /tmp/torch-constraints.txt -r requirements.txt \
+  && pip install --no-cache-dir --no-deps /tmp/chatterbox-wheel/*.whl \
+  && python -c "import importlib.util as u; assert not any(u.find_spec(m) for m in ('pykakasi', 'gradio'))" \
+  && python -c "import perth; assert perth.PerthImplicitWatermarker is not None, 'Perth did not load'"
+
+# Chinese text is segmented with pkuseg, which downloads its model on first
+# use. Fetch it now (spacy-pkuseg checks its hash), so tasks start offline.
+ENV PKUSEG_HOME=/opt/pkuseg
+RUN python -c "import spacy_pkuseg; spacy_pkuseg.pkuseg()" \
+  && chmod -R a+rX "$PKUSEG_HOME"
 
 COPY apps/voice-inference/src ./src
 # Shared job/event schemas are validated by both the API and the worker. Copy
@@ -27,7 +45,8 @@ COPY apps/voice-inference/src ./src
 COPY docs/job-schema.json docs/job-event-schema.json ./docs/
 
 # Model files are copied from MODEL_BUCKET into MODEL_DIR at startup; nothing
-# is downloaded from Hugging Face at runtime.
+# is downloaded from Hugging Face at runtime. TQDM_DISABLE keeps Chatterbox's
+# per-token progress bars out of the logs.
 RUN useradd --system --uid 10001 --create-home app \
   && mkdir -p /models \
   && chown app /models
@@ -36,6 +55,7 @@ ENV PYTHONPATH=/app/src \
   MODEL_DIR=/models \
   HF_HUB_OFFLINE=1 \
   TRANSFORMERS_OFFLINE=1 \
+  TQDM_DISABLE=1 \
   PORT=8080
 USER app
 

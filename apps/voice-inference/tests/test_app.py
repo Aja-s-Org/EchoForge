@@ -41,21 +41,21 @@ class TestHealth:
         assert response.json() == {"status": "loading"}
 
     def test_failed_load_is_reported(self, settings, engine):
-        engine.load_error = FileNotFoundError("Model file missing: /models/f5-tts/model.safetensors")
+        engine.load_error = FileNotFoundError("Model file missing: /models/chatterbox/ve.pt")
         with make_client(settings, engine) as client:
             response = client.get("/health")
         assert response.status_code == 503
         assert response.json()["status"] == "failed"
-        assert "model.safetensors" in response.json()["error"]
+        assert "ve.pt" in response.json()["error"]
 
     def test_syncs_from_bucket_when_configured(self, tmp_path, engine):
         from voice_inference.config import Settings
 
-        settings = Settings.from_env({"MODEL_DIR": str(tmp_path), "MODEL_BUCKET": "gs://models/f5"})
+        settings = Settings.from_env({"MODEL_DIR": str(tmp_path), "MODEL_BUCKET": "s3://models/v2"})
         calls = []
         with make_client(settings, engine, sync=lambda uri, dest: calls.append((uri, dest)) or 3) as client:
             assert client.get("/health").status_code == 200
-        assert calls == [("gs://models/f5", tmp_path)]
+        assert calls == [("s3://models/v2", tmp_path)]
 
     def test_skips_sync_without_bucket(self, settings, engine):
         calls = []
@@ -67,7 +67,9 @@ class TestHealth:
 class TestClone:
     def test_returns_wav_audio(self, settings, engine):
         with make_client(settings, engine) as client:
-            response = post_clone(client, sample_transcript="This is my voice.", speed="1.25")
+            response = post_clone(
+                client, language="de", expressiveness="1.5", pacing="0.3", speed="1.25"
+            )
 
         assert response.status_code == 200
         assert response.headers["content-type"] == "audio/wav"
@@ -78,26 +80,33 @@ class TestClone:
 
         request = engine.requests[0]
         assert request.text == "Hello there"
-        assert request.sample_transcript == "This is my voice."
-        assert request.speed == 1.25
+        assert request.language == "de"
+        assert request.exaggeration == 1.5
+        assert request.cfg_weight == 0.3
 
-    def test_transcript_is_optional(self, settings, engine):
+    def test_defaults_apply_and_a_transcript_is_accepted_but_unused(self, settings, engine):
         with make_client(settings, engine) as client:
             assert post_clone(client).status_code == 200
-            assert post_clone(client, sample_transcript="   ").status_code == 200
-        assert [r.sample_transcript for r in engine.requests] == [None, None]
+            assert post_clone(client, sample_transcript="This is my voice.").status_code == 200
+        for request in engine.requests:
+            assert (request.language, request.exaggeration, request.cfg_weight) == ("en", 0.5, 0.5)
 
-    def test_long_sample_drops_the_supplied_transcript(self, settings, engine):
-        long_sample = wav_bytes(seconds=13, sample_rate=4000)
+    @pytest.mark.parametrize(
+        ("form", "detail"),
+        [
+            ({"language": "ja"}, "Unsupported language"),
+            ({"expressiveness": "0.1"}, "exaggeration"),
+            ({"expressiveness": "2.5"}, "exaggeration"),
+            ({"pacing": "-0.5"}, "cfg_weight"),
+            ({"pacing": "1.1"}, "cfg_weight"),
+        ],
+    )
+    def test_out_of_range_settings_are_400(self, settings, engine, form, detail):
         with make_client(settings, engine) as client:
-            response = post_clone(
-                client,
-                sample=long_sample,
-                sample_transcript="Long transcript for a long sample",
-            )
-
-        assert response.status_code == 200
-        assert engine.requests[0].sample_transcript is None
+            response = post_clone(client, **form)
+        assert response.status_code == 400
+        assert detail in response.json()["detail"]
+        assert engine.requests == []
 
     def test_sample_is_on_disk_during_inference_and_removed_after(self, settings, engine):
         with make_client(settings, engine) as client:
