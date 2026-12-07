@@ -1,8 +1,9 @@
-"""Copy the pinned model files from Hugging Face into the models bucket.
+"""Copy the pinned model files into the models bucket.
 
     python -m voice_inference.stage_models --bucket s3://BUCKET/models/v2
 
-Reads models.json, downloads each file at its pinned commit, arranges them in
+Reads models.json, downloads each file at its pinned commit (Hugging Face) or
+pinned URL and sha256 (DeepFilterNet3, #162), arranges them in
 the layout the service loads from (see the README), and uploads them under the
 bucket prefix. Files already in the bucket with the same size are skipped, so
 re-running is cheap. Needs credentials with write access to the bucket: an AWS
@@ -12,9 +13,11 @@ profile (`AWS_PROFILE`).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import shutil
+import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,16 +63,110 @@ def _cache_root(model: dict[str, Any]) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class UrlDownload:
+    """A file pinned by URL and sha256 instead of a Hugging Face commit (#162).
+
+    ``files`` maps archive members to targets when ``extract`` is "zip";
+    otherwise the download itself goes to ``target``.
+    """
+
+    url: str
+    sha256: str
+    extract: str | None
+    files: dict[str, str]
+    target: str | None = None
+
+
+def plan_urls(config: dict[str, Any]) -> list[UrlDownload]:
+    """The models.json entries pinned by URL (those with ``url``)."""
+    downloads: list[UrlDownload] = []
+    for model in config["models"]:
+        if "url" not in model:
+            continue
+        url, digest = model.get("url"), str(model.get("sha256") or "").lower()
+        if not url or not str(url).startswith("https://"):
+            raise ValueError(f"A URL entry needs an https:// url: {model}")
+        if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+            raise ValueError(f"A URL entry needs a sha256 of 64 hex digits: {model}")
+        extract = model.get("extract")
+        if extract not in (None, "zip"):
+            raise ValueError(f"extract must be zip or absent: {model}")
+        files = dict(model.get("files") or {})
+        target = model.get("target")
+        if extract == "zip":
+            if not files or not all(files.values()) or target:
+                raise ValueError(f"A zip entry needs files (member -> target) and no target: {model}")
+        elif not target or files:
+            raise ValueError(f"A single-file URL entry needs a target and no files: {model}")
+        downloads.append(UrlDownload(str(url), digest, extract, files, target))
+    return downloads
+
+
+def _fetch(url: str, dest: Path) -> None:
+    """Download ``url`` to ``dest`` (the standard library is enough)."""
+    import urllib.request
+
+    with urllib.request.urlopen(url, timeout=120) as response, dest.open("wb") as out:  # noqa: S310 (https only)
+        shutil.copyfileobj(response, out)
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def build_urls(
+    downloads: list[UrlDownload],
+    out_dir: Path,
+    cache_dir: Path,
+    fetch: Callable[[str, Path], None] = _fetch,
+) -> list[str]:
+    """Download, check and unpack the URL-pinned files under out_dir."""
+    written: list[str] = []
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    for item in downloads:
+        source = cache_dir / item.sha256
+        if not source.is_file() or _sha256(source) != item.sha256:
+            logger.info("Downloading %s", item.url)
+            fetch(item.url, source)
+        actual = _sha256(source)
+        if actual != item.sha256:
+            source.unlink(missing_ok=True)
+            raise ValueError(f"sha256 of {item.url} is {actual}, expected {item.sha256}")
+        if item.extract == "zip":
+            with zipfile.ZipFile(source) as archive:
+                for member, target in item.files.items():
+                    path = out_dir / target
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.open(member) as data, path.open("wb") as out:
+                        shutil.copyfileobj(data, out)
+                    written.append(target)
+        else:
+            assert item.target is not None
+            path = out_dir / item.target
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, path)
+            written.append(item.target)
+    return written
+
+
 def plan(config: dict[str, Any]) -> tuple[list[StagedFile], dict[str, str]]:
     """List the files to stage, plus extra small files (path -> content) to write.
 
     Models marked huggingface_cache are laid out as a Hugging Face cache
     snapshot with refs/main pointing at the pinned revision, so libraries can
-    load them by repo name with HF_HUB_OFFLINE=1.
+    load them by repo name with HF_HUB_OFFLINE=1. Entries pinned by URL are
+    left to ``plan_urls``.
     """
     files: list[StagedFile] = []
     extras: dict[str, str] = {}
     for model in config["models"]:
+        if "url" in model:
+            continue
         repository, revision = model["repository"], model["revision"]
         if not repository or not revision:
             raise ValueError(f"Model entry needs repository and revision: {model}")
@@ -90,8 +187,12 @@ def build(
     out_dir: Path,
     cache_dir: Path,
     download: Callable[..., str] | None = None,
+    fetch: Callable[[str, Path], None] = _fetch,
 ) -> list[str]:
-    """Download the pinned files and lay them out under out_dir. Returns the relative paths."""
+    """Download the pinned files and lay them out under out_dir. Returns the relative paths.
+
+    ``download`` fetches from Hugging Face, ``fetch`` the URL-pinned files.
+    """
     if download is None:
         from huggingface_hub import hf_hub_download  # imported lazily so tests don't need it
 
@@ -113,6 +214,7 @@ def build(
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
         written.append(relative)
+    written.extend(build_urls(plan_urls(config), out_dir, cache_dir / "url-downloads", fetch=fetch))
     return written
 
 
