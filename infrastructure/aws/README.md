@@ -169,7 +169,10 @@ administrator.
 The three repositories are immutable: a tag cannot be overwritten. The release
 workflow tags each image `inputs-<hash>`, a hash of everything that goes into
 it (`scripts/image-inputs.mjs`), and builds it only if that tag isn't in ECR
-yet; a reused image just gets the release tag added (#143). See
+yet; a reused image just gets the release tag added (#143). Each architecture
+is built on a native runner and pushed by digest, without a tag, then tagged
+(the CPU worker's two halves merged into one multi-architecture manifest), so
+no per-architecture tags land in the repositories (#146). See
 [Image tags and skipped builds](../../docs/deploy/aws/release.md#image-tags-and-skipped-builds).
 
 The lifecycle policy keeps the newest `ecr_release_images_to_keep` `inputs-*`

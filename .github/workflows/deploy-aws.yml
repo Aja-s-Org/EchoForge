@@ -8,7 +8,10 @@ name: Deploy (AWS)
 #      images to ECR, tagged inputs-<hash of what goes into the image> and with
 #      the release (#143). An image whose inputs-<hash> tag is already in ECR
 #      is not rebuilt: it only gets the release tag added, and Terraform keeps
-#      its image URI, so its task definition or Lambda doesn't change;
+#      its image URI, so its task definition or Lambda doesn't change. Each
+#      architecture builds on its own native runner and is pushed by digest;
+#      the images job then tags it, merging the two halves of the CPU worker
+#      into one multi-architecture manifest (#146);
 #   2. builds the web app (dist/apps/web) for the S3 upload after apply;
 #   3. stages model files when models.json points at a new bucket prefix;
 #   4. runs terraform plan and apply in infrastructure/aws with each image's
@@ -67,6 +70,10 @@ jobs:
       # matrix, and {"<image>": "inputs-<hash>"} for Terraform.
       images: ${{ steps.inputs.outputs.images }}
       image_tags: ${{ steps.inputs.outputs.image_tags }}
+      # The same images split into one build per architecture (#146), for the
+      # image-builds matrix: {"include":[{image, dockerfile, build, tag,
+      # platform, arch, runner}]}.
+      builds: ${{ steps.inputs.outputs.builds }}
     steps:
       - name: release tag
         id: tag
@@ -96,102 +103,60 @@ jobs:
             echo "Image tags must include backend-api, voice-inference and voice-inference-gpu; got: $tags" >&2
             exit 1
           fi
+          # One build per image and platform, each on a runner of that
+          # architecture, so nothing is emulated. jq fails the step on a
+          # platform with no native runner here.
+          builds="$(printf '%s' "$images" | jq -c '{include: [.include[] | . as $i
+            | ($i.platforms | split(",")[]) as $platform
+            | ($platform | ltrimstr("linux/")) as $arch
+            | if $platform == "linux/amd64" or $platform == "linux/arm64" then . else
+                error("no native runner for \($platform) (\($i.image))") end
+            | {image: $i.image, dockerfile: $i.dockerfile, build: $i.build, tag: $i.tag,
+               platform: $platform, arch: $arch,
+               runner: (if $arch == "arm64" then "ubuntu-24.04-arm" else "ubuntu-latest" end)}]}')"
           echo "images=$images" >> "$GITHUB_OUTPUT"
+          echo "builds=$builds" >> "$GITHUB_OUTPUT"
           echo "image_tags=$tags" >> "$GITHUB_OUTPUT"
           printf '%s' "$tags" | jq -r 'to_entries[] | "- \(.key): \(.value)"' >> "$GITHUB_STEP_SUMMARY"
 
-  images:
+  # One job per image and architecture, on a runner of that architecture
+  # (#146): backend-api on arm64 (the API Lambda runs on Graviton),
+  # voice-inference on amd64 and arm64 (voice_cpu_architecture) and
+  # voice-inference-gpu on amd64; see scripts/image-inputs.mjs. Each pushes its
+  # image by digest only, with no tag, and hands the digest to the images job.
+  image-builds:
+    name: build ${{ matrix.image }} (${{ matrix.arch }})
     needs: release
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
       fail-fast: true
-      # backend-api (arm64 only: the API Lambda runs on Graviton),
-      # voice-inference (amd64 and arm64: voice_cpu_architecture) and
-      # voice-inference-gpu (amd64); see scripts/image-inputs.mjs.
-      matrix: ${{ fromJSON(needs.release.outputs.images) }}
+      matrix: ${{ fromJSON(needs.release.outputs.builds) }}
     env:
       # inputs-<hash>: what Terraform deploys.
       TAG: ${{ matrix.tag }}
-      RELEASE_TAG: ${{ needs.release.outputs.tag }}
       REPOSITORY: echoforge/${{ matrix.image }}
     steps:
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-          role-session-name: deploy-images-${{ github.run_id }}
-      # Same inputs, same image: skip everything below, including npm ci.
-      # The release tag is checked too: after a partial push and a re-run it
-      # can be in ECR without inputs-<hash>, and pushing it again to an
-      # immutable repository would fail with ImageTagAlreadyExists.
+          role-session-name: deploy-build-${{ github.run_id }}
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Same inputs, same image: skip everything below, including npm ci. The
+      # images job checks again and only adds the release tag.
       - name: already pushed?
         id: exists
         run: |
-          # Sets $found to true or false. Only ImageNotFoundException means the
-          # tag is missing; any other error (AccessDenied, RepositoryNotFound
-          # and so on) fails the step. Throttling is retried a few times.
-          tag_in_ecr() {
-            local err attempt
-            for attempt in 1 2 3 4; do
-              if err="$(aws ecr describe-images --repository-name "$REPOSITORY" --image-ids imageTag="$1" 2>&1 >/dev/null)"; then
-                found=true
-                return 0
-              fi
-              case "$err" in
-                *ImageNotFoundException*)
-                  found=false
-                  return 0
-                  ;;
-                *ThrottlingException* | *TooManyRequestsException* | *RequestLimitExceeded*)
-                  echo "Throttled checking $REPOSITORY:$1 (attempt $attempt); retrying" >&2
-                  sleep $((attempt * 5))
-                  ;;
-                *)
-                  echo "Could not check $REPOSITORY:$1 in ECR: $err" >&2
-                  return 1
-                  ;;
-              esac
-            done
-            echo "Could not check $REPOSITORY:$1 in ECR, still throttled: $err" >&2
-            return 1
-          }
-          tag_in_ecr "$RELEASE_TAG"
+          found="$(bash .github/scripts/ecr-tag-exists.sh "$REPOSITORY" "$TAG")"
           if [ "$found" = true ]; then
-            echo "$REPOSITORY:$RELEASE_TAG already exists; not adding it again"
-          fi
-          echo "release_exists=$found" >> "$GITHUB_OUTPUT"
-          tag_in_ecr "$TAG"
-          if [ "$found" = true ]; then
-            echo "$REPOSITORY:$TAG is already in ECR; reusing it for $RELEASE_TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "$REPOSITORY:$TAG is already in ECR; not building ${{ matrix.platform }}"
           else
-            echo "$REPOSITORY:$TAG is new; building it" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "$REPOSITORY:$TAG is new; building ${{ matrix.platform }}"
           fi
           echo "exists=$found" >> "$GITHUB_OUTPUT"
-      # Add the release tag to the reused image, so ECR shows which releases
-      # shipped it. PutImage with the exact manifest bytes and digest only adds
-      # a tag; nothing is pushed or rebuilt, and immutable repositories allow
-      # new tags. Terraform doesn't use this tag, so a failure here is only a
-      # warning.
-      - name: add the release tag
-        if: steps.exists.outputs.exists == 'true' && steps.exists.outputs.release_exists != 'true'
-        continue-on-error: true
-        run: |
-          image="$(aws ecr batch-get-image --repository-name "$REPOSITORY" --image-ids imageTag="$TAG" \
-            --accepted-media-types application/vnd.docker.distribution.manifest.v2+json \
-              application/vnd.docker.distribution.manifest.list.v2+json \
-              application/vnd.oci.image.manifest.v1+json application/vnd.oci.image.index.v1+json \
-            --query 'images[0]' --output json)"
-          printf '%s' "$image" | jq -j '.imageManifest' > "$RUNNER_TEMP/manifest.json"
-          aws ecr put-image --repository-name "$REPOSITORY" --image-tag "$RELEASE_TAG" \
-            --image-manifest "file://$RUNNER_TEMP/manifest.json" \
-            --image-manifest-media-type "$(printf '%s' "$image" | jq -r '.imageManifestMediaType')" \
-            --image-digest "$(printf '%s' "$image" | jq -r '.imageId.imageDigest')" >/dev/null
-          echo "Tagged $REPOSITORY:$TAG as $RELEASE_TAG"
-      - uses: actions/checkout@v7
-        if: steps.exists.outputs.exists != 'true'
-        with:
-          persist-credentials: false
       # The CUDA torch layers alone are several GB; the runner's free space is
       # not enough without removing preinstalled toolchains we don't use.
       - name: free disk space
@@ -222,7 +187,8 @@ jobs:
         id: ecr
       # The repositories are immutable, so there is no moving cache tag. Like
       # cloudbuild.yaml, reuse the layers of the most recent release image,
-      # which carries inline cache metadata.
+      # which carries inline cache metadata. For the CPU worker that is a
+      # multi-architecture manifest, and BuildKit picks this runner's half.
       - name: previous release
         if: steps.exists.outputs.exists != 'true'
         id: previous
@@ -233,43 +199,182 @@ jobs:
             echo "ref=${{ steps.ecr.outputs.registry }}/$REPOSITORY:$prev" >> "$GITHUB_OUTPUT"
             echo "Reusing layers from $prev"
           fi
-      # inputs-<hash>, plus the release tag only when it isn't in ECR yet (see
-      # "already pushed?"): an immutable repository refuses to push an
-      # existing tag again.
-      - name: image tags
-        if: steps.exists.outputs.exists != 'true'
-        id: tags
-        env:
-          REGISTRY: ${{ steps.ecr.outputs.registry }}
-          RELEASE_EXISTS: ${{ steps.exists.outputs.release_exists }}
-        run: |
-          {
-            echo "tags<<EOF"
-            echo "$REGISTRY/$REPOSITORY:$TAG"
-            if [ "$RELEASE_EXISTS" != true ]; then
-              echo "$REGISTRY/$REPOSITORY:$RELEASE_TAG"
-            fi
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
-      # The arm64 layers only install prebuilt wheels and pure-JS npm
-      # packages, so emulation is enough.
-      - uses: docker/setup-qemu-action@v4
-        if: steps.exists.outputs.exists != 'true' && contains(matrix.platforms, 'arm64')
-        with:
-          platforms: arm64
       - uses: docker/setup-buildx-action@v4
         if: steps.exists.outputs.exists != 'true'
+      # Pushed by digest only: no per-architecture tag ever lands in the
+      # immutable repository. If a later job fails, the untagged image expires
+      # under the lifecycle policy's untagged rule.
       - uses: docker/build-push-action@v7
         if: steps.exists.outputs.exists != 'true'
+        id: build
         with:
           context: .
           file: ${{ matrix.dockerfile }}
-          platforms: ${{ matrix.platforms }}
-          push: true
+          platforms: ${{ matrix.platform }}
           provenance: false
-          tags: ${{ steps.tags.outputs.tags }}
+          outputs: type=image,name=${{ steps.ecr.outputs.registry }}/${{ env.REPOSITORY }},push-by-digest=true,name-canonical=true,push=true
           cache-from: ${{ steps.previous.outputs.ref && format('type=registry,ref={0}', steps.previous.outputs.ref) || '' }}
           cache-to: type=inline
+      - name: save the digest
+        if: steps.exists.outputs.exists != 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          if ! printf '%s' "$DIGEST" | grep -Eqx 'sha256:[0-9a-f]{64}'; then
+            echo "The build of $REPOSITORY (${{ matrix.platform }}) returned no image digest: '$DIGEST'" >&2
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/digests"
+          printf '%s' "$DIGEST" > "$RUNNER_TEMP/digests/${{ matrix.arch }}"
+          echo "Pushed $REPOSITORY@$DIGEST (${{ matrix.platform }})"
+      # overwrite: a re-run of this job replaces the digest from the earlier
+      # attempt instead of failing on the existing artifact name.
+      - uses: actions/upload-artifact@v7
+        if: steps.exists.outputs.exists != 'true'
+        with:
+          name: digest-${{ matrix.image }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  # One job per image: tags what image-builds pushed with inputs-<hash> and the
+  # release tag, or, for an image already in ECR, only adds the release tag.
+  images:
+    name: tag ${{ matrix.image }}
+    needs: [release, image-builds]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: true
+      matrix: ${{ fromJSON(needs.release.outputs.images) }}
+    env:
+      # inputs-<hash>: what Terraform deploys.
+      TAG: ${{ matrix.tag }}
+      RELEASE_TAG: ${{ needs.release.outputs.tag }}
+      REPOSITORY: echoforge/${{ matrix.image }}
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: deploy-images-${{ github.run_id }}
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      # The release tag is checked too: after a partial push and a re-run it
+      # can be in ECR without inputs-<hash>, and pushing it again to an
+      # immutable repository would fail with ImageTagAlreadyExists.
+      - name: already pushed?
+        id: exists
+        run: |
+          found="$(bash .github/scripts/ecr-tag-exists.sh "$REPOSITORY" "$RELEASE_TAG")"
+          if [ "$found" = true ]; then
+            echo "$REPOSITORY:$RELEASE_TAG already exists; not adding it again"
+          fi
+          echo "release_exists=$found" >> "$GITHUB_OUTPUT"
+          found="$(bash .github/scripts/ecr-tag-exists.sh "$REPOSITORY" "$TAG")"
+          if [ "$found" = true ]; then
+            echo "$REPOSITORY:$TAG is already in ECR; reusing it for $RELEASE_TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "$REPOSITORY:$TAG is new; tagging the build" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "exists=$found" >> "$GITHUB_OUTPUT"
+      # Add the release tag to the reused image, so ECR shows which releases
+      # shipped it. PutImage with the exact manifest bytes and digest only adds
+      # a tag; nothing is pushed or rebuilt, and immutable repositories allow
+      # new tags. Terraform doesn't use this tag, so a failure here is only a
+      # warning.
+      - name: add the release tag
+        if: steps.exists.outputs.exists == 'true' && steps.exists.outputs.release_exists != 'true'
+        continue-on-error: true
+        run: |
+          image="$(aws ecr batch-get-image --repository-name "$REPOSITORY" --image-ids imageTag="$TAG" \
+            --accepted-media-types application/vnd.docker.distribution.manifest.v2+json \
+              application/vnd.docker.distribution.manifest.list.v2+json \
+              application/vnd.oci.image.manifest.v1+json application/vnd.oci.image.index.v1+json \
+            --query 'images[0]' --output json)"
+          printf '%s' "$image" | jq -j '.imageManifest' > "$RUNNER_TEMP/manifest.json"
+          aws ecr put-image --repository-name "$REPOSITORY" --image-tag "$RELEASE_TAG" \
+            --image-manifest "file://$RUNNER_TEMP/manifest.json" \
+            --image-manifest-media-type "$(printf '%s' "$image" | jq -r '.imageManifestMediaType')" \
+            --image-digest "$(printf '%s' "$image" | jq -r '.imageId.imageDigest')" >/dev/null
+          echo "Tagged $REPOSITORY:$TAG as $RELEASE_TAG"
+      - uses: actions/download-artifact@v8
+        if: steps.exists.outputs.exists != 'true'
+        with:
+          pattern: digest-${{ matrix.image }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests
+      - uses: aws-actions/amazon-ecr-login@v2
+        if: steps.exists.outputs.exists != 'true'
+        id: ecr
+      - uses: docker/setup-buildx-action@v4
+        if: steps.exists.outputs.exists != 'true' && contains(matrix.platforms, ',')
+      # inputs-<hash>, plus the release tag only when it isn't in ECR yet (see
+      # "already pushed?"): an immutable repository refuses to push an
+      # existing tag again. A single-architecture image is tagged as it is,
+      # with PutImage, because Lambda needs a plain image manifest rather than
+      # an index; the CPU worker's halves are merged into one index that
+      # Fargate resolves for either architecture.
+      - name: tag the image
+        if: steps.exists.outputs.exists != 'true'
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          PLATFORMS: ${{ matrix.platforms }}
+          RELEASE_EXISTS: ${{ steps.exists.outputs.release_exists }}
+        run: |
+          set -euo pipefail
+          tags=("$TAG")
+          if [ "$RELEASE_EXISTS" != true ]; then
+            tags+=("$RELEASE_TAG")
+          fi
+          # Every platform must have a digest from image-builds.
+          digests=()
+          IFS=, read -ra platforms <<< "$PLATFORMS"
+          for platform in "${platforms[@]}"; do
+            file="$RUNNER_TEMP/digests/${platform#linux/}"
+            if [ ! -f "$file" ]; then
+              echo "No $platform digest for $REPOSITORY:$TAG from image-builds" >&2
+              exit 1
+            fi
+            digest="$(cat "$file")"
+            if ! printf '%s' "$digest" | grep -Eqx 'sha256:[0-9a-f]{64}'; then
+              echo "Bad $platform digest for $REPOSITORY:$TAG: '$digest'" >&2
+              exit 1
+            fi
+            digests+=("$digest")
+          done
+          if [ "${#digests[@]}" -eq 1 ]; then
+            image="$(aws ecr batch-get-image --repository-name "$REPOSITORY" --image-ids imageDigest="${digests[0]}" \
+              --accepted-media-types application/vnd.docker.distribution.manifest.v2+json \
+                application/vnd.oci.image.manifest.v1+json \
+              --output json)"
+            if ! printf '%s' "$image" | jq -e '.images | length == 1' >/dev/null; then
+              echo "Could not read $REPOSITORY@${digests[0]}: $(printf '%s' "$image" | jq -c '.failures')" >&2
+              exit 1
+            fi
+            printf '%s' "$image" | jq -j '.images[0].imageManifest' > "$RUNNER_TEMP/manifest.json"
+            media_type="$(printf '%s' "$image" | jq -r '.images[0].imageManifestMediaType')"
+            for tag in "${tags[@]}"; do
+              aws ecr put-image --repository-name "$REPOSITORY" --image-tag "$tag" \
+                --image-manifest "file://$RUNNER_TEMP/manifest.json" \
+                --image-manifest-media-type "$media_type" \
+                --image-digest "${digests[0]}" >/dev/null
+              echo "Tagged $REPOSITORY@${digests[0]} as $tag"
+            done
+          else
+            args=()
+            for tag in "${tags[@]}"; do
+              args+=(--tag "$REGISTRY/$REPOSITORY:$tag")
+            done
+            for digest in "${digests[@]}"; do
+              args+=("$REGISTRY/$REPOSITORY@$digest")
+            done
+            docker buildx imagetools create "${args[@]}"
+            docker buildx imagetools inspect "$REGISTRY/$REPOSITORY:$TAG"
+          fi
 
   web:
     needs: release
