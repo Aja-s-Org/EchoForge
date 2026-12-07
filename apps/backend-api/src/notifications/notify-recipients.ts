@@ -30,7 +30,8 @@ export interface NotifyRecipient {
 
 /**
  * Looks up a clone's owner at send time. Null when there is nobody to email:
- * no such user, a disabled account, or no verified email address.
+ * no such user, a disabled account, or an email address Cognito does not
+ * mark verified (`email_verified` must be `true`; absent counts as no).
  */
 export interface NotifyRecipientLookup {
   readonly enabled: boolean;
@@ -74,7 +75,8 @@ export class CognitoNotifyRecipients implements NotifyRecipientLookup {
       (output.UserAttributes ?? []).map((attribute) => [attribute.Name, attribute.Value])
     );
     const email = attributes.get('email');
-    if (!email || attributes.get('email_verified') === 'false') return null;
+    // Fail closed: only an address Cognito marks verified gets mail.
+    if (!email || attributes.get('email_verified') !== 'true') return null;
     const name = attributes.get('name');
     return {
       email,

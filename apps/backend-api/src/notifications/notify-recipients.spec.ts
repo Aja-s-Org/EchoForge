@@ -41,7 +41,7 @@ describe('CognitoNotifyRecipients (#120)', () => {
 
   it('reports the opt-out', async () => {
     const send = vi.fn().mockResolvedValue(
-      user({ email: 'owner@example.test', [NOTIFY_LONG_ATTRIBUTE]: 'off' })
+      user({ email: 'owner@example.test', email_verified: 'true', [NOTIFY_LONG_ATTRIBUTE]: 'off' })
     );
     expect((await new CognitoNotifyRecipients(config, { send }).find('sub-1'))?.notifyLongClones).toBe(
       false
@@ -54,13 +54,26 @@ describe('CognitoNotifyRecipients (#120)', () => {
       .mockRejectedValue(Object.assign(new Error('gone'), { name: 'UserNotFoundException' }));
     expect(await new CognitoNotifyRecipients(config, { send: missing }).find('sub-1')).toBeNull();
 
-    const disabled = vi.fn().mockResolvedValue(user({ email: 'owner@example.test' }, false));
+    const disabled = vi
+      .fn()
+      .mockResolvedValue(user({ email: 'owner@example.test', email_verified: 'true' }, false));
     expect(await new CognitoNotifyRecipients(config, { send: disabled }).find('sub-1')).toBeNull();
 
     const unverified = vi
       .fn()
       .mockResolvedValue(user({ email: 'owner@example.test', email_verified: 'false' }));
     expect(await new CognitoNotifyRecipients(config, { send: unverified }).find('sub-1')).toBeNull();
+  });
+
+  it('fails closed when email_verified is absent or not exactly true', async () => {
+    for (const attributes of [
+      { email: 'owner@example.test' },
+      { email: 'owner@example.test', email_verified: '' },
+      { email: 'owner@example.test', email_verified: 'TRUE' },
+    ]) {
+      const send = vi.fn().mockResolvedValue(user(attributes));
+      expect(await new CognitoNotifyRecipients(config, { send }).find('sub-1')).toBeNull();
+    }
   });
 
   it('lets other errors through, so the stream can retry', async () => {
