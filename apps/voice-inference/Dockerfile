@@ -20,7 +20,8 @@ WORKDIR /app
 # versions are then pinned as constraints so nothing pulls a CUDA build from
 # PyPI. Chatterbox's wheel goes in with --no-deps (requirements.txt lists its
 # dependencies, without gradio and the GPL-3.0 pykakasi). The wheel is
-# bind-mounted, not copied.
+# bind-mounted, not copied. The checks at the end fail the build if a
+# dependency is missing, Perth is absent, or Chatterbox itself won't import.
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
 COPY apps/voice-inference/requirements.txt ./
 RUN --mount=type=bind,source=dist/third_party/chatterbox/wheel,target=/tmp/chatterbox-wheel \
@@ -30,7 +31,8 @@ RUN --mount=type=bind,source=dist/third_party/chatterbox/wheel,target=/tmp/chatt
   && pip install --no-cache-dir -c /tmp/torch-constraints.txt -r requirements.txt \
   && pip install --no-cache-dir --no-deps /tmp/chatterbox-wheel/*.whl \
   && python -c "import importlib.util as u; assert not any(u.find_spec(m) for m in ('pykakasi', 'gradio'))" \
-  && python -c "import perth; assert perth.PerthImplicitWatermarker is not None, 'Perth did not load'"
+  && python -c "import perth; assert perth.PerthImplicitWatermarker is not None, 'Perth did not load'" \
+  && python -c "from chatterbox.mtl_tts import ChatterboxMultilingualTTS"
 
 # Chinese text is segmented with pkuseg, which downloads its model on first
 # use. Fetch it now (spacy-pkuseg checks its hash), so tasks start offline.
