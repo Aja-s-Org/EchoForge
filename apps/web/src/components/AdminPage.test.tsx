@@ -101,17 +101,20 @@ describe('admin page (#117)', () => {
   });
 
   it('tells a normal account the page is for admins and calls no admin API', async () => {
-    const { calls } = setup(() => undefined, {
+    const { calls, user } = setup(() => undefined, {
       stored: { ...SESSION, user: { ...SESSION.user, admin: false } },
     });
     expect(await screen.findByRole('heading', { name: 'Admins only' })).toBeTruthy();
-    expect(screen.queryByRole('link', { name: 'Admin' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'boss@example.com' }));
+    expect(screen.getByRole('menuitem', { name: 'History' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Admin' })).toBeNull();
     expect(adminCalls(calls)).toEqual([]);
   });
 
   it('links to the admin tools from the header for admins', async () => {
-    setup(() => undefined, { hash: '#/settings' });
-    const link = await screen.findByRole('link', { name: 'Admin' });
+    const { user } = setup(() => undefined, { hash: '#/settings' });
+    await user.click(await screen.findByRole('button', { name: 'boss@example.com' }));
+    const link = screen.getByRole('menuitem', { name: 'Admin' });
     expect(link.getAttribute('href')).toBe('#/admin');
   });
 

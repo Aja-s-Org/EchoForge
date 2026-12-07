@@ -182,8 +182,8 @@ describe('account pages', () => {
     await user.type(screen.getByLabelText('Password'), 'Passw0rd1');
     await user.click(screen.getByRole('button', { name: 'Log in' }));
 
-    expect(await screen.findByRole('button', { name: 'Log out' })).toBeTruthy();
-    expect(screen.getByText('Ada')).toBeTruthy();
+    const menuButton = await screen.findByRole('button', { name: 'Ada' });
+    expect(menuButton.getAttribute('aria-haspopup')).toBe('menu');
     await waitFor(() => expect(window.location.hash).toBe('#/'));
     expect(calls[0]?.body).toEqual({
       email: 'ada@example.com',
@@ -276,7 +276,8 @@ describe('account pages', () => {
       SESSION
     );
 
-    await user.click(screen.getByRole('button', { name: 'Log out' }));
+    await user.click(screen.getByRole('button', { name: 'Ada' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Log out' }));
 
     expect(await screen.findByRole('link', { name: 'Log in' })).toBeTruthy();
     expect(window.localStorage.getItem(ACCOUNT_KEY)).toBeNull();
