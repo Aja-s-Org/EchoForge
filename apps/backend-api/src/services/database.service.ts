@@ -356,9 +356,11 @@ export interface JobKindStats {
 function jobKindStats(jobs: DatabaseVoiceCloningJob[]): JobKindStats {
   const completedJobs = jobs.filter((job) => job.status === 'completed').length;
   const failedJobs = jobs.filter((job) => job.status === 'failed').length;
-  const times = jobs
-    .filter((job) => job.status === 'completed' && job.startedAt && job.completedAt)
-    .map((job) => job.completedAt!.getTime() - job.startedAt!.getTime());
+  const times = jobs.flatMap((job) =>
+    job.status === 'completed' && job.startedAt && job.completedAt
+      ? [job.completedAt.getTime() - job.startedAt.getTime()]
+      : [],
+  );
   return {
     totalJobs: jobs.length,
     completedJobs,
