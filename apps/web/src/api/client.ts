@@ -147,6 +147,13 @@ export class ApiClient {
     );
   }
 
+  /** A short-lived link that plays an enhancement's original recording (#162). */
+  originalPlayback(jobId: string): Promise<ResultPlayback> {
+    return this.authed<ResultPlayback>(
+      `/voice/results/${encodeURIComponent(jobId)}/original/playback`,
+    );
+  }
+
   /** Minutes of audio left: the account's for today, or this visitor's (#115). */
   credits(): Promise<CreditSummary> {
     return this.withAccount((headers) => this.authed<CreditSummary>('/voice/credits', headers));

@@ -88,8 +88,11 @@ function sampleNote(duration: number | undefined): string | undefined {
   return undefined;
 }
 
-/** Explains an API refusal in the words of the form. */
-export function submitError(error: unknown): string {
+/**
+ * Explains an API refusal in the words of the form; `tool` names the feature
+ * in an outage message (the Enhance page shares this, #162).
+ */
+export function submitError(error: unknown, tool: 'clone' | 'enhance' = 'clone'): string {
   if (error instanceof TurnstileError) return error.message;
   // The login ended or couldn't be renewed: the clone stopped rather than
   // running anonymously, and the message says what to do.
@@ -109,7 +112,7 @@ export function submitError(error: unknown): string {
   // mid-session, so the refreshed token dropped the group.
   if (error.code === VOICE_CONSENT_REQUIRED) return VOICE_CONSENT_REQUIRED_MESSAGE;
   if (error.status === 503)
-    return 'Cloning is unavailable right now. Try again in a few minutes.';
+    return `${tool === 'enhance' ? 'Enhancing' : 'Cloning'} is unavailable right now. Try again in a few minutes.`;
   if (error.status >= 500)
     return 'EchoForge hit a problem. Try again in a moment.';
   return error.message;

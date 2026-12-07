@@ -48,6 +48,39 @@ export function sampleProblem(file: { name: string; type: string; size: number }
   return undefined;
 }
 
+/**
+ * A recording's length from decoding all of it, or undefined if the browser
+ * can't. Decoded at 8 kHz, the lowest rate browsers accept, so even an hour
+ * of audio needs little memory.
+ */
+export async function decodedDuration(file: Blob): Promise<number | undefined> {
+  const Context =
+    globalThis.OfflineAudioContext ??
+    (globalThis as { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext;
+  if (!Context || typeof file.arrayBuffer !== 'function') return undefined;
+  try {
+    const context = new Context(1, 1, 8000);
+    const buffer = await context.decodeAudioData(await file.arrayBuffer());
+    return Number.isFinite(buffer.duration) ? buffer.duration : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A recording's length for an enhancement job (#162), which the worker holds
+ * it to. An MP3's header length is only an estimate (variable bit rate files
+ * often have none), so MP3s are decoded; anything else uses the header and is
+ * decoded only when the browser can't read one.
+ */
+export async function recordingDuration(file: File): Promise<number | undefined> {
+  if (sampleContentType(file) === 'audio/mpeg') {
+    const decoded = await decodedDuration(file);
+    if (decoded !== undefined) return decoded;
+  }
+  return (await audioDuration(file)) ?? (await decodedDuration(file));
+}
+
 /** Reads a recording's length in seconds, or undefined if the browser can't decode it. */
 export function audioDuration(file: Blob): Promise<number | undefined> {
   return new Promise((resolve) => {

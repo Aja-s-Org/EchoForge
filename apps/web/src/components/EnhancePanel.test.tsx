@@ -13,7 +13,7 @@ import { JobDetail } from './JobDetail';
 
 vi.mock('../lib/audio', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/audio')>()),
-  audioDuration: vi.fn(async () => 61.5),
+  recordingDuration: vi.fn(async () => 61.5),
 }));
 
 const JOB_ID = 'e'.repeat(32);
@@ -35,8 +35,8 @@ function estimate(durationSeconds: number, maxDurationSeconds = 3600): EnhanceEs
     mode: 'denoise',
     durationSeconds,
     estimatedSeconds: 82,
-    creditSeconds: Math.ceil(durationSeconds),
-    creditRate: 1,
+    creditSeconds: Math.max(1, Math.ceil(durationSeconds * 0.25)),
+    creditRate: 0.25,
     maxDurationSeconds,
     backend: 'cpu',
   };
@@ -113,7 +113,7 @@ describe('Enhance page (#162)', () => {
 
     const shown = await screen.findByTestId('enhance-estimate');
     expect(shown.textContent?.replace(/\s+/g, ' ')).toContain('Takes about 1 min once it starts.');
-    expect(shown.textContent?.replace(/\s+/g, ' ')).toContain('Uses 1 min of audio, of 15 min left.');
+    expect(shown.textContent?.replace(/\s+/g, ' ')).toContain('Uses 0.3 min of audio, of 15 min left.');
     expect(calls[0]?.url).toBe('/api/voice/enhance/estimate?mode=denoise&durationSeconds=61.5');
 
     await user.click(screen.getByRole('button', { name: 'Start enhancing' }));
@@ -144,8 +144,65 @@ describe('Enhance page (#162)', () => {
     expect((screen.getByRole('button', { name: 'Start enhancing' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('plays the original beside the result on the job page', () => {
-    const fetch = vi.fn(async () => json(404, {}));
+  it('explains the upload limit before uploading anything', () => {
+    const problem = recordingProblem({ name: 'long.wav', type: 'audio/wav', size: 120 * 1024 * 1024 });
+    expect(problem).toMatch(/120 MB; uploads can be up to 50 MB/);
+    expect(problem).toMatch(/MP3/);
+  });
+
+  it('offers to retry the estimate after it fails', async () => {
+    let failures = 1;
+    const calls: string[] = [];
+    const fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes('/voice/enhance/estimate')) {
+        if (failures > 0) {
+          failures -= 1;
+          return json(503, { message: 'unavailable' });
+        }
+        return json(200, estimate(61.5));
+      }
+      return json(404, {});
+    });
+    render(
+      <AppContext.Provider
+        value={{ api: new ApiClient({ fetch }), jobs: new JobStore(), accounts: new AccountService({ fetch }) }}
+      >
+        <EnhancePanel credits={CREDITS} />
+      </AppContext.Provider>
+    );
+    const user = userEvent.setup();
+    await user.upload(
+      screen.getByLabelText('Recording to enhance'),
+      new File(['RIFF'], 'noisy.wav', { type: 'audio/wav' })
+    );
+
+    expect(await screen.findByText(/Enhancing is unavailable right now/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Start enhancing' }) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByTestId('enhance-estimate')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(calls.filter((url) => url.includes('/estimate'))).toHaveLength(2);
+  });
+
+  it('plays the original beside the result with a fresh link each time one is needed', async () => {
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockImplementation(async () => undefined);
+    let signed = 0;
+    const fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(`/voice/results/${JOB_ID}/original/playback`)) {
+        signed += 1;
+        return json(200, {
+          playbackUrl: `https://signed.example/original-${signed}.wav`,
+          expiresAt: new Date(Date.now() + 300_000).toISOString(),
+        });
+      }
+      return json(404, {});
+    });
     const status: JobStatusResponse = {
       jobId: JOB_ID,
       kind: 'enhance',
@@ -177,11 +234,70 @@ describe('Enhance page (#162)', () => {
         />
       </AppContext.Provider>
     );
-    expect(screen.getByLabelText('Original recording').getAttribute('src')).toBe(
-      'https://signed.example/original.wav'
-    );
+    // The status's own link (signed for five minutes) is never used.
+    const original = screen.getByLabelText('Original recording');
+    expect(original.getAttribute('src')).toBeNull();
     expect(screen.getByText('After')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'WAV' })).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'WAV' })).toHaveLength(1);
     expect(screen.getByText(/noise removed · 1:02/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Back to Enhance/ }).getAttribute('href')).toBe('#/enhance');
+
+    const user = userEvent.setup();
+    const [playOriginal] = screen.getAllByRole('button', { name: 'Play' });
+    await user.click(playOriginal as HTMLElement);
+    await waitFor(() =>
+      expect(original.getAttribute('src')).toBe('https://signed.example/original-1.wav')
+    );
+    expect(play).toHaveBeenCalledTimes(1);
+
+    // The link expired while paused: the element errors, drops it, and the
+    // next play signs a new one.
+    original.dispatchEvent(new Event('error'));
+    expect(original.getAttribute('src')).toBeNull();
+    await user.click(playOriginal as HTMLElement);
+    await waitFor(() =>
+      expect(original.getAttribute('src')).toBe('https://signed.example/original-2.wav')
+    );
+    expect(signed).toBe(2);
+    play.mockRestore();
+  });
+
+  it('says so when the original can no longer be played', async () => {
+    const fetch = vi.fn(async () => json(410, { message: 'The original recording for this job has expired' }));
+    render(
+      <AppContext.Provider
+        value={{ api: new ApiClient({ fetch }), jobs: new JobStore(), accounts: new AccountService({ fetch }) }}
+      >
+        <JobDetail
+          job={{
+            jobId: JOB_ID,
+            kind: 'enhance',
+            title: 'noisy.wav',
+            voice: 'noisy.wav',
+            script: '',
+            language: '',
+            createdAt: new Date().toISOString(),
+          }}
+          tracked={{
+            status: {
+              jobId: JOB_ID,
+              kind: 'enhance',
+              originalPlaybackUrl: 'https://signed.example/stale.wav',
+              status: 'completed',
+              downloadable: true,
+              createdAt: new Date().toISOString(),
+            },
+          }}
+          now={Date.now()}
+          onRetry={() => undefined}
+        />
+      </AppContext.Provider>
+    );
+    const [playOriginal] = screen.getAllByRole('button', { name: 'Play' });
+    await userEvent.setup().click(playOriginal as HTMLElement);
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      'Could not play the recording. Try again in a moment.'
+    );
   });
 });

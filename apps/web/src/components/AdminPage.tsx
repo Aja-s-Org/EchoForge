@@ -96,7 +96,9 @@ function CloneRow({ clone }: { clone: AdminClone }) {
     clone.backend === 'gpu' ? 'GPU' : 'CPU',
     clone.scope === 'account' ? 'Signed in' : clone.scope === 'anonymous' ? 'Anonymous' : 'API key',
     clone.kind === 'enhance'
-      ? `Enhance (${clone.enhancement?.mode ?? 'denoise'}) · ${formatClock(clone.enhancement?.durationSeconds ?? 0)}`
+      ? `Enhance (${clone.enhancement?.mode ?? 'denoise'}) · ${formatClock(clone.enhancement?.durationSeconds ?? 0)}${
+          clone.enhancement?.fileName ? ` · ${clone.enhancement.fileName}` : ''
+        }`
       : `${formatCount(clone.textLength)} characters`,
     clone.chargedSeconds !== undefined ? `${formatMinutes(clone.chargedSeconds)} charged` : undefined,
   ]
@@ -638,7 +640,8 @@ function CloneDetailView({ jobId }: { jobId: string }) {
               <dt>Enhancement</dt>
               <dd>
                 {data.enhancement?.mode ?? 'denoise'}, {formatClock(data.enhancement?.durationSeconds ?? 0)}{' '}
-                recording, charged {data.enhancement?.creditRate ?? 1} s of audio per second
+                recording{data.enhancement?.fileName ? ` (${data.enhancement.fileName})` : ''}, charged{' '}
+                {data.enhancement?.creditRate ?? 0.25} s of audio per second
               </dd>
             </>
           ) : (

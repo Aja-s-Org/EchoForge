@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { ApiError } from '../api/errors';
 import type { CreditSummary, EnhanceEstimate, EnhanceMode } from '../api/types';
-import { ACCEPT_ATTRIBUTE, audioDuration, MAX_SAMPLE_BYTES, sampleContentType } from '../lib/audio';
+import { ACCEPT_ATTRIBUTE, MAX_SAMPLE_BYTES, recordingDuration, sampleContentType } from '../lib/audio';
 import { formatApprox, formatClock, formatMinutes } from '../lib/format';
 import { useServices } from '../state/AppContext';
 import { jobHref, navigate } from '../state/useRoute';
@@ -25,11 +25,29 @@ interface ChosenFile {
   duration?: number | null;
 }
 
-/** Why a file can't be enhanced, or undefined if it can. */
+/** The upload limit in MB (VOICE_SAMPLE_MAX_BYTES), for messages. */
+const MAX_MB = Math.round(MAX_SAMPLE_BYTES / 1024 / 1024);
+
+/**
+ * The longest recording a default deployment enhances (#162); the estimate
+ * gives this deployment's own figure once a file is chosen.
+ */
+const DEFAULT_MAX_DURATION = 'an hour';
+
+/**
+ * Why a file can't be enhanced, or undefined if it can. Checked before
+ * anything is uploaded: storage refuses a file over the size limit.
+ */
 export function recordingProblem(file: { name: string; type: string; size: number }): string | undefined {
   if (!sampleContentType(file)) return 'Use a WAV, MP3, FLAC or OGG recording.';
   if (file.size === 0) return 'That file is empty.';
-  if (file.size > MAX_SAMPLE_BYTES) return 'That file is over 50 MB. Try a shorter or compressed (MP3, OGG) recording.';
+  if (file.size > MAX_SAMPLE_BYTES) {
+    return (
+      `That file is ${(file.size / 1024 / 1024).toFixed(0)} MB; uploads can be up to ${MAX_MB} MB. ` +
+      'Save long recordings as MP3 (or OGG): an hour of speech as a 64 kbps MP3 is about 29 MB, ' +
+      `while a WAV file reaches ${MAX_MB} MB after about 4½ minutes.`
+    );
+  }
   return undefined;
 }
 
@@ -57,6 +75,8 @@ export function EnhancePanel({
   const [mode, setMode] = useState<EnhanceMode>('denoise');
   const [estimate, setEstimate] = useState<EnhanceEstimate>();
   const [estimateError, setEstimateError] = useState<string>();
+  // Bumped by "Retry" to ask for the estimate again after a failure.
+  const [estimateAttempt, setEstimateAttempt] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState<string>();
@@ -75,12 +95,12 @@ export function EnhancePanel({
         if (current) setEstimate(result);
       })
       .catch((caught: unknown) => {
-        if (current) setEstimateError(submitError(caught));
+        if (current) setEstimateError(submitError(caught, 'enhance'));
       });
     return () => {
       current = false;
     };
-  }, [api, mode, duration]);
+  }, [api, mode, duration, estimateAttempt]);
 
   const pick = async (file: File | undefined) => {
     if (!file) return;
@@ -93,7 +113,9 @@ export function EnhancePanel({
     }
     setFileError(undefined);
     setChosen({ file });
-    const seconds = (await audioDuration(file)) ?? null;
+    // The worker refuses a recording much longer than this, so MP3s (whose
+    // header length is an estimate) are measured by decoding them.
+    const seconds = (await recordingDuration(file)) ?? null;
     setChosen((current) => (current?.file === file ? { file, duration: seconds } : current));
   };
 
@@ -147,14 +169,14 @@ export function EnhancePanel({
       onStarted?.(accepted.jobId);
       navigate(jobHref(accepted.jobId));
     } catch (caught) {
-      setError(submitError(caught));
+      setError(submitError(caught, 'enhance'));
       if (caught instanceof ApiError && caught.status === 402) onCreditsChanged?.();
     } finally {
       setPhase('idle');
     }
   };
 
-  const modeInfo = ENHANCE_MODES.find((option) => option.value === mode) ?? ENHANCE_MODES[0]!;
+  const modeInfo = ENHANCE_MODES.find((option) => option.value === mode);
   const buttonLabel =
     phase === 'uploading' ? 'Uploading recording…' : phase === 'queuing' ? 'Starting…' : 'Start enhancing';
 
@@ -248,7 +270,10 @@ export function EnhancePanel({
                 </div>
                 <div className="stack-4 center">
                   <p className="dropzone-title">{dragging ? 'Release to use this recording' : 'Drop an audio file here'}</p>
-                  <p className="dropzone-hint">WAV, MP3, FLAC or OGG · up to 50 MB</p>
+                  <p className="dropzone-hint">
+                    WAV, MP3, FLAC or OGG · up to {MAX_MB} MB and {DEFAULT_MAX_DURATION}
+                  </p>
+                  <p className="dropzone-hint">For recordings over a few minutes, use MP3: WAV files reach {MAX_MB} MB after about 4½ minutes.</p>
                 </div>
                 <button type="button" className="btn btn-primary" onClick={() => fileInput.current?.click()}>
                   <NoteIcon size={18} />
@@ -288,7 +313,7 @@ export function EnhancePanel({
             ))}
           </select>
           <p id={ids.modeHelp} className="field-note">
-            {modeInfo.help} The result is a 48 kHz WAV file.
+            {modeInfo?.help} The result is a 48 kHz WAV file.
           </p>
 
           {estimate && !tooLong && (
@@ -322,6 +347,15 @@ export function EnhancePanel({
                 <>
                   <ClockIcon size={16} />
                   {statusText}
+                  {estimateError && !unreadable && (
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() => setEstimateAttempt((attempt) => attempt + 1)}
+                    >
+                      Retry
+                    </button>
+                  )}
                 </>
               )}
             </p>
