@@ -32,6 +32,10 @@ export interface CloneRequest {
   voiceSampleFile: string;
   transcription: string;
   language?: string;
+  /** 0.25 to 2.0; the API uses 0.5 when left out (#121). */
+  expressiveness?: number;
+  /** 0 to 1.0; the API uses 0.5 when left out (#121). */
+  pacing?: number;
   /** The ticked voice-consent box (#119); admins send none. */
   voiceConsent?: { accepted: true; version: string };
 }
