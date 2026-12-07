@@ -168,7 +168,11 @@ data "aws_iam_policy_document" "dynamodb_api" {
       "dynamodb:DeleteItem",
       "dynamodb:Query",
       "dynamodb:Scan",
+      "dynamodb:BatchGetItem",
       "dynamodb:TransactWriteItems",
+      # Authorized separately from TransactWriteItems: a signed-in clone's
+      # transaction checks the owner's disabled marker (#117, #155).
+      "dynamodb:ConditionCheckItem",
     ]
     resources = [
       aws_dynamodb_table.voice_jobs.arn,
