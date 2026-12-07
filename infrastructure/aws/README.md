@@ -159,13 +159,18 @@ yet; a reused image just gets the release tag added (#143). See
 [Image tags and skipped builds](../../docs/deploy/aws/release.md#image-tags-and-skipped-builds).
 
 The lifecycle policy keeps the newest `ecr_release_images_to_keep` `inputs-*`
-images by push time and the newest `ecr_release_images_to_keep` images that
-only have `v*` tags (pushed before #143), and expires untagged layers after
-seven days. ECR applies the first rule whose tag filter matches an image, so
-the `v*` rule never expires an `inputs-*` image, even one carrying many release
-tags. Images are only pushed when their inputs change, so the deployed image is
-the newest one unless deploys pushed images and then failed before `apply`. Repositories use `force_delete = true` so a teardown is not blocked
-by leftover images.
+images by push time and the newest `ecr_release_images_to_keep` images with a
+`v*` tag, and expires untagged layers after seven days. ECR applies the first
+rule whose tag filter matches an image, so the `v*` rule never expires an
+`inputs-*` image, even one carrying many release tags. New images carry `v*`
+tags too, though, so they count toward the `v*` rule's newest N: images pushed
+before #143 (which only have `v*` tags) expire once N newer `v*`-tagged images
+of any kind have been pushed. Images are only pushed when their inputs change,
+so the deployed image is the newest one unless deploys pushed images and then
+failed before `apply`, or after a rollback (see
+[Roll back or redeploy](../../docs/deploy/aws/release.md#roll-back-or-redeploy)).
+Repositories use `force_delete = true` so a teardown is not blocked by leftover
+images.
 
 ## Storage
 
