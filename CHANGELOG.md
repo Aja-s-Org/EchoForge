@@ -1,3 +1,14 @@
+## 0.1.0-alpha.36 (2026-12-07)
+
+### 🩹 Fixes
+
+- **api:** keep aws errors and request context out of error responses ([#155](https://github.com/Aja-s-Org/EchoForge/pull/155))
+- **infra:** let the api run condition checks and batch reads on the jobs table ([#155](https://github.com/Aja-s-Org/EchoForge/pull/155), [#117](https://github.com/Aja-s-Org/EchoForge/issues/117))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.35 (2026-12-07)
 
 ### 🚀 Features
