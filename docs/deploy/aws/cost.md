@@ -16,6 +16,7 @@ AWS costs are dominated by clone compute when used, and by a small fixed baselin
 | Secrets Manager             | Fixed monthly cost per secret.                                                                                                                                         |
 | CloudWatch Logs             | Ingestion/storage; retention is configured (14 days by default in Terraform).                                                                                          |
 | CloudFront                  | Pay per request and data transfer; invalidation `/*` once per release is within free tier for normal use.                                                              |
+| SES                         | Only with [clone-finished emails](/deploy/aws/notifications) turned on: about $0.10 per 1,000 emails, no monthly fee.                                                  |
 
 ## CPU clones
 

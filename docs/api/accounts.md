@@ -27,9 +27,9 @@ All bodies are JSON. The account routes fail closed: with no Turnstile secret th
 | `POST /api/auth/forgot-password` | `email`, `turnstileToken`                                       | `200 { destination }`                                         |
 | `POST /api/auth/reset-password`  | `email`, `code`, `password`                                     | `204`                                                         |
 | `POST /api/auth/log-out`         | `refreshToken`                                                  | `204`, always                                                 |
-| `GET /api/auth/me`               | header `Authorization: Bearer <ID token>`                       | `200 { sub, email, name, theme, admin }`                      |
+| `GET /api/auth/me`               | header `Authorization: Bearer <ID token>`                       | `200 { sub, email, name, theme, notifyLongClones, admin }`    |
 
-`user` carries `sub`, `username`, `email`, `name` and `theme` (the saved [theme](#settings), when there is one), and `admin: true` for a member of the `admin` group ([admins](./admin#who-is-an-admin), #117). `/auth/me` always returns `admin`, `true` or `false`. `accessToken` lasts as long as the ID token and is only sent to the [settings](#settings) routes.
+`user` carries `sub`, `username`, `email`, `name` and `theme` (the saved [theme](#settings), when there is one), `notifyLongClones` ([clone-finished emails](#clone-finished-emails), `false` only when the user turned them off), and `admin: true` for a member of the `admin` group ([admins](./admin#who-is-an-admin), #117). `/auth/me` always returns `admin`, `true` or `false`, and `notifyLongClones`. `accessToken` lasts as long as the ID token and is only sent to the [settings](#settings) routes.
 
 Errors use the usual `{ statusCode, message }` body, with a message that can be shown as it is:
 
@@ -50,21 +50,39 @@ Errors use the usual `{ statusCode, message }` body, with a message that can be 
 
 ## Settings {#settings}
 
-A logged-in user can change their display name, email and theme, and delete their account. Every settings route needs two headers for the same user:
+A logged-in user can change their display name, email, theme and [clone-finished emails](#clone-finished-emails), and delete their account. Every settings route needs two headers for the same user:
 
 - `Authorization: Bearer <ID token>`: who is calling, verified as on every account route.
 - `X-Account-Access-Token: <access token>`: the bare Cognito access token from log-in or refresh. The API checks its signature, expiry, issuer, client and `token_use: access`, and refuses it unless its `sub` matches the ID token's.
 
 The API then calls Cognito with that access token (`UpdateUserAttributes`, `VerifyUserAttribute`, `DeleteUser`), so Cognito itself only ever changes the caller's account. No route takes an account ID, so there is no way to point one at someone else.
 
-| Route                            | Body                                                                                          | Success                                               |
-| -------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `PATCH /api/account/profile`     | `name` (up to 64 characters; `""` removes it), `theme` (`light`, `dark` or `system`), or both | `204`                                                 |
-| `POST /api/account/email`        | `email`, `currentPassword`                                                                    | `200 { destination }`; a code goes to the new address |
-| `POST /api/account/email/verify` | `code`                                                                                        | `204`                                                 |
-| `DELETE /api/account`            | `currentPassword`                                                                             | `204`                                                 |
+| Route                            | Body                                                                                                                                | Success                                               |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `PATCH /api/account/profile`     | Any of `name` (up to 64 characters; `""` removes it), `theme` (`light`, `dark` or `system`), `notifyLongClones` (`true` or `false`) | `204`                                                 |
+| `POST /api/account/email`        | `email`, `currentPassword`                                                                                                          | `200 { destination }`; a code goes to the new address |
+| `POST /api/account/email/verify` | `code`                                                                                                                              | `204`                                                 |
+| `DELETE /api/account`            | `currentPassword`                                                                                                                   | `204`                                                 |
 
-The ID token carries `name`, `email` and `custom:theme`, so after a change the web app refreshes its tokens to show the new values. A name and a theme sent together are saved in one Cognito call. Removing the name (`""`) is a separate call that runs first; if the theme then fails, the error has `code: "ProfilePartiallySaved"`, and sending the same request again is harmless.
+The ID token carries `name`, `email`, `custom:theme` and `custom:notify_long`, so after a change the web app refreshes its tokens to show the new values. A name, a theme and `notifyLongClones` sent together are saved in one Cognito call. Removing the name (`""`) is a separate call that runs first; if the rest then fails, the error has `code: "ProfilePartiallySaved"`, and sending the same request again is harmless.
+
+### Clone-finished emails {#clone-finished-emails}
+
+A clone expected to take more than 5 minutes (`VOICE_NOTIFY_MIN_SECONDS`, see [configuration](./configuration#clone-finished-emails)) can finish long after the user stopped watching. When a signed-in user's long clone completes or fails, the API emails them once (#120):
+
+- whether the clone completed or failed;
+- a link to it on the [History page](./history), `<site>/#/history/<jobId>`, never a file link: the page signs a fresh download for the signed-in owner, so a forwarded email gives nobody else the audio;
+- for a completed clone, when the audio is deleted: 24 hours after it finished.
+
+The email never contains the clone's text. It goes to the account's verified email, read from Cognito (`AdminGetUser`) when the clone finishes, so a changed email is used straight away.
+
+Who gets one: only clones with an owner (`ownerSub`) whose estimate (`estimatedTime`) was over the threshold, from an enabled account with the setting on. Anonymous clones, API-key clones and admins' clones (`voiceConsentExempt: "admin"`) never get one, nor do clones cancelled when an admin disabled the account.
+
+**The setting.** `notifyLongClones` on `PATCH /api/account/profile` is stored as the Cognito custom attribute `custom:notify_long` (`on` or `off`). It is on by default: an account that never changed it, including every account made before #120, gets the emails. **Email me when long clones finish** on the settings page changes it.
+
+**Exactly once.** On AWS the jobs table's DynamoDB Stream triggers the email for every move into `completed` or `failed`, whoever wrote it: a worker event, the sweep, or a worker's own fallback write. Locally, and with the in-memory store, the API sends it straight after its own write. Before sending, the API claims the email with a conditional write on the job: `notifiedAt` is set only if the job has none. A redelivered stream record or a replayed event finds the claim and sends nothing. If the send then fails, the claim is removed again; a transient failure (throttling, an SES outage) asks the stream to retry, which sends it then, and a permanent one (SES refusing the address) is logged and not retried, so at most one email is missed rather than a stream stuck on it.
+
+Emails use Amazon SES; [deploying them](/deploy/aws/notifications) takes a verified sender and SES production access.
 
 **The current password.** Changing the email and deleting the account need the current password, so a stolen or left-open login cannot take over or delete the account. The API checks it with the same Cognito call as log-in (`InitiateAuth`, `USER_PASSWORD_AUTH` with the client's `SECRET_HASH`), using the username from the verified ID token, and refuses unless Cognito authenticated the same `sub`. The tokens that call returns are revoked and never sent back. The password is never logged, and validation errors name the field, never the value. Verifying the code (`email/verify`) does not ask again.
 
@@ -107,6 +125,8 @@ One window remains: ID tokens are checked statelessly, so one issued before the 
 The pages are at `#/sign-up`, `#/confirm`, `#/log-in`, `#/forgot-password` and `#/settings`; logged out, the header has **Settings**, **Log in** and **Sign up**; logged in, it ends with the account name (first letter capitalised for display), which opens a menu with **History**, **Settings**, **Admin** for admins, and **Log out**. See [Account menu](/components/web-app). The login is kept in `localStorage`, so it lasts across tabs until logout.
 
 The theme (light, dark, or follow the system, the default) is on the settings page for everyone. It applies at once and is kept in `localStorage` (`echoforge.theme`). For a logged-in user it is also saved as the `custom:theme` attribute; logging in on another browser applies the saved theme. Saves go one at a time and only the newest choice is sent next, so quick changes always leave the account on the last one. A small script in `index.html` sets the theme before the page paints, so light mode never flashes dark.
+
+For a logged-in user the settings page also has **Email me when long clones finish** ([clone-finished emails](#clone-finished-emails)), ticked by default. Changing it saves straight away; if the save fails the box goes back and the page says why. The email's link opens `#/history/<jobId>`, which highlights that clone in the history. A logged-out visitor is sent to log in first and comes back to the clone afterwards (`sessionStorage`, `echoforge.returnTo`).
 
 The change-email form and the delete confirmation ask for the current password, which is cleared from the form after each attempt. The code step of an email change survives a reload of the tab (`sessionStorage`, `echoforge.pendingEmailChange`) and has a **Resend code** action.
 

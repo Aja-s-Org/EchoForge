@@ -5,7 +5,7 @@
 ## Cost
 
 - Lite and Essentials are free up to 10,000 monthly active users; Lite costs less per user after that. Nothing runs when nobody signs in.
-- Emails use Cognito's built-in sender (`COGNITO_DEFAULT`): free, about 50 emails a day for the pool. When that becomes too few, switch to SES, which needs production access from AWS.
+- Emails use Cognito's built-in sender (`COGNITO_DEFAULT`): free, about 50 emails a day for the pool. When that becomes too few, switch to SES, which needs production access from AWS. The [clone-finished emails](/deploy/aws/notifications) (#120) already use SES.
 - The client secret is a Lambda environment variable (encrypted at rest), like `CLOUDFRONT_ORIGIN_VERIFY`, rather than a Secrets Manager secret with a monthly fee.
 - No WAF: Turnstile is the bot check, and it needs the same Turnstile secret as web sessions (see [AWS web sessions](/deploy/aws/web-sessions#turnstile)). Until that secret is stored, the account routes return `503`, independently of `web_session_require_turnstile`.
 
@@ -37,6 +37,7 @@ The [settings](/api/accounts#settings) routes add one custom attribute to the us
 - The settings routes call Cognito with the user's own access token, so the API role needs no `cognito-idp` permissions. The current-password check on email changes and deletion uses the app client's existing `ALLOW_USER_PASSWORD_AUTH` flow with its secret, as log-in does, so neither the app client nor IAM changes for it.
 - The per-account limits on those routes (`ACCOUNT_EMAIL_CHANGES_PER_HOUR`, default 3, and `ACCOUNT_PASSWORD_FAILURES_PER_HOUR`, default 5) are counter items in the web-sessions table, which the API role can already update and which already has TTL on `expiresAt`. Set the variables on the Lambda only to change the defaults.
 - Deleting an account deletes the user's result files, which needs `s3:DeleteObject` on the samples bucket for the API role, as for [clone history](/api/history) deletes.
+- A second custom attribute, `custom:notify_long`, holds the **Email me when long clones finish** setting (#120). It is added the same way, in place; see [clone-finished emails](/deploy/aws/notifications#what-it-changes-in-aws).
 
 ## Admins {#admins}
 
@@ -79,6 +80,7 @@ After a release, on the deployed site:
 6. In **Settings**, change the display name (the header shows it, first letter capitalised) and the theme, then log in on another browser: the theme follows.
 7. Change the email: before entering the code the old email still logs in and the new one does not; after it, the reverse.
 8. Delete a test account: you are logged out, its clones are gone from S3 and DynamoDB, and the same email can sign up again.
-9. Log in as an admin: the account menu under your name shows **Admin**. Find a test user, grant them a few minutes, disable them (they can't log in) and enable them again. The **Usage** tab shows today's minutes, and a normal account opening `#/admin` sees "Admins only".
+9. With [clone-finished emails](/deploy/aws/notifications#checking-a-deploy) turned on, a long clone emails its owner once.
+10. Log in as an admin: the account menu under your name shows **Admin**. Find a test user, grant them a few minutes, disable them (they can't log in) and enable them again. The **Usage** tab shows today's minutes, and a normal account opening `#/admin` sees "Admins only".
 
 Users can be listed, disabled or deleted in the Cognito console, or with `aws cognito-idp admin-*` commands.
