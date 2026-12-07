@@ -109,7 +109,9 @@ jobs:
           builds="$(printf '%s' "$images" | jq -c '{include: [.include[] | . as $i
             | ($i.platforms | split(",")[]) as $platform
             | ($platform | ltrimstr("linux/")) as $arch
-            | if $platform == "linux/amd64" or $platform == "linux/arm64" then . else
+            | if ($i.image | contains("--")) then
+                error("image name \($i.image) contains \"--\", the digest artifacts separator")
+              elif $platform == "linux/amd64" or $platform == "linux/arm64" then . else
                 error("no native runner for \($platform) (\($i.image))") end
             | {image: $i.image, dockerfile: $i.dockerfile, build: $i.build, tag: $i.tag,
                platform: $platform, arch: $arch,
@@ -232,7 +234,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: steps.exists.outputs.exists != 'true'
         with:
-          name: digest-${{ matrix.image }}-${{ matrix.arch }}
+          name: digest-${{ matrix.image }}--${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/${{ matrix.arch }}
           if-no-files-found: error
           retention-days: 1
@@ -301,10 +303,13 @@ jobs:
             --image-manifest-media-type "$(printf '%s' "$image" | jq -r '.imageManifestMediaType')" \
             --image-digest "$(printf '%s' "$image" | jq -r '.imageId.imageDigest')" >/dev/null
           echo "Tagged $REPOSITORY:$TAG as $RELEASE_TAG"
+      # "--" ends the image name: digest-voice-inference-* would also match
+      # voice-inference-gpu's artifact, whose amd64 file would then overwrite
+      # this image's. Image names never contain "--".
       - uses: actions/download-artifact@v8
         if: steps.exists.outputs.exists != 'true'
         with:
-          pattern: digest-${{ matrix.image }}-*
+          pattern: digest-${{ matrix.image }}--*
           merge-multiple: true
           path: ${{ runner.temp }}/digests
       - uses: aws-actions/amazon-ecr-login@v2
