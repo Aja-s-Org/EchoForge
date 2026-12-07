@@ -37,12 +37,22 @@ Every release commit bumps `version` in each workspace `package.json`. No image 
 In the workflow:
 
 1. The `release` job computes the three tags and writes them to the run summary.
-2. Each `images` job checks ECR for its `inputs-<hash>` tag. If it's there, the job only adds the release tag to that image with `aws ecr put-image` (no push or rebuild) and stops: no checkout, `npm ci`, QEMU or build. That takes seconds. Otherwise it builds and pushes the image with both tags, as before; the release tag is left out if it's already in ECR, for example from a partial push before a re-run, because an immutable repository refuses to push an existing tag again. Only a "not found" answer from ECR counts as a missing tag: any other error, such as denied access or a missing repository, fails the job instead of starting a rebuild, and throttling is retried a few times first.
-3. Terraform gets each image's `inputs-<hash>` tag. An unchanged image keeps its URI, so its ECS task definition and the API Lambda stay as they are; the plan only shows changes for the images that were rebuilt.
+2. The `image-builds` jobs build each image once per architecture, each on a runner of that architecture (#146): `ubuntu-latest` for amd64 and `ubuntu-24.04-arm` for arm64, so nothing is emulated. That makes four jobs: `backend-api` (arm64), `voice-inference` (amd64 and arm64) and `voice-inference-gpu` (amd64). Each first checks ECR for the image's `inputs-<hash>` tag and, if it's there, stops: no `npm ci` or build. Otherwise it builds and pushes its image by digest only, with no tag, and passes the digest to the next job as a workflow artifact.
+3. One `images` job per image checks ECR for the `inputs-<hash>` tag again. If it's there, the job only adds the release tag to that image with `aws ecr put-image` (no push or rebuild). That takes seconds. Otherwise it tags what `image-builds` pushed with `inputs-<hash>` and the release tag:
+   - the CPU worker's two digests are merged into one multi-architecture manifest with `docker buildx imagetools create`, so Fargate pulls the same `inputs-<hash>` tag on X86_64 and ARM64;
+   - a single-architecture image (`backend-api`, `voice-inference-gpu`) is tagged as it is with `aws ecr put-image`, because the API Lambda needs a plain image manifest, not a multi-architecture index.
+
+   The release tag is left out if it's already in ECR, for example from a partial push before a re-run, because an immutable repository refuses to push an existing tag again. Only a "not found" answer from ECR counts as a missing tag: any other error, such as denied access or a missing repository, fails the job instead of starting a rebuild, and throttling is retried a few times first. The check is in [`.github/scripts/ecr-tag-exists.sh`](https://github.com/Aja-s-Org/EchoForge/blob/main/.github/scripts/ecr-tag-exists.sh).
+
+   No per-architecture tag is ever pushed, so the immutable repositories only hold `inputs-*` and release tags. If a run fails between the builds and the tagging, the untagged per-architecture images expire under the lifecycle policy's untagged rule; a re-run that finds no `inputs-<hash>` tag rebuilds them.
+
+4. Terraform gets each image's `inputs-<hash>` tag. An unchanged image keeps its URI, so its ECS task definition and the API Lambda stay as they are; the plan only shows changes for the images that were rebuilt.
 
 The release tag on each image shows in ECR which releases shipped it; Terraform doesn't use it.
 
-**Time saved.** The arm64 half of the CPU worker builds under QEMU, which takes about 12 to 18 minutes. Before #143 every release rebuilt every image. Now a release that doesn't touch the worker (most API, web or docs changes) skips it, and the images stage takes as long as the API build alone, a few minutes. A release that only touches web app source or docs skips all three. A release that changes the worker still builds it, so it takes as long as before.
+**Time saved.** Before #143 every release rebuilt every image, and the arm64 half of the CPU worker built under QEMU on an x64 runner, which took about 12 to 18 minutes. Now a release that doesn't touch the worker (most API, web or docs changes) skips it, and the images stage takes as long as the API build alone, a few minutes. A release that only touches web app source or docs skips all three. A release that changes the worker builds both halves at the same time on native runners (#146), so it takes about as long as the amd64 build, plus a short merge job.
+
+**Native arm64 runners.** GitHub's standard arm64 Linux runner (2 cores) costs $0.005 a minute on private repositories, against $0.006 for x64, and both draw from the plan's included minutes. The arm64 jobs (`backend-api` and the CPU worker's arm64 half) run on it. A skipped image still starts its build jobs for the ECR check, which takes well under a minute each.
 
 **Not covered.** Git can't see the base images (`python:3.12-slim-bookworm`, `public.ecr.aws/lambda/nodejs:24`), apt packages, unpinned pip build tools, or the settings of the build step in the workflow (build args, provenance). An image isn't rebuilt only because its base image has new security fixes. To force a rebuild, bump that image's `epoch` in `scripts/image-inputs.mjs`. When you add an input to a Dockerfile or an nx build target, add it there too; `scripts/image-inputs.test.mjs` checks that every `COPY` source in each Dockerfile is hashed.
 
@@ -53,8 +63,6 @@ Some consequences of hashing files rather than resolved versions:
 - **The Python patch version isn't hashed.** The workflow asks `setup-python` for `3.12`, and the exact 3.12.x it installs (used by the nx build steps) isn't part of the hash.
 
 To see what's hashed for an image: `node scripts/image-inputs.mjs files voice-inference`.
-
-**Native arm64 runners.** GitHub's standard arm64 Linux runner (2 cores) is available to private repositories at $0.005 a minute, against $0.006 for x64, so it would cost less than QEMU. It isn't used yet: the CPU worker is a single multi-architecture image, so building each half on its own runner needs a separate job per architecture and a step that merges them into one manifest. With unchanged workers now skipped, the QEMU build only runs for releases that change the worker.
 
 ## Required repository configuration
 
