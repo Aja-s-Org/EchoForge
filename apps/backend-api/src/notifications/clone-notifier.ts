@@ -8,7 +8,14 @@ import {
 import { JobStore, VoiceJob } from '../jobs/job-store';
 import { JOB_STORE } from '../jobs/job-store.factory';
 import { buildCloneEmail } from './clone-email';
-import { MailSendError, Mailer, MAILER, createMailer } from './mailer';
+import {
+  MailSendError,
+  Mailer,
+  MAILER,
+  createMailer,
+  errorName,
+  isTransientAwsError,
+} from './mailer';
 import { VoiceNotifyConfig, getVoiceNotifyConfig } from './notify.config';
 import {
   CognitoNotifyRecipients,
@@ -34,7 +41,8 @@ export type NotifyOutcome =
   | 'opted-out'
   | 'lookup-failed'
   | 'claim-failed'
-  | 'send-failed';
+  | 'send-failed'
+  | 'send-unconfirmed';
 
 export interface NotifyResult {
   outcome: NotifyOutcome;
@@ -104,11 +112,14 @@ export class StreamCloneFinishedHook implements CloneFinishedHook {
  *
  * No duplicates: before sending, `claimNotification` sets the job's
  * `notifiedAt` with a conditional write, so a redelivered stream record or a
- * replayed event finds the claim and sends nothing. If the send then fails,
- * the claim is given back (`releaseNotification`) and, when the error is
- * transient, the stream is asked to retry, which sends it then. A permanent
- * failure (SES refusing the recipient, say) is logged and not retried: one
- * missed email rather than a stream shard stuck on it.
+ * replayed event finds the claim and sends nothing. If the send then fails
+ * clearly before SES took the message (throttling, a 5xx), the claim is
+ * given back (`releaseNotification`) and the stream is asked to retry, which
+ * sends it then. After a timeout or a dropped connection the claim stays and
+ * nothing retries, since SES may already have sent it: at most once, so one
+ * missed email rather than a duplicate. A permanent failure (SES refusing
+ * the recipient, say) keeps the claim and is not retried either: one missed
+ * email rather than a stream shard stuck on it.
  */
 @Injectable()
 export class CloneNotifier implements OnModuleInit {
@@ -171,14 +182,21 @@ export class CloneNotifier implements OnModuleInit {
     if (skip) return { outcome: skip, retry: false };
     const ownerSub = job.ownerSub as string;
 
+    // Cognito and claim errors are retried only when they are transient
+    // (throttling, a 5xx, a network problem). A permanent one (AccessDenied,
+    // ResourceNotFound, a bad parameter) would fail every retry the same way
+    // and hold up the stream shard, so it is logged and dropped.
     let recipient;
     try {
       recipient = await this.recipients.find(ownerSub);
     } catch (error) {
+      const retry = isTransientAwsError(error);
+      // The name only: Cognito messages can quote the request.
       this.logger.error(
-        `Could not look up the owner of job ${jobId} for its email: ${errorMessage(error)}`
+        `Could not look up the owner of job ${jobId} for its email: ${errorName(error)}` +
+          (retry ? '; asking for a retry' : '; not retrying')
       );
-      return { outcome: 'lookup-failed', retry: true };
+      return { outcome: 'lookup-failed', retry };
     }
     if (!recipient) return { outcome: 'no-recipient', retry: false };
     if (!recipient.notifyLongClones) return { outcome: 'opted-out', retry: false };
@@ -187,8 +205,12 @@ export class CloneNotifier implements OnModuleInit {
     try {
       claimed = await store.claimNotification(jobId, now);
     } catch (error) {
-      this.logger.error(`Could not claim the email for job ${jobId}: ${errorMessage(error)}`);
-      return { outcome: 'claim-failed', retry: true };
+      const retry = isTransientAwsError(error);
+      this.logger.error(
+        `Could not claim the email for job ${jobId}: ${errorName(error)}` +
+          (retry ? '; asking for a retry' : '; not retrying')
+      );
+      return { outcome: 'claim-failed', retry };
     }
     if (!claimed) return { outcome: 'already-notified', retry: false };
 
@@ -202,13 +224,33 @@ export class CloneNotifier implements OnModuleInit {
     try {
       await this.mailer.send({ to: recipient.email, ...email });
     } catch (error) {
-      const transient = error instanceof MailSendError ? error.transient : true;
-      await this.release(jobId, now);
+      // At most once. Only a clear pre-send failure (throttling, a 5xx: SES
+      // answered and did not take the message) gives the claim back and asks
+      // for a retry. After a timeout or a dropped connection SES may already
+      // have accepted the message, so the claim stays and nothing retries:
+      // a missed email is better than a duplicate. A permanent failure keeps
+      // the claim too, so a replayed record does not try again. Anything that
+      // is not a MailSendError is unknown and treated as ambiguous.
+      const failure = error instanceof MailSendError ? error : undefined;
+      if (failure?.transient) {
+        await this.release(jobId, now);
+        this.logger.error(
+          `Could not email the owner of ${job.status} job ${jobId}: ${failure.message}; ` +
+            'asking for a retry'
+        );
+        return { outcome: 'send-failed', retry: true };
+      }
+      if (!failure || failure.ambiguous) {
+        this.logger.error(
+          `Sending the email for ${job.status} job ${jobId} may or may not have worked ` +
+            `(${failure ? failure.message : errorName(error)}); keeping the claim, not retrying`
+        );
+        return { outcome: 'send-unconfirmed', retry: false };
+      }
       this.logger.error(
-        `Could not email the owner of ${job.status} job ${jobId}: ${errorMessage(error)}` +
-          (transient ? '; asking for a retry' : '; not retrying')
+        `Could not email the owner of ${job.status} job ${jobId}: ${failure.message}; not retrying`
       );
-      return { outcome: 'send-failed', retry: transient };
+      return { outcome: 'send-failed', retry: false };
     }
     this.logger.log(`Emailed the owner of ${job.status} job ${jobId}`);
     return { outcome: 'sent', retry: false };

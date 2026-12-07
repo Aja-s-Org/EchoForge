@@ -6,6 +6,7 @@ import {
   NoopMailer,
   SesMailer,
   createMailer,
+  isAmbiguousSendError,
   isTransientAwsError,
 } from './mailer';
 
@@ -61,6 +62,31 @@ describe('SesMailer (#120)', () => {
     expect((error as MailSendError).transient).toBe(false);
     // The address is never in the error message.
     expect((error as MailSendError).message).not.toContain('owner@example.test');
+  });
+
+  it('marks a timeout or a dropped connection as ambiguous, not transient', async () => {
+    for (const failure of [
+      Object.assign(new Error('timed out'), { name: 'TimeoutError', $retryable: {} }),
+      Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }),
+    ]) {
+      const error = await new SesMailer('s@example.test', {
+        send: vi.fn().mockRejectedValue(failure),
+      })
+        .send(message)
+        .catch((caught: unknown) => caught);
+      expect(error).toMatchObject({ name: 'MailSendError', transient: false, ambiguous: true });
+    }
+  });
+});
+
+describe('isAmbiguousSendError', () => {
+  it('recognises timeouts and lost connections only', () => {
+    expect(isAmbiguousSendError({ name: 'TimeoutError' })).toBe(true);
+    expect(isAmbiguousSendError({ name: 'NetworkingError' })).toBe(true);
+    expect(isAmbiguousSendError({ code: 'ETIMEDOUT' })).toBe(true);
+    expect(isAmbiguousSendError({ name: 'ThrottlingException' })).toBe(false);
+    expect(isAmbiguousSendError({ $metadata: { httpStatusCode: 503 } })).toBe(false);
+    expect(isAmbiguousSendError(null)).toBe(false);
   });
 });
 

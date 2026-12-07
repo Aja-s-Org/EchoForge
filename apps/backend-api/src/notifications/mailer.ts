@@ -22,14 +22,20 @@ export interface Mailer {
 export const MAILER = Symbol('MAILER');
 
 /**
- * A send that failed. `transient` errors (throttling, a 5xx, a network
- * problem) are worth retrying; anything else (an unverified recipient while
- * SES is in the sandbox, a rejected message) would fail the same way again.
+ * A send that failed.
+ *
+ * - `transient`: SES answered and clearly did not take the message
+ *   (throttling, a 5xx). Worth retrying.
+ * - `ambiguous`: no clear answer (a timeout, a dropped connection). SES may
+ *   already have accepted the message, so a retry could send it twice.
+ * - neither: permanent (an unverified recipient while SES is in the sandbox,
+ *   a rejected message); it would fail the same way again.
  */
 export class MailSendError extends Error {
   constructor(
     message: string,
-    readonly transient: boolean
+    readonly transient: boolean,
+    readonly ambiguous = false
   ) {
     super(message);
     this.name = 'MailSendError';
@@ -99,9 +105,11 @@ export class SesMailer implements Mailer {
         })
       );
     } catch (error) {
+      const ambiguous = isAmbiguousSendError(error);
       throw new MailSendError(
         `SES SendEmail failed: ${errorName(error)}`,
-        isTransientAwsError(error)
+        !ambiguous && isTransientAwsError(error),
+        ambiguous
       );
     }
   }
@@ -139,7 +147,37 @@ export function isTransientAwsError(error: unknown): boolean {
   return typeof status === 'number' && (status === 429 || status >= 500);
 }
 
-function errorName(error: unknown): string {
+const AMBIGUOUS_NAMES = new Set([
+  'TimeoutError',
+  'NetworkingError',
+  'RequestTimeout',
+  'RequestTimeoutException',
+  'AbortError',
+]);
+
+const AMBIGUOUS_CODES = new Set([
+  'ETIMEDOUT',
+  'ESOCKETTIMEDOUT',
+  'ECONNRESET',
+  'ECONNABORTED',
+  'EPIPE',
+]);
+
+/**
+ * A timeout or a connection lost mid-request: the request may have reached
+ * SES, and SES may have accepted the message, before the answer was lost.
+ */
+export function isAmbiguousSendError(error: unknown): boolean {
+  const value = error as { name?: unknown; code?: unknown } | null;
+  if (!value || typeof value !== 'object') return false;
+  if (typeof value.name === 'string' && AMBIGUOUS_NAMES.has(value.name)) return true;
+  return typeof value.code === 'string' && AMBIGUOUS_CODES.has(value.code);
+}
+
+/** An error's name only: AWS messages can quote the request (addresses). */
+export function errorName(error: unknown): string {
   if (error instanceof Error) return error.name;
+  const name = (error as { name?: unknown } | null)?.name;
+  if (typeof name === 'string' && name) return name;
   return 'unknown error';
 }
