@@ -29,7 +29,8 @@ RUN --mount=type=bind,source=dist/third_party/f5-tts/wheel,target=/tmp/f5-tts-wh
   && python -c "import torch; assert torch.version.cuda.startswith('12.'), torch.version.cuda; print('torch', torch.__version__)"
 
 COPY apps/voice-inference/src ./src
-COPY docs ./docs
+# Only the shared schemas, so a docs change keeps the image (scripts/image-inputs.mjs).
+COPY docs/job-schema.json docs/job-event-schema.json ./docs/
 
 # Models are copied from MODEL_BUCKET into MODEL_DIR at startup, as on the job.
 RUN useradd --system --uid 10001 --create-home app \
