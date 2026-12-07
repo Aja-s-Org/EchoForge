@@ -1,3 +1,23 @@
+## 0.1.0-alpha.35 (2026-12-07)
+
+### 🚀 Features
+
+- **api:** accept expressiveness and pacing on clones ([#121](https://github.com/Aja-s-Org/EchoForge/pull/121))
+- **voice-inference:** replace F5-TTS with Chatterbox Multilingual V3 ([#121](https://github.com/Aja-s-Org/EchoForge/pull/121))
+- **web:** add expressiveness and pacing sliders to the clone form ([#121](https://github.com/Aja-s-Org/EchoForge/pull/121))
+
+### 🩹 Fixes
+
+- **api:** drop the Whisper allowance from clone time estimates ([#121](https://github.com/Aja-s-Org/EchoForge/pull/121))
+- **ci:** stage the models prefix named in models.json ([#121](https://github.com/Aja-s-Org/EchoForge/pull/121))
+- **ci:** restage a models prefix whose marker is for another models.json ([#121](https://github.com/Aja-s-Org/EchoForge/pull/121))
+- **infra:** let workers read every staged models prefix ([#121](https://github.com/Aja-s-Org/EchoForge/pull/121))
+- **voice-inference:** keep pieces cut between words from ending the sentence ([#121](https://github.com/Aja-s-Org/EchoForge/pull/121))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.34 (2026-12-07)
 
 ### 🩹 Fixes
