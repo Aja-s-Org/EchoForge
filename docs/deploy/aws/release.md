@@ -37,7 +37,7 @@ Every release commit bumps `version` in each workspace `package.json`. No image 
 In the workflow:
 
 1. The `release` job computes the three tags and writes them to the run summary.
-2. Each `images` job checks ECR for its `inputs-<hash>` tag. If it's there, the job only adds the release tag to that image with `aws ecr put-image` (no push or rebuild) and stops: no checkout, `npm ci`, QEMU or build. That takes seconds. Otherwise it builds and pushes the image with both tags, as before.
+2. Each `images` job checks ECR for its `inputs-<hash>` tag. If it's there, the job only adds the release tag to that image with `aws ecr put-image` (no push or rebuild) and stops: no checkout, `npm ci`, QEMU or build. That takes seconds. Otherwise it builds and pushes the image with both tags, as before; the release tag is left out if it's already in ECR, for example from a partial push before a re-run, because an immutable repository refuses to push an existing tag again.
 3. Terraform gets each image's `inputs-<hash>` tag. An unchanged image keeps its URI, so its ECS task definition and the API Lambda stay as they are; the plan only shows changes for the images that were rebuilt.
 
 The release tag on each image shows in ECR which releases shipped it; Terraform doesn't use it.
@@ -45,6 +45,12 @@ The release tag on each image shows in ECR which releases shipped it; Terraform 
 **Time saved.** The arm64 half of the CPU worker builds under QEMU, which takes about 12 to 18 minutes. Before #143 every release rebuilt every image. Now a release that doesn't touch the worker (most API, web or docs changes) skips it, and the images stage takes as long as the API build alone, a few minutes. A release that only touches web app source or docs skips all three. A release that changes the worker still builds it, so it takes as long as before.
 
 **Not covered.** Git can't see the base images (`python:3.12-slim-bookworm`, `public.ecr.aws/lambda/nodejs:24`), apt packages, unpinned pip build tools, or the settings of the build step in the workflow (build args, provenance). An image isn't rebuilt only because its base image has new security fixes. To force a rebuild, bump that image's `epoch` in `scripts/image-inputs.mjs`. When you add an input to a Dockerfile or an nx build target, add it there too; `scripts/image-inputs.test.mjs` checks that every `COPY` source in each Dockerfile is hashed.
+
+Some consequences of hashing files rather than resolved versions:
+
+- **Python dependencies only update with the worker.** `requirements.txt` gives version ranges, and `Dockerfile.gpu` installs torch, torchaudio and torchcodec unpinned. Before #143 every release picked up their newest matching versions; now that only happens when the worker's inputs change or its `epoch` is bumped.
+- **A rebuilt image can differ from the original.** If the lifecycle policy expires an image and a rollback rebuilds it, the new image has the same `inputs-*` tag but may have newer base images, apt packages and Python dependencies than the one first deployed under that tag.
+- **The Python patch version isn't hashed.** The workflow asks `setup-python` for `3.12`, and the exact 3.12.x it installs (used by the nx build steps) isn't part of the hash.
 
 To see what's hashed for an image: `node scripts/image-inputs.mjs files voice-inference`.
 
@@ -69,7 +75,9 @@ Images:
 - **Releases since #143:** the hashes are computed from that tag's checkout, so they name exactly the images it deployed. If they're still in ECR they're reused, and Terraform goes back to the same image URIs. If the lifecycle policy has expired one, the workflow rebuilds it from that checkout under the same tag, which takes as long as a normal build.
 - **Older releases:** they run the workflow as it was then, which looks for the release tag. Their images are kept until three newer images have been pushed to that repository; after that they're rebuilt from that checkout.
 
-The ECR lifecycle policy keeps the newest `ecr_release_images_to_keep` (3) `inputs-*` images per repository, by push time. Images are only pushed when their inputs change, so three images can cover many releases. The deployed image is the newest one unless several deploys in a row pushed images and then failed before `apply`. An image with an `inputs-*` tag is never expired by the rule for `v*` tags, however many release tags it has.
+The ECR lifecycle policy keeps the newest `ecr_release_images_to_keep` (3) `inputs-*` images per repository, by push time. Images are only pushed when their inputs change, so three images can cover many releases. The deployed image is the newest one unless several deploys in a row pushed images and then failed before `apply`, or after a rollback (below). An image with an `inputs-*` tag is never expired by the rule for `v*` tags, however many release tags it has.
+
+**After a rollback,** the deployed image can be an older one: a rollback that reuses an image doesn't push it again, so it keeps its original push time and is no longer the newest. A later deploy that pushes a new image and succeeds replaces it, but a few deploys in a row that push new images and then fail before `apply` can push the deployed image out of the newest `ecr_release_images_to_keep` `inputs-*` images, and the lifecycle policy expires it. Running ECS tasks keep working, but new tasks can't pull the image, and the API Lambda fails if it has to reload it. If that happens, redeploy the release that's running: its image is rebuilt under the same tag.
 
 If the plan would destroy or replace resources, the run fails unless **allow_destroy** is explicitly selected. Use that only when the destruction/replacement is intended.
 

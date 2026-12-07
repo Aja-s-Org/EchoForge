@@ -65,7 +65,7 @@ variable "state_bucket_name" {
 variable "ecr_release_images_to_keep" {
   type        = number
   default     = 3
-  description = "Images kept per ECR repository: the newest N built by the release workflow (inputs-<hash> tags, #143), and the newest N older images that only have a v* release tag. Each GPU image is several GB, so keep only enough to roll back a few image changes"
+  description = "Images kept per ECR repository: the newest N built by the release workflow (inputs-<hash> tags, #143), and the newest N with a v* release tag. New images carry v* tags too, so images from before #143 (v* tags only) expire once N newer v*-tagged images of any kind exist; inputs-* images are only expired by the first rule. Each GPU image is several GB, so keep only enough to roll back a few image changes"
 
   validation {
     condition     = var.ecr_release_images_to_keep > 0 && floor(var.ecr_release_images_to_keep) == var.ecr_release_images_to_keep
