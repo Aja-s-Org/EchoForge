@@ -19,13 +19,13 @@ The ASG starts at zero. No GPU instance runs until a GPU-routed task is launched
 
 Use Terraform variable defaults unless you have measured a reason to change them:
 
-| Variable                            | Default                                     | Notes                                                                                                              |
-| ----------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `voice_gpu_enabled`                 | `false`                                     | Enables GPU resources/routing only when true.                                                                      |
-| `voice_gpu_threshold_seconds`       | `4500`                                      | CPU-estimate threshold above which a clone is routed to GPU: the measured cost break-even, about 1,750 characters. |
-| `voice_gpu_instance_types`          | `["g4dn.xlarge", "g6.xlarge", "g5.xlarge"]` | Ordered on-demand fallback choices.                                                                                |
-| `voice_gpu_max_instances`           | `2`                                         | ASG max; account G/VT vCPU quota must allow it.                                                                    |
-| `voice_gpu_scaleup_timeout_seconds` | none                                        | **Required when GPU is enabled.** Must be set from cold-start benchmark results (60-1800 seconds).                 |
+| Variable                            | Default                                     | Notes                                                                                                                          |
+| ----------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `voice_gpu_enabled`                 | `false`                                     | Enables GPU resources/routing only when true.                                                                                  |
+| `voice_gpu_threshold_seconds`       | `4500`                                      | CPU-estimate threshold above which a clone is routed to GPU: F5-TTS's cost break-even. Chatterbox texts don't reach it (#158). |
+| `voice_gpu_instance_types`          | `["g4dn.xlarge", "g6.xlarge", "g5.xlarge"]` | Ordered on-demand fallback choices.                                                                                            |
+| `voice_gpu_max_instances`           | `2`                                         | ASG max; account G/VT vCPU quota must allow it.                                                                                |
+| `voice_gpu_scaleup_timeout_seconds` | none                                        | **Required when GPU is enabled.** Must be set from cold-start benchmark results (60-1800 seconds).                             |
 
 Temporary benchmark settings in a tfvars file (for example `voice_gpu_threshold_seconds = 1`, a single `g4dn.xlarge`, or a temporary 1800-second scale-up timeout) are not documentation defaults. Do not copy them into normal deployment docs or treat them as recommended values.
 
