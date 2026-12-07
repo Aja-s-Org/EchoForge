@@ -219,6 +219,52 @@ describe('CloneNotifier (#120)', () => {
     expect(mailer.sent).toHaveLength(1);
   });
 
+  it('still asks for a retry after a transient send failure whose claim was released', async () => {
+    const store = new InMemoryJobStore();
+    const release = vi.spyOn(store, 'releaseNotification');
+    const { mailer, notifier } = setup({ store });
+    const id = await finished(store, 'completed');
+    mailer.failWith = new MailSendError('SES SendEmail failed: Throttling', true);
+    const log = vi
+      .spyOn((notifier as unknown as { logger: { error: (text: string) => void } }).logger, 'error')
+      .mockImplementation(() => undefined);
+
+    expect(await notifier.notify(id)).toEqual({ outcome: 'send-failed', retry: true });
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(String(log.mock.calls[0]?.[0])).toContain('asking for a retry');
+    expect(String(log.mock.calls[0]?.[0])).not.toContain('stuck');
+  });
+
+  it('does not ask for a retry when a transient send failure cannot release the claim', async () => {
+    const store = new InMemoryJobStore();
+    vi.spyOn(store, 'releaseNotification').mockRejectedValueOnce(
+      awsError('ProvisionedThroughputExceededException', 400, 'details about owner@example.test')
+    );
+    const { mailer, notifier } = setup({ store });
+    const id = await finished(store, 'completed');
+    mailer.failWith = new MailSendError('SES SendEmail failed: Throttling', true);
+    const log = vi
+      .spyOn((notifier as unknown as { logger: { error: (text: string) => void } }).logger, 'error')
+      .mockImplementation(() => undefined);
+
+    expect(await notifier.notify(id)).toEqual({ outcome: 'claim-stuck', retry: false });
+    expect((await store.get(id))?.notifiedAt).toBeInstanceOf(Date);
+    expect(log).toHaveBeenCalledTimes(1);
+    const line = String(log.mock.calls[0]?.[0]);
+    expect(line).toContain(`claim of job ${id} is stuck`);
+    expect(line).toContain('ProvisionedThroughputExceededException');
+    expect(line).toContain('will not be sent');
+    expect(line).not.toContain('asking for a retry');
+    // Never the address or the error's message.
+    expect(line).not.toContain('owner@example.test');
+    expect(line).not.toContain('details about');
+
+    // What a retry would have done: find the claim and send nothing.
+    mailer.failWith = undefined;
+    expect(await notifier.notify(id)).toEqual({ outcome: 'already-notified', retry: false });
+    expect(mailer.sent).toHaveLength(0);
+  });
+
   it('does not ask for a retry after a permanent send failure', async () => {
     const { store, mailer, notifier } = setup();
     const id = await finished(store, 'failed');
