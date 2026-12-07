@@ -290,7 +290,7 @@ describe('IMAGES', () => {
         'apps/voice-inference/project.json',
         'apps/voice-inference/requirements.txt',
       ]) {
-        assert.ok(paths.includes(path), );
+        assert.ok(paths.includes(path), `${image} inputs should include ${path}`);
       }
     }
   });
