@@ -1,3 +1,14 @@
+## 0.1.0-alpha.37 (2026-12-07)
+
+### 🩹 Fixes
+
+- **api:** use a named wildcard for the admin middleware route ([#157](https://github.com/Aja-s-Org/EchoForge/pull/157))
+- **infra:** estimate aws cpu clones at chatterbox's measured rate ([#158](https://github.com/Aja-s-Org/EchoForge/pull/158))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.36 (2026-12-07)
 
 ### 🩹 Fixes
