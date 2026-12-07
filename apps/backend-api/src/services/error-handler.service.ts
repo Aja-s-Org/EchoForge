@@ -9,6 +9,8 @@ export interface ErrorDetails {
   context?: Record<string, any>;
   timestamp: Date;
   severity: 'low' | 'medium' | 'high' | 'critical';
+  /** Thrown by an AWS SDK client: never shown to the caller (#155). */
+  internal?: boolean;
 }
 
 export interface ErrorResponse {
@@ -31,6 +33,16 @@ export interface ErrorCategory {
 export class ErrorHandlerService {
   private readonly logger = new Logger(ErrorHandlerService.name);
   private readonly errorCategories: ErrorCategory[] = [
+    {
+      // An AWS SDK error, or any message naming an ARN, is ours to fix, not
+      // the caller's. Matched before the keyword rules: "is not authorized
+      // to perform" must not become a 401 carrying the raw message (#155).
+      category: 'INTERNAL_ERROR',
+      description: 'A cloud service call failed inside the API',
+      examples: ['AccessDeniedException', 'ResourceNotFoundException', 'ValidationException from DynamoDB'],
+      handlingStrategy: 'Return 500 with a generic message; log the full error',
+      httpStatus: HttpStatus.INTERNAL_SERVER_ERROR,
+    },
     {
       category: 'VALIDATION_ERROR',
       description: 'Input validation failed',
@@ -105,12 +117,13 @@ export class ErrorHandlerService {
     const errorResponse = this.handleError(error, context);
     const category = this.categorizeError(this.extractErrorDetails(error, context));
     
+    // The context (client IP, request fields) is for the logs only; it is
+    // never echoed back to the caller (#155).
     return new HttpException(
       {
         status: errorResponse.status,
         message: errorResponse.message,
         errorCode: errorResponse.errorCode,
-        details: errorResponse.details,
         timestamp: errorResponse.timestamp,
       },
       category.httpStatus,
@@ -186,6 +199,7 @@ export class ErrorHandlerService {
         context,
         timestamp: new Date(),
         severity: this.determineSeverity(error),
+        ...(isAwsSdkError(error) ? { internal: true } : {}),
       };
     } else if (typeof error === 'string') {
       return {
@@ -208,7 +222,11 @@ export class ErrorHandlerService {
 
   private categorizeError(errorDetails: ErrorDetails): ErrorCategory {
     const message = errorDetails.message.toLowerCase();
-    
+
+    if (errorDetails.internal || message.includes('arn:aws')) {
+      return this.errorCategories.find(c => c.category === 'INTERNAL_ERROR')!;
+    }
+
     // Check for authentication errors
     if (
       message.includes('auth') ||
@@ -387,19 +405,22 @@ export class ErrorHandlerService {
   private createErrorResponse(errorDetails: ErrorDetails, category: ErrorCategory): ErrorResponse {
     // Create user-friendly message based on category
     let userMessage = errorDetails.message;
-    
+    let errorCode = errorDetails.errorCode;
+
     // Sanitize internal details for user-facing messages
-    if (category.category === 'PROCESSING_ERROR' || category.category === 'CONFIGURATION_ERROR') {
+    if (category.category === 'INTERNAL_ERROR') {
+      userMessage = 'An internal error occurred while processing your request.';
+      errorCode = 'INTERNAL_ERROR';
+    } else if (category.category === 'PROCESSING_ERROR' || category.category === 'CONFIGURATION_ERROR') {
       userMessage = 'An internal error occurred while processing your request.';
     } else if (category.category === 'INTEGRATION_ERROR') {
       userMessage = 'A service integration error occurred. Please try again later.';
     }
-    
+
     return {
       status: 'error',
       message: userMessage,
-      errorCode: errorDetails.errorCode,
-      details: errorDetails.context,
+      errorCode,
       timestamp: errorDetails.timestamp,
     };
   }
@@ -417,4 +438,16 @@ export class ErrorHandlerService {
       },
     });
   }
+}
+/**
+ * AWS SDK v3 service and client errors carry `$metadata` (and usually
+ * `$fault`). Their messages can name ARNs, account IDs and table names.
+ */
+function isAwsSdkError(error: Error): boolean {
+  const candidate = error as Error & { $metadata?: unknown; $fault?: unknown };
+  return (
+    (typeof candidate.$metadata === 'object' && candidate.$metadata !== null) ||
+    candidate.$fault === 'client' ||
+    candidate.$fault === 'server'
+  );
 }
