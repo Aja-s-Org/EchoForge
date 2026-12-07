@@ -590,6 +590,8 @@ button {
   border-bottom: 1px solid var(--divider);
 }
 .job-row:last-child { border-bottom: 0; }
+/* The clone a "clone finished" email linked to (#120). */
+.job-row.is-focused { box-shadow: inset 4px 0 0 var(--teal); }
 .job-main {
   flex: 1 1 260px;
   min-width: 0;

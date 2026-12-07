@@ -160,6 +160,67 @@ function NameSection({ session }: { session: AccountSession }) {
 }
 
 /**
+ * "Email me when long clones finish" (#120). On by default; saved to the
+ * account as `custom:notify_long`, so it applies wherever the clone runs.
+ */
+function NotificationsSection({ session }: { session: AccountSession }) {
+  const { accounts } = useServices();
+  const saved = session.user.notifyLongClones !== false;
+  const [checked, setChecked] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [info, setInfo] = useState<string>();
+
+  const change = async (next: boolean) => {
+    setChecked(next);
+    setBusy(true);
+    setError(undefined);
+    setInfo(undefined);
+    try {
+      await updateProfile(accounts, { notifyLongClones: next });
+      await accounts.reload();
+      setInfo(
+        next
+          ? 'We’ll email you when a long clone finishes.'
+          : 'We won’t email you about finished clones.'
+      );
+    } catch (caught) {
+      setChecked(!next);
+      setError(`Your choice was not saved: ${accountError(caught)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SettingsSection
+      id="settings-notifications"
+      title="Emails"
+      lede={
+        <>
+          A long clone can email <strong>{session.user.email}</strong> when it
+          finishes or fails, with a link to it in your history. Short clones
+          finish while you watch, so they never email.
+        </>
+      }
+    >
+      <label className="consent-check">
+        <input
+          type="checkbox"
+          name="notify-long-clones"
+          checked={checked}
+          disabled={busy}
+          aria-busy={busy}
+          onChange={(event) => void change(event.target.checked)}
+        />
+        <span>Email me when long clones finish</span>
+      </label>
+      <Status error={error} info={info} />
+    </SettingsSection>
+  );
+}
+
+/**
  * The address waiting for its code, per account, kept in the tab's
  * sessionStorage so a reload stays on the code step (#116).
  */
@@ -448,6 +509,7 @@ export function SettingsPage() {
         // Keyed by account so the forms reset when someone else logs in.
         <div key={session.user.sub} className="stack-16">
           <NameSection session={session} />
+          <NotificationsSection session={session} />
           <EmailSection session={session} />
           <DeleteSection />
         </div>

@@ -4,9 +4,13 @@ import {
   ADMIN_HREF,
   adminCloneHref,
   HISTORY_HREF,
+  historyCloneHref,
   jobHref,
   parseRoute,
+  rememberReturnTo,
+  RETURN_TO_KEY,
   SETTINGS_HREF,
+  takeReturnTo,
 } from './useRoute';
 
 describe('parseRoute', () => {
@@ -31,6 +35,28 @@ describe('parseRoute', () => {
   it('reads the history page (#118)', () => {
     expect(parseRoute(HISTORY_HREF)).toEqual({ name: 'history' });
     expect(parseRoute('#/history/x')).toEqual({ name: 'home' });
+  });
+
+  it('reads one clone on the history page, as the email links it (#120)', () => {
+    const id = '0123456789abcdef0123456789abcdef';
+    expect(historyCloneHref(id)).toBe(`#/history/${id}`);
+    expect(parseRoute(historyCloneHref(id))).toEqual({ name: 'history', jobId: id });
+    expect(parseRoute(`#/history/${id}/x`)).toEqual({ name: 'home' });
+    expect(parseRoute(`#/history/${id.toUpperCase()}`)).toEqual({ name: 'home' });
+  });
+
+  it('remembers a history link to open once after logging in (#120)', () => {
+    const link = historyCloneHref('c'.repeat(32));
+    rememberReturnTo(link);
+    expect(window.sessionStorage.getItem(RETURN_TO_KEY)).toBe(link);
+    expect(takeReturnTo()).toBe(link);
+    expect(takeReturnTo()).toBeUndefined();
+
+    // Only history pages are kept.
+    rememberReturnTo(SETTINGS_HREF);
+    expect(takeReturnTo()).toBeUndefined();
+    window.sessionStorage.setItem(RETURN_TO_KEY, 'https://evil.example/');
+    expect(takeReturnTo()).toBeUndefined();
   });
 
   it('reads the admin page and a clone in it (#117)', () => {

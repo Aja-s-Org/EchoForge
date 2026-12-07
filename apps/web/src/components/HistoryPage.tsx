@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ApiError, isLoginRenewalError } from '../api/errors';
 import {
   deleteHistoryEntry,
@@ -9,7 +9,12 @@ import {
 import { formatCount } from '../lib/format';
 import { failureReason, type Tone } from '../lib/jobView';
 import { useServices } from '../state/AppContext';
-import { accountHref, navigate } from '../state/useRoute';
+import {
+  accountHref,
+  historyCloneHref,
+  navigate,
+  rememberReturnTo,
+} from '../state/useRoute';
 import { DownloadIcon, InfoIcon } from './icons';
 import { LogoMark } from './Logo';
 import { StatusIcon } from './StatusIcon';
@@ -61,12 +66,19 @@ function historyError(error: unknown): string {
 
 function HistoryRow({
   entry,
+  focused = false,
   onDeleted,
 }: {
   entry: HistoryEntry;
+  /** The clone a "clone finished" email linked to (#120). */
+  focused?: boolean;
   onDeleted: (jobId: string) => void;
 }) {
   const { accounts } = useServices();
+  const rowRef = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (focused) rowRef.current?.scrollIntoView?.({ block: 'center' });
+  }, [focused]);
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string>();
@@ -105,7 +117,11 @@ function HistoryRow({
   };
 
   return (
-    <li className="job-row">
+    <li
+      ref={rowRef}
+      className={`job-row${focused ? ' is-focused' : ''}`}
+      aria-current={focused ? 'true' : undefined}
+    >
       <StatusIcon tone={tone(entry.status)} />
       <div className="job-main">
         <span className="job-title">
@@ -178,9 +194,11 @@ function HistoryRow({
 
 /**
  * The logged-in user's clones from the last 30 days, newest first (#118).
- * Logged-out visitors are sent to the log-in page.
+ * Logged-out visitors are sent to the log-in page. `focusJobId` comes from
+ * the link in a "clone finished" email (#120): that clone is highlighted and
+ * scrolled into view.
  */
-export function HistoryPage() {
+export function HistoryPage({ focusJobId }: { focusJobId?: string } = {}) {
   const { accounts } = useServices();
   const session = useSyncExternalStore(accounts.subscribe, accounts.getSnapshot);
   const sub = session?.user.sub;
@@ -192,10 +210,20 @@ export function HistoryPage() {
 
   useEffect(() => {
     if (sub) return;
+    if (focusJobId) {
+      // Opened from a "clone finished" email (#120): come back after log-in.
+      rememberReturnTo(historyCloneHref(focusJobId));
+    }
     // Keep a notice already set, such as "Your login has ended".
-    if (!accounts.peekNotice()) accounts.setNotice('Log in to see your clone history.');
+    if (!accounts.peekNotice()) {
+      accounts.setNotice(
+        focusJobId
+          ? 'Log in to see the clone from your email.'
+          : 'Log in to see your clone history.'
+      );
+    }
     navigate(accountHref('log-in'));
-  }, [accounts, sub]);
+  }, [accounts, sub, focusJobId]);
 
   useEffect(() => {
     if (!sub) return;
@@ -247,6 +275,12 @@ export function HistoryPage() {
 
   if (!session) return null;
 
+  const focusMissing =
+    focusJobId !== undefined &&
+    !loading &&
+    !error &&
+    !entries.some((entry) => entry.jobId === focusJobId);
+
   return (
     <section aria-labelledby="history-title" className="stack-16">
       <div className="stack-4">
@@ -261,6 +295,16 @@ export function HistoryPage() {
       {error && (
         <p className="form-status is-error" role="alert">
           <span>{error}</span>
+        </p>
+      )}
+
+      {focusMissing && (
+        <p className="form-status" role="status">
+          <span>
+            {nextCursor
+              ? 'That clone isn’t among your latest clones. Show older clones to find it.'
+              : 'That clone isn’t in your history. It may have been deleted, or it belongs to another account.'}
+          </span>
         </p>
       )}
 
@@ -282,7 +326,12 @@ export function HistoryPage() {
       ) : entries.length > 0 ? (
         <ul className="panel job-list" aria-label="Clone history">
           {entries.map((entry) => (
-            <HistoryRow key={entry.jobId} entry={entry} onDeleted={removed} />
+            <HistoryRow
+              key={entry.jobId}
+              entry={entry}
+              focused={entry.jobId === focusJobId}
+              onDeleted={removed}
+            />
           ))}
         </ul>
       ) : null}

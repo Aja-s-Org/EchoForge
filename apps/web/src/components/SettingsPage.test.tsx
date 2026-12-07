@@ -387,3 +387,79 @@ describe('SettingsPage (#116)', () => {
     );
   });
 });
+
+describe('SettingsPage: long-clone emails (#120)', () => {
+  const label = 'Email me when long clones finish';
+
+  it('is on by default and turns the emails off and on again', async () => {
+    const user = userEvent.setup();
+    let saved: boolean | undefined;
+    const { calls, accounts } = setup((url, method, body) => {
+      if (url === '/api/account/profile' && method === 'PATCH') {
+        saved = (body as { notifyLongClones?: boolean }).notifyLongClones;
+        return json(204);
+      }
+      if (url === '/api/auth/refresh')
+        return refreshed({ notifyLongClones: saved } as Partial<typeof USER>);
+      return undefined;
+    });
+
+    const toggle = screen.getByRole('checkbox', { name: label }) as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+
+    await user.click(toggle);
+    expect(
+      await screen.findByText('We won’t email you about finished clones.')
+    ).toBeTruthy();
+    expect(toggle.checked).toBe(false);
+    expect(
+      calls.find((call) => call.url === '/api/account/profile')
+    ).toMatchObject({
+      method: 'PATCH',
+      auth: 'Bearer h.p.s',
+      access: 'a.c.c',
+      body: { notifyLongClones: false },
+    });
+    expect(accounts.getSnapshot()?.user.notifyLongClones).toBe(false);
+
+    await user.click(toggle);
+    expect(
+      await screen.findByText('We’ll email you when a long clone finishes.')
+    ).toBeTruthy();
+    expect(
+      calls
+        .filter((call) => call.url === '/api/account/profile')
+        .map((call) => call.body)
+    ).toEqual([{ notifyLongClones: false }, { notifyLongClones: true }]);
+  });
+
+  it('shows the saved choice for a user who turned it off', () => {
+    setup(() => undefined, {
+      ...SESSION,
+      user: { ...USER, notifyLongClones: false },
+    });
+    expect(
+      (screen.getByRole('checkbox', { name: label }) as HTMLInputElement).checked
+    ).toBe(false);
+  });
+
+  it('puts the box back and says why when saving fails', async () => {
+    const user = userEvent.setup();
+    setup((url) => {
+      if (url === '/api/account/profile')
+        return json(502, { message: 'The account service had a problem.' });
+      return undefined;
+    });
+
+    const toggle = screen.getByRole('checkbox', { name: label }) as HTMLInputElement;
+    await user.click(toggle);
+
+    expect(await screen.findByText(/Your choice was not saved/)).toBeTruthy();
+    expect(toggle.checked).toBe(true);
+  });
+
+  it('is not shown to a logged-out visitor', () => {
+    setup(() => undefined, null);
+    expect(screen.queryByRole('checkbox', { name: label })).toBeNull();
+  });
+});
