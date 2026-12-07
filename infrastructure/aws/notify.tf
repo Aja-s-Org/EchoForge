@@ -25,9 +25,15 @@ locals {
     local.web_domain != "" ? "https://${local.web_domain}" : ""
   )
 
+  # nonsensitive: a sensitive value in this map would make merge() mark the
+  # API Lambda's whole environment "(sensitive value)" in every plan, hiding
+  # real changes. The From address is public in every email it sends, and
+  # the SES identity's ARN (not sensitive) already contains it. The variable
+  # itself stays sensitive so the input, and the workflow's add-mask, keep it
+  # out of logs where it is not needed.
   notify_env = {
     VOICE_NOTIFY_MAILER      = local.notify_enabled ? "ses" : "off"
-    VOICE_NOTIFY_FROM        = local.notify_sender
+    VOICE_NOTIFY_FROM        = nonsensitive(local.notify_sender)
     VOICE_NOTIFY_SITE_URL    = local.notify_site_url
     VOICE_NOTIFY_MIN_SECONDS = tostring(var.notify_min_seconds)
   }
