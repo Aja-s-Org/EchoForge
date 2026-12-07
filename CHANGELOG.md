@@ -1,3 +1,26 @@
+## 0.1.0-alpha.32 (2026-12-07)
+
+### 🚀 Features
+
+- **api:** claim the clone-finished email on the job in both stores ([#120](https://github.com/Aja-s-Org/EchoForge/pull/120))
+- **api:** email signed-in users when a long clone finishes ([#120](https://github.com/Aja-s-Org/EchoForge/pull/120))
+- **api:** add the long-clone email setting to the profile route ([#120](https://github.com/Aja-s-Org/EchoForge/pull/120))
+- **infra:** add the ses sender, cognito setting and stream filter for clone emails ([#120](https://github.com/Aja-s-Org/EchoForge/pull/120))
+- **web:** add the long-clone email toggle and history deep link ([#120](https://github.com/Aja-s-Org/EchoForge/pull/120))
+
+### 🩹 Fixes
+
+- **api:** keep cleaning up failed jobs when a clone email needs a retry ([#120](https://github.com/Aja-s-Org/EchoForge/pull/120))
+- **api:** send clone emails at most once and retry only transient errors ([#120](https://github.com/Aja-s-Org/EchoForge/pull/120))
+- **api:** email only addresses that cognito marks verified ([#120](https://github.com/Aja-s-Org/EchoForge/pull/120))
+- **api:** stop retrying a clone email when its claim can't be released ([#120](https://github.com/Aja-s-Org/EchoForge/pull/120))
+- **infra:** keep the lambda environment readable in terraform plans ([#120](https://github.com/Aja-s-Org/EchoForge/pull/120))
+- **web:** forget the remembered history link on logout ([#120](https://github.com/Aja-s-Org/EchoForge/pull/120))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.31 (2026-12-07)
 
 ### 🚀 Features
