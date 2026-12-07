@@ -19,7 +19,7 @@ export function settingsLink(siteUrl: string): string {
 }
 
 export interface CloneEmailInput {
-  job: Pick<VoiceJob, 'id' | 'status' | 'createdAt' | 'completedAt'>;
+  job: Pick<VoiceJob, 'id' | 'status' | 'createdAt' | 'completedAt' | 'kind'>;
   siteUrl: string;
   /** The threshold the clone's estimate was over, for the footer. */
   minSeconds: number;
@@ -46,25 +46,26 @@ export function buildCloneEmail(input: CloneEmailInput): CloneEmail {
   const started = formatUtc(job.createdAt);
   const greeting = input.name ? `Hi ${input.name},` : 'Hi,';
   const threshold = formatDuration(input.minSeconds);
-  const footer = `You're getting this because the clone was expected to take over ${threshold}. You can turn these emails off in Settings: ${settings}`;
+  const words = emailWords(job.kind);
+  const footer = `You're getting this because the ${words.job} was expected to take over ${threshold}. You can turn these emails off in Settings: ${settings}`;
 
   if (job.status === 'completed') {
     const finished = job.completedAt ?? input.now ?? new Date();
     const expires = formatUtc(new Date(finished.getTime() + RESULT_AUDIO_TTL_MS));
     const lines = [
       greeting,
-      `Your voice clone from ${started} is ready.`,
+      `Your ${words.result} from ${started} is ready.`,
       `Listen to it and download it from your history: ${link}`,
       `The audio is kept for 24 hours, until ${expires}, so download it before then if you want to keep it.`,
       footer,
       'EchoForge',
     ];
     return {
-      subject: 'Your EchoForge clone is ready',
+      subject: `Your EchoForge ${words.job} is ready`,
       text: lines.join('\n\n') + '\n',
       html: html([
         paragraph(greeting),
-        paragraph(`Your voice clone from ${started} is ready.`),
+        paragraph(`Your ${words.result} from ${started} is ready.`),
         paragraph(linkTag(link, 'Open it in your history'), true),
         paragraph(
           `The audio is kept for 24 hours, until ${expires}, so download it before then if you want to keep it.`
@@ -77,26 +78,48 @@ export function buildCloneEmail(input: CloneEmailInput): CloneEmail {
 
   const lines = [
     greeting,
-    `Your voice clone from ${started} didn't finish. Any credits held for it were returned.`,
+    `Your ${words.started} from ${started} didn't finish. Any credits held for it were returned.`,
     `See what happened in your history: ${link}`,
-    'You can start the clone again from the home page.',
+    words.again,
     footer,
     'EchoForge',
   ];
   return {
-    subject: "Your EchoForge clone didn't finish",
+    subject: `Your EchoForge ${words.job} didn't finish`,
     text: lines.join('\n\n') + '\n',
     html: html([
       paragraph(greeting),
       paragraph(
-        `Your voice clone from ${started} didn't finish. Any credits held for it were returned.`
+        `Your ${words.started} from ${started} didn't finish. Any credits held for it were returned.`
       ),
       paragraph(linkTag(link, 'See what happened in your history'), true),
-      paragraph('You can start the clone again from the home page.'),
+      paragraph(words.again),
       small(footer, settings),
       paragraph('EchoForge'),
     ]),
   };
+}
+
+/** How the email names the job: a clone, or an enhancement (#162). */
+function emailWords(kind: VoiceJob['kind']): {
+  job: string;
+  result: string;
+  started: string;
+  again: string;
+} {
+  return kind === 'enhance'
+    ? {
+        job: 'enhancement',
+        result: 'enhanced recording',
+        started: 'recording enhancement',
+        again: 'You can start it again from the Enhance page.',
+      }
+    : {
+        job: 'clone',
+        result: 'voice clone',
+        started: 'voice clone',
+        again: 'You can start the clone again from the home page.',
+      };
 }
 
 /** e.g. `7 Dec 2026, 14:05 UTC`. */

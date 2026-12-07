@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_ENHANCE_DENOISE_CREDIT_RATE,
+  enhanceCreditSeconds,
+  enhanceDurationLimitSeconds,
+  estimateEnhancement,
+  getEnhanceTimeModel,
+  maxEnhanceSeconds,
+} from './enhance-estimate';
+
+describe('enhancement estimates (#162)', () => {
+  it('uses the defaults: 75 s start-up, 0.1 s per second, an hour at most', () => {
+    const estimate = estimateEnhancement('denoise', 600, {});
+    expect(estimate).toEqual({
+      mode: 'denoise',
+      durationSeconds: 600,
+      estimatedSeconds: 135,
+      creditSeconds: 600 * DEFAULT_ENHANCE_DENOISE_CREDIT_RATE,
+      creditRate: DEFAULT_ENHANCE_DENOISE_CREDIT_RATE,
+      maxDurationSeconds: 3600,
+      backend: 'cpu',
+    });
+  });
+
+  it('reads every value from the environment, per mode where it differs by mode', () => {
+    const env = {
+      VOICE_ENHANCE_STARTUP_SECONDS: '30',
+      VOICE_ENHANCE_DENOISE_SECONDS_PER_SECOND: '0.05',
+      VOICE_ENHANCE_MAX_PROCESSING_SECONDS: '100',
+      VOICE_ENHANCE_DENOISE_CREDIT_RATE: '0.25',
+    };
+    const estimate = estimateEnhancement('denoise', 61, env);
+    expect(estimate.estimatedSeconds).toBe(Math.ceil(30 + 61 * 0.05));
+    expect(estimate.maxDurationSeconds).toBe(2000);
+    expect(estimate.creditRate).toBe(0.25);
+    expect(estimate.creditSeconds).toBe(16);
+  });
+
+  it('ignores values that are not positive numbers', () => {
+    const model = getEnhanceTimeModel('denoise', {
+      VOICE_ENHANCE_STARTUP_SECONDS: 'soon',
+      VOICE_ENHANCE_DENOISE_SECONDS_PER_SECOND: '0',
+      VOICE_ENHANCE_MAX_PROCESSING_SECONDS: '-5',
+    });
+    expect(model).toEqual({
+      startupSeconds: 75,
+      secondsPerSecond: 0.1,
+      maxProcessingSeconds: 360,
+    });
+    expect(estimateEnhancement('denoise', 10, { VOICE_ENHANCE_DENOISE_CREDIT_RATE: '' }).creditRate).toBe(
+      DEFAULT_ENHANCE_DENOISE_CREDIT_RATE,
+    );
+  });
+
+  it('keeps the longest recording inside a worker deadline when one is set', () => {
+    const model = getEnhanceTimeModel('denoise', { VOICE_JOB_DEADLINE_SECONDS: '300' });
+    // 300 s * 0.9 safety - 75 s start-up = 195 s of processing.
+    expect(maxEnhanceSeconds(model)).toBe(1950);
+  });
+
+  it('charges whole credit seconds, at least one', () => {
+    expect(enhanceCreditSeconds(0.2, 1)).toBe(1);
+    expect(enhanceCreditSeconds(60.2, 1.5)).toBe(91);
+    // 0.1 * 3 is 0.30000000000000004 in floating point; still 1 second.
+    expect(enhanceCreditSeconds(3, 0.1)).toBe(1);
+    expect(enhanceCreditSeconds(30, 0.1)).toBe(3);
+  });
+
+  it('allows a little slack over the declared length', () => {
+    expect(enhanceDurationLimitSeconds(100)).toBe(106);
+  });
+});

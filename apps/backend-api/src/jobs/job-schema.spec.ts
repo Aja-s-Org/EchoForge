@@ -13,7 +13,12 @@ type JsonSchema = {
   pattern?: string;
   minLength?: number;
   minimum?: number;
+  exclusiveMinimum?: number;
   maximum?: number;
+  const?: unknown;
+  if?: JsonSchema;
+  then?: JsonSchema;
+  else?: JsonSchema;
 };
 
 const schema = JSON.parse(
@@ -32,8 +37,16 @@ function validate(schema: JsonSchema, value: unknown, path = '$'): string[] {
   if (schema.enum && !schema.enum.includes(value)) {
     errors.push(`${path} must be one of ${schema.enum.join(', ')}`);
   }
+  if ('const' in schema && value !== schema.const) {
+    errors.push(`${path} must be ${String(schema.const)}`);
+  }
+  // if/then/else (#162: an enhancement job needs `enhancement`, a clone `transcription`).
+  if (schema.if) {
+    const branch = validate(schema.if, value, path).length === 0 ? schema.then : schema.else;
+    if (branch) errors.push(...validate(branch, value, path));
+  }
 
-  if (type === 'object') {
+  if (type === 'object' || (type === undefined && (schema.required || schema.properties))) {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
       return [...errors, `${path} must be an object`];
     }
@@ -80,6 +93,9 @@ function validate(schema: JsonSchema, value: unknown, path = '$'): string[] {
     }
     if (schema.minimum !== undefined && value < schema.minimum) {
       errors.push(`${path} is below ${schema.minimum}`);
+    }
+    if (schema.exclusiveMinimum !== undefined && value <= schema.exclusiveMinimum) {
+      errors.push(`${path} must be above ${schema.exclusiveMinimum}`);
     }
     if (schema.maximum !== undefined && value > schema.maximum) {
       errors.push(`${path} is above ${schema.maximum}`);
@@ -209,6 +225,47 @@ describe('shared job schema', () => {
     const json = toJsonJob(job);
     json['voiceConsentExempt'] = 'anyone';
     expect(validate(schema, json)).not.toEqual([]);
+  });
+
+  it('accepts an enhancement job without a transcription (#162)', async () => {
+    const store = new InMemoryJobStore();
+    const job = await store.create({
+      kind: 'enhance',
+      voiceSampleFile: `uploads/${'a'.repeat(32)}/123-noisy.wav`,
+      enhancement: {
+        mode: 'denoise',
+        durationSeconds: 61.5,
+        creditRate: 1,
+        sampleRate: 48000,
+        outputFormat: 'wav',
+      },
+      webSessionId: 'a'.repeat(32),
+      estimatedTime: 82,
+    });
+
+    expect(validate(schema, toJsonJob(job))).toEqual([]);
+
+    const unknownMode = toJsonJob(job);
+    unknownMode['enhancement'] = { ...job.enhancement, mode: 'restore' };
+    expect(validate(schema, unknownMode).join()).toMatch(/mode/);
+
+    const missing = toJsonJob(job);
+    delete missing['enhancement'];
+    expect(validate(schema, missing)).toContain('$.enhancement is required');
+  });
+
+  it('still requires a transcription on clones (#162)', async () => {
+    const store = new InMemoryJobStore();
+    const job = await store.create({
+      voiceSampleFile: 'uploads/1234567890-audio.wav',
+      transcription: 'Hello, this is a test.',
+    });
+    for (const kind of [undefined, 'clone']) {
+      const json = toJsonJob(job);
+      delete json['transcription'];
+      if (kind) json['kind'] = kind;
+      expect(validate(schema, json)).toContain('$.transcription is required');
+    }
   });
 
   it('rejects a job without an expiry', async () => {

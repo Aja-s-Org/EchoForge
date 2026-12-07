@@ -8,18 +8,61 @@
   "required": [
     "id",
     "voiceSampleFile",
-    "transcription",
     "status",
     "createdAt",
     "updatedAt",
     "expiresAt"
   ],
+  "if": {
+    "required": ["kind"],
+    "properties": { "kind": { "const": "enhance" } }
+  },
+  "then": {
+    "required": ["enhancement"]
+  },
+  "else": {
+    "required": ["transcription"]
+  },
   "properties": {
     "id": {
       "type": "string",
       "pattern": "^[a-f0-9]{32}$"
     },
+    "kind": {
+      "description": "What the job does (#162): 'clone' (the default when missing) speaks transcription in the voice of voiceSampleFile; 'enhance' cleans up the recording in voiceSampleFile and needs enhancement instead of transcription.",
+      "type": "string",
+      "enum": ["clone", "enhance"]
+    },
+    "enhancement": {
+      "description": "Settings of an enhancement job (#162), fixed when the API accepted it. durationSeconds is the recording's length as the client measured it: credits are reserved from it, and the worker refuses a recording that is much longer. creditRate is the credit seconds charged per second of input at submission.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "durationSeconds", "creditRate", "sampleRate", "outputFormat"],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["denoise"]
+        },
+        "durationSeconds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "creditRate": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "sampleRate": {
+          "type": "integer",
+          "enum": [16000, 22050, 24000, 44100, 48000]
+        },
+        "outputFormat": {
+          "type": "string",
+          "enum": ["wav"]
+        }
+      }
+    },
     "voiceSampleFile": {
+      "description": "A clone's reference sample, or the recording an enhancement job cleans up (#162).",
       "type": "string",
       "minLength": 1
     },

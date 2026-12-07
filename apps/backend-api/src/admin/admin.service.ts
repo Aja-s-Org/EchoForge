@@ -41,6 +41,11 @@ export interface AdminClone {
   createdAt: string;
   startedAt?: string;
   completedAt?: string;
+  /** `enhance` for an enhancement job (#162); `clone` otherwise. */
+  kind: 'clone' | 'enhance';
+  /** An enhancement job's mode and the recording's declared length (#162). */
+  enhancement?: { mode: string; durationSeconds: number; creditRate: number };
+  /** Characters of text cloned; 0 for an enhancement job. */
   textLength: number;
   /** Parts of a split clone (#52). */
   parts?: number;
@@ -91,8 +96,14 @@ export interface AdminUserDetail {
  */
 export interface AdminUsageReport {
   /** Oldest first, one entry per UTC day, today last. */
-  days: Array<{ day: string; accountSeconds: number; anonymousSeconds: number }>;
-  totals: { accountSeconds: number; anonymousSeconds: number };
+  /** `enhanceSeconds` is the part of the other two charged for enhancement (#162). */
+  days: Array<{
+    day: string;
+    accountSeconds: number;
+    anonymousSeconds: number;
+    enhanceSeconds: number;
+  }>;
+  totals: { accountSeconds: number; anonymousSeconds: number; enhanceSeconds: number };
   topUsers: Array<{ sub: string; email?: string; seconds: number }>;
 }
 
@@ -251,11 +262,12 @@ export class AdminService {
     } catch (error) {
       throw translateCreditsError(error);
     }
-    const totals = { accountSeconds: 0, anonymousSeconds: 0 };
+    const totals = { accountSeconds: 0, anonymousSeconds: 0, enhanceSeconds: 0 };
     const perUser = new Map<string, number>();
     for (const day of usage) {
       totals.accountSeconds += day.accountSeconds;
       totals.anonymousSeconds += day.anonymousSeconds;
+      totals.enhanceSeconds += day.enhanceSeconds ?? 0;
       for (const [sub, seconds] of Object.entries(day.users)) {
         perUser.set(sub, (perUser.get(sub) ?? 0) + seconds);
       }
@@ -283,10 +295,11 @@ export class AdminService {
       );
     }
     return {
-      days: usage.map(({ day, accountSeconds, anonymousSeconds }) => ({
+      days: usage.map(({ day, accountSeconds, anonymousSeconds, enhanceSeconds }) => ({
         day,
         accountSeconds,
         anonymousSeconds,
+        enhanceSeconds: enhanceSeconds ?? 0,
       })),
       totals,
       topUsers,
@@ -387,6 +400,16 @@ export function toAdminClone(job: VoiceJob): AdminClone {
     createdAt: iso(job.createdAt) ?? new Date(0).toISOString(),
     ...(startedAt ? { startedAt } : {}),
     ...(completedAt ? { completedAt } : {}),
+    kind: job.kind === 'enhance' ? 'enhance' : 'clone',
+    ...(job.kind === 'enhance' && job.enhancement
+      ? {
+          enhancement: {
+            mode: job.enhancement.mode,
+            durationSeconds: job.enhancement.durationSeconds,
+            creditRate: job.enhancement.creditRate,
+          },
+        }
+      : {}),
     textLength: job.transcription?.length ?? 0,
     ...(parts ? { parts } : {}),
     ...(job.credits ? { reservedSeconds: job.credits.reservedSeconds } : {}),

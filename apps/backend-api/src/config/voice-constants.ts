@@ -97,6 +97,31 @@ export function isCloneLanguage(value: string): value is CloneLanguage {
 }
 
 /**
+ * Voice enhancement modes (#162). Only `denoise` (DeepFilterNet3) exists so
+ * far; strong denoise, music removal and restoration are follow-ups. The
+ * worker (enhance.py ENHANCE_MODES) and the web form carry the same list.
+ */
+export const ENHANCE_MODES = ['denoise'] as const;
+export type EnhanceMode = (typeof ENHANCE_MODES)[number];
+export const DEFAULT_ENHANCE_MODE: EnhanceMode = 'denoise';
+
+export function isEnhanceMode(value: string): value is EnhanceMode {
+  return (ENHANCE_MODES as readonly string[]).includes(value);
+}
+
+/**
+ * Sample rates an enhanced recording can be written at (#162). DeepFilterNet3
+ * works at 48 kHz, which is the default; the worker resamples to the others.
+ */
+export const ENHANCE_SAMPLE_RATES = [16000, 22050, 24000, 44100, 48000] as const;
+export type EnhanceSampleRate = (typeof ENHANCE_SAMPLE_RATES)[number];
+export const DEFAULT_ENHANCE_SAMPLE_RATE: EnhanceSampleRate = 48000;
+
+/** Output formats (#162): 16-bit WAV, like clone results. */
+export const ENHANCE_OUTPUT_FORMATS = ['wav'] as const;
+export type EnhanceOutputFormat = (typeof ENHANCE_OUTPUT_FORMATS)[number];
+
+/**
  * The clone form's sliders (#121). Expressiveness is Chatterbox's
  * `exaggeration` (higher is more emotional and dramatic, and a little
  * faster); pacing is its `cfg_weight` (lower is slower and more deliberate,
