@@ -10,6 +10,12 @@ locals {
   # models.json names the prefix the pinned files are staged under, as on GCP.
   model_prefix     = trim(jsondecode(file("${path.module}/../../apps/voice-inference/models.json")).bucketPrefix, "/")
   model_bucket_uri = "s3://${aws_s3_bucket.models.id}/${local.model_prefix}"
+  # Workers may read every staged version (models/v1, models/v2, ...), not
+  # just the current one (#121). An apply that moves to a new prefix replaces
+  # this policy at once, while tasks still running the old image, or starting
+  # from its task definition, copy from the old prefix; a rollback is the same
+  # in reverse. The bucket holds nothing but staged models.
+  model_root = split("/", local.model_prefix)[0]
 
   # Everything in the samples bucket is short-lived: uploads/ (presigned
   # uploads), voice_samples/ (the small multipart convenience route) and
@@ -221,7 +227,7 @@ data "aws_iam_policy_document" "storage_worker" {
   statement {
     sid       = "ReadModels"
     actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.models.arn}/${local.model_prefix}/*"]
+    resources = ["${aws_s3_bucket.models.arn}/${local.model_root}/*"]
   }
 
   statement {
@@ -232,7 +238,7 @@ data "aws_iam_policy_document" "storage_worker" {
     condition {
       test     = "StringLike"
       variable = "s3:prefix"
-      values   = ["${local.model_prefix}/*"]
+      values   = ["${local.model_root}/*"]
     }
   }
 }
