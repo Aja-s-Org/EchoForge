@@ -58,7 +58,7 @@ The release tag on each image shows in ECR which releases shipped it; Terraform 
 
 Some consequences of hashing files rather than resolved versions:
 
-- **Python dependencies only update with the worker.** `requirements.txt` gives version ranges, and `Dockerfile.gpu` installs torch, torchaudio and torchcodec unpinned. Before #143 every release picked up their newest matching versions; now that only happens when the worker's inputs change or its `epoch` is bumped.
+- **Python dependencies only update with the worker.** Since #121 the Dockerfiles pin torch and torchaudio, and `requirements.txt` pins the Chatterbox dependencies exactly, but gives ranges for the service's own dependencies, and nothing pins what those pull in. Before #143 every release picked up their newest matching versions; now that only happens when the worker's inputs change or its `epoch` is bumped.
 - **A rebuilt image can differ from the original.** If the lifecycle policy expires an image and a rollback rebuilds it, the new image has the same `inputs-*` tag but may have newer base images, apt packages and Python dependencies than the one first deployed under that tag.
 - **The Python patch version isn't hashed.** The workflow asks `setup-python` for `3.12`, and the exact 3.12.x it installs (used by the nx build steps) isn't part of the hash.
 
@@ -93,11 +93,30 @@ If the plan would destroy or replace resources, the run fails unless **allow_des
 Don't roll back to a release older than the one that added voice consent while jobs carrying `voiceConsent` or `voiceConsentExempt` are still queued or running. Older workers validate each job against a `job-schema.json` with `additionalProperties: false` that has neither field, so those jobs would fail. Wait for the queue to drain first.
 :::
 
+::: warning Rolling back past Chatterbox (#121)
+The same applies to the release that switched to Chatterbox. Its API writes `expressiveness` and `pacing` on every job, and the F5-TTS workers of older releases reject a job with fields their `job-schema.json` doesn't list. Rolling back past it fails every job it created that hasn't finished, including queued ones. Wait for the queue to drain first. Model files are not a problem: workers can read every prefix in the models bucket, and `models/v1` (F5-TTS) is kept.
+:::
+
 ## New model files
 
 Model files live under `s3://<models bucket>/<bucketPrefix>`, with `bucketPrefix` in `apps/voice-inference/models.json`. When pinned model files change, change `bucketPrefix` too.
 
 The next AWS deploy stages the new prefix before applying. To stage ahead of a release, run Actions › **Stage models (AWS)** from a release tag; select **force** only when intentionally re-uploading over an existing marker.
+
+The workflow stages into the bucket from Terraform's `models_bucket_name` and the prefix from the checkout's `models.json` (#121); before that it used the prefix of the last apply. When it's done it writes `_STAGED` with the sha256 of the `models.json` it staged from:
+
+```text
+models.json sha256 <hex>
+staged by GitHub Actions run <id> from <tag>
+```
+
+A deploy skips staging only when the marker names the sha256 of its own `models.json`. Any other marker, or one with no sha256 (written before #121), means the prefix may hold another release's files, so it stages again: files already there with the right size are skipped, and missing ones are uploaded. Each worker task also refuses to start if a Chatterbox file is missing.
+
+Edge cases that remain:
+
+- **Old tags' workflows** don't read the sha256. Run from a tag older than #121, the workflow skips any prefix that has a marker, and stages into the prefix of the last apply, not its own `models.json`'s. Rolling back to such a tag right after a release that moved the prefix (state still at `models/v2`) can stage that tag's files into `models/v2` if it has no marker; the next forward deploy finds a marker without its sha256 and stages the right files again. Files left over from the other release stay in the prefix, unused but copied by each worker at startup; delete them by hand if that matters.
+- **Same name, same size, wrong content** isn't detected: staging compares sizes only. Pinned files only change with `bucketPrefix`, so this needs a hand-edited bucket. Use **force** after deleting the bad file.
+
 
 ## Manual web redeploy
 

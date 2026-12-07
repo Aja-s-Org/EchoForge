@@ -2,8 +2,9 @@ name: Stage models (AWS)
 
 # Copies the pinned model files (apps/voice-inference/models.json) from
 # Hugging Face into the models bucket under models.json's bucketPrefix, then
-# writes a _STAGED marker. A prefix that already has the marker is skipped, so
-# this is cheap to call on every deploy (#80). The S3 counterpart of the
+# writes a _STAGED marker holding models.json's sha256. A prefix whose marker
+# matches this checkout's models.json is skipped, so this is cheap to call on
+# every deploy (#80, #121). The S3 counterpart of the
 # stage-models step in cloudbuild.yaml.
 #
 # Run it by hand to stage new model files ahead of a release. The deploy role
@@ -69,16 +70,29 @@ jobs:
           uri="s3://$bucket/$prefix"
           echo "Staging into $uri"
           echo "uri=$uri" >> "$GITHUB_OUTPUT"
+      # The marker records the sha256 of the models.json it was staged from
+      # (#121), and only a marker for this checkout's models.json skips
+      # staging. A marker without it (written by a release before #121) or
+      # with another hash, e.g. from an older tag's run staging its own
+      # models.json into this prefix, means the files may not match: stage
+      # again. Staging skips files already there with the same size, so a
+      # correct prefix costs only a listing.
       - name: check marker
         id: marker
         env:
           URI: ${{ steps.bucket.outputs.uri }}
           FORCE: ${{ inputs.force }}
         run: |
-          if [ "$FORCE" != "true" ] && aws s3 ls "$URI/_STAGED" >/dev/null 2>&1; then
-            echo "$URI is already staged"
+          digest="$(sha256sum ../../apps/voice-inference/models.json | cut -d' ' -f1)"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          marker="$(aws s3 cp "$URI/_STAGED" - 2>/dev/null || true)"
+          if [ "$FORCE" != "true" ] && printf '%s\n' "$marker" | grep -qx "models.json sha256 $digest"; then
+            echo "$URI is already staged from this models.json ($digest)"
             echo "staged=true" >> "$GITHUB_OUTPUT"
           else
+            if [ -n "$marker" ]; then
+              echo "$URI has a _STAGED marker for another models.json; staging again"
+            fi
             echo "staged=false" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-python@v7
@@ -90,10 +104,12 @@ jobs:
         working-directory: .
         env:
           URI: ${{ steps.bucket.outputs.uri }}
+          DIGEST: ${{ steps.marker.outputs.digest }}
           PYTHONPATH: apps/voice-inference/src
         run: |
           pip install --quiet "huggingface_hub>=0.25,<2" "boto3>=1.35,<2"
           python -m voice_inference.stage_models --bucket "$URI" \
             --models apps/voice-inference/models.json --work-dir "$RUNNER_TEMP/models-staging"
-          echo "staged by GitHub Actions run $GITHUB_RUN_ID" | aws s3 cp - "$URI/_STAGED"
+          printf 'models.json sha256 %s\nstaged by GitHub Actions run %s from %s\n' \
+            "$DIGEST" "$GITHUB_RUN_ID" "$GITHUB_REF_NAME" | aws s3 cp - "$URI/_STAGED"
           echo "Staged $URI" >> "$GITHUB_STEP_SUMMARY"
