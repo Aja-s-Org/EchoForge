@@ -205,7 +205,7 @@ variable "voice_cpu_architecture" {
 variable "voice_clone_startup_seconds" {
   type        = number
   default     = 110
-  description = "Routing estimate: seconds from dispatch until a Fargate CPU clone starts generating, measured on Graviton (#112)."
+  description = "Routing estimate: seconds from dispatch until a Fargate CPU clone starts generating, measured on Graviton (#112) and still covering Chatterbox (#158)."
 
   validation {
     condition     = var.voice_clone_startup_seconds > 0
@@ -215,8 +215,8 @@ variable "voice_clone_startup_seconds" {
 
 variable "voice_clone_seconds_per_char" {
   type        = number
-  default     = 2.5
-  description = "Routing estimate: Fargate CPU generation seconds per character, measured on Graviton (#112)."
+  default     = 0.45
+  description = "Routing estimate: Fargate CPU generation seconds per character, measured with Chatterbox on Graviton (#158): the slowest chunk, about 30% over the average."
 
   validation {
     condition     = var.voice_clone_seconds_per_char > 0

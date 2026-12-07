@@ -107,12 +107,12 @@ See [Clone-finished emails](/api/accounts#clone-finished-emails) (#120). A signe
 
 ## Time estimates and splitting
 
-The defaults are the measured CPU rates from [Performance](/performance/). They were measured with F5-TTS and are carried over unchanged to Chatterbox (#121); they will be measured again only if Chatterbox clones turn out slower. The `VOICE_CLONE_TRANSCRIBE_SECONDS` and `VOICE_GPU_TRANSCRIBE_SECONDS` allowances were for Whisper, which Chatterbox doesn't need, so since #121 the API no longer reads them, even if Terraform still sets them.
+The code defaults are the F5-TTS rates measured on the shelved Google Cloud deployment. AWS Terraform sets the CPU rates measured with Chatterbox on Graviton Fargate (#158); see [Performance](/performance/#aws-fargate-cpu-with-chatterbox). The GPU rates are still F5-TTS's. The `VOICE_CLONE_TRANSCRIBE_SECONDS` and `VOICE_GPU_TRANSCRIBE_SECONDS` allowances were for Whisper, which Chatterbox doesn't need, so since #121 the API no longer reads them, even if Terraform still sets them.
 
 | Variable                            | Default | Notes                                                                                                                                         |
 | ----------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `VOICE_CLONE_STARTUP_SECONDS`       | `210`   | Fixed cost to start a clone. AWS Terraform sets `110` (Graviton, #112)                                                                        |
-| `VOICE_CLONE_SECONDS_PER_CHAR`      | `1.9`   | Generation time per character. AWS Terraform sets `2.5`                                                                                       |
+| `VOICE_CLONE_SECONDS_PER_CHAR`      | `1.9`   | Generation time per character. AWS Terraform sets `0.45` (Chatterbox on Graviton, #158)                                                       |
 | `VOICE_CLONE_TRANSCRIBE_SECONDS`  | none    | Ignored since #121 (was the Whisper allowance)                                                                                                  |
 | `VOICE_SPLIT_THRESHOLD_SECONDS`     | `1800`  | Clones expected to take longer are split                                                                                                      |
 | `VOICE_SPLIT_TARGET_SECONDS`        | `1200`  | Aim for parts of about this long                                                                                                              |

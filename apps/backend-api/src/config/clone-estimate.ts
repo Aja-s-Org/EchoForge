@@ -5,9 +5,10 @@
  * execution (start, model copy and load, upload). The defaults were measured
  * with F5-TTS, the model before Chatterbox (#121), on clones of 202-4883
  * characters on the deployed 4 vCPU / 16 GiB Cloud Run job (#35): 1.85-1.91 s
- * per character for longer texts, and 122-204 s of fixed cost. They are
- * carried over unchanged for Chatterbox until it is benchmarked. Terraform
- * passes the same values so they stay in one place.
+ * per character for longer texts, and 122-204 s of fixed cost. Google Cloud is
+ * shelved, so they are kept only as the defaults for runs without Terraform.
+ * AWS Terraform sets its own values, measured with Chatterbox on Graviton
+ * Fargate (#158): 110 s of fixed cost and 0.45 s per character.
  *
  * F5-TTS also needed Whisper to transcribe a sample sent without a
  * sampleTranscript, which these estimates used to allow for. Chatterbox needs

@@ -181,7 +181,7 @@ Chatterbox has **no `speed` parameter**. The API takes `speed` (0.5–2.0) and p
 
 **Time estimates: keep the current values**
 
-- [ ] Leave `VOICE_CLONE_STARTUP_SECONDS`/`VOICE_CLONE_SECONDS_PER_CHAR` (AWS: `voice_clone_startup_seconds = 110`, `voice_clone_seconds_per_char = 2.5`), `voice_gpu_startup_seconds = 370`, `voice_gpu_seconds_per_char = 0.035`, `voice_gpu_threshold_seconds = 4500` and the split settings as they are, per the decision above. This replaces #121's "re-benchmark" step; re-measure only if users report slow or failing clones.
+- [ ] Leave `VOICE_CLONE_STARTUP_SECONDS`/`VOICE_CLONE_SECONDS_PER_CHAR` (AWS: `voice_clone_startup_seconds = 110`, `voice_clone_seconds_per_char = 2.5`), `voice_gpu_startup_seconds = 370`, `voice_gpu_seconds_per_char = 0.035`, `voice_gpu_threshold_seconds = 4500` and the split settings as they are, per the decision above. This replaces #121's "re-benchmark" step; re-measure only if users report slow or failing clones. (Superseded for the AWS CPU rate: the first Chatterbox clones ran about five times faster than estimated, so #158 measured it again; see [Performance](./index#aws-fargate-cpu-with-chatterbox).)
 - [ ] The transcribe allowances (`VOICE_CLONE_TRANSCRIBE_SECONDS` 40, `voice_gpu_transcribe_seconds` 10) no longer correspond to work; keeping them only overestimates clones without a `sampleTranscript` by under a minute. Leave or zero them; don't remove the variables in #121.
 
 **Docs and licence warnings**
