@@ -696,6 +696,40 @@ export function creditStoreContract(makeStore: () => JobStore): void {
       expect(after?.users[sub]).toBe(91);
     });
 
+    it('refunds a failed enhancement in full and counts no usage (#162)', async () => {
+      const store = makeStore();
+      const sub = newSub();
+      const [before] = await store.getDailyUsage([today()]);
+
+      const job = await created(
+        reserve(store, newSid(), 16, [account(`user:${sub}:d`, 900)], {
+          ownerSub: sub,
+          kind: 'enhance',
+          enhancement: {
+            mode: 'denoise',
+            durationSeconds: 61,
+            creditRate: 0.25,
+            sampleRate: 48000,
+            outputFormat: 'wav',
+          },
+        })
+      );
+      expect(await used(store, `user:${sub}:d`)).toEqual([16]);
+      await running(store, job.id);
+      await store.applyEvent(
+        event(job.id, 1, 'failed', { error: 'RecordingTooLongError: too long' })
+      );
+
+      expect((await store.get(job.id))?.credits).toEqual({
+        reservedSeconds: 16,
+        chargedSeconds: 0,
+      });
+      expect(await used(store, `user:${sub}:d`)).toEqual([0]);
+      const [after] = await store.getDailyUsage([today()]);
+      expect((after?.enhanceSeconds ?? 0) - (before?.enhanceSeconds ?? 0)).toBe(0);
+      expect(after?.users[sub]).toBeUndefined();
+    });
+
     it('keeps per-user usage for many users across the hash buckets', async () => {
       const store = makeStore();
       const subs = Array.from({ length: 40 }, () => newSub());

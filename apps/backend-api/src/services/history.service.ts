@@ -33,7 +33,8 @@ export interface HistoryEntry {
   /** An enhancement job (#162); missing for a clone. */
   kind?: 'enhance';
   /** An enhancement job's mode and the recording's length in seconds (#162). */
-  enhancement?: { mode: EnhanceMode; durationSeconds: number };
+  /** `fileName` is the recording's name when the job kept it. */
+  enhancement?: { mode: EnhanceMode; durationSeconds: number; fileName?: string };
   /** Characters in the text that was cloned; 0 for an enhancement job. */
   textLength: number;
   /** The first non-empty line of that text, shortened to 120 characters. */
@@ -178,7 +179,7 @@ export class HistoryService {
       ...(job.completedAt ? { completedAt: job.completedAt.toISOString() } : {}),
       status: job.status,
       // A short friendly message; the raw worker error stays in logs and admin views (#132).
-      ...(job.status === 'failed' ? { error: userFacingJobError(job.error) } : {}),
+      ...(job.status === 'failed' ? { error: userFacingJobError(job.error, job.kind) } : {}),
       textLength: job.transcription?.length ?? 0,
       firstLine: firstLine(job.transcription ?? ''),
       ...(job.kind === 'enhance' && job.enhancement
@@ -187,6 +188,7 @@ export class HistoryService {
             enhancement: {
               mode: job.enhancement.mode,
               durationSeconds: job.enhancement.durationSeconds,
+              ...(job.enhancement.fileName ? { fileName: job.enhancement.fileName } : {}),
             },
           }
         : {}),

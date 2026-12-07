@@ -109,6 +109,31 @@ describe('CloneNotifier (#120)', () => {
     expect(mailer.sent[0]?.text).toContain(`${SITE}/#/history/${id}`);
   });
 
+  it('emails the owner of a long enhancement job, worded for a recording (#162)', async () => {
+    const { store, mailer, notifier } = setup();
+    const id = await finished(store, 'completed', {
+      kind: 'enhance',
+      transcription: undefined,
+      voiceSampleFile: 'uploads/1234567890-noisy-interview.wav',
+      enhancement: {
+        mode: 'denoise',
+        durationSeconds: 3000,
+        creditRate: 0.25,
+        sampleRate: 48000,
+        outputFormat: 'wav',
+      },
+    });
+
+    expect(await notifier.notify(id)).toEqual({ outcome: 'sent', retry: false });
+    const [email] = mailer.sent;
+    expect(email?.to).toBe('owner@example.test');
+    expect(email?.subject).toBe('Your EchoForge enhancement is ready');
+    expect(email?.text).toContain('enhanced recording');
+    expect(email?.text).not.toMatch(/clone/i);
+    expect(email?.text).toContain(`${SITE}/#/history/${id}`);
+    expect((await store.get(id))?.notifiedAt).toBeInstanceOf(Date);
+  });
+
   it('never sends a second email for a redelivered or replayed record', async () => {
     const { store, mailer, notifier } = setup();
     const id = await finished(store, 'completed');

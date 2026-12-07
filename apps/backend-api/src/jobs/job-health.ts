@@ -289,9 +289,29 @@ export const FRIENDLY_FAILURE_MESSAGE =
   'Something went wrong generating your audio. Please try again.';
 export const FRIENDLY_TIMEOUT_MESSAGE =
   'It ran out of time. Try a shorter script, or split it into several clones.';
+/** The same for an enhancement job (#162). */
+export const FRIENDLY_ENHANCE_FAILURE_MESSAGE =
+  'Something went wrong enhancing your recording. Please try again.';
+export const FRIENDLY_ENHANCE_TIMEOUT_MESSAGE =
+  'It ran out of time. Try a shorter recording, or split it into several parts.';
+/**
+ * The worker refused the recording as much longer than the length the
+ * browser declared (#162). Retrying the same file would fail the same way.
+ */
+export const RECORDING_TOO_LONG_MESSAGE =
+  'This recording is longer than your browser reported. Convert it to WAV or MP3 and try again.';
 
-/** What a user is told about a failed clone, from its raw error (#132). */
-export function userFacingJobError(error: string | undefined): string {
+/** What a user is told about a failed job, from its raw error (#132). */
+export function userFacingJobError(
+  error: string | undefined,
+  kind?: 'clone' | 'enhance',
+): string {
+  if (kind === 'enhance') {
+    if (error?.startsWith('RecordingTooLongError')) return RECORDING_TOO_LONG_MESSAGE;
+    return error?.startsWith('TimeoutError')
+      ? FRIENDLY_ENHANCE_TIMEOUT_MESSAGE
+      : FRIENDLY_ENHANCE_FAILURE_MESSAGE;
+  }
   return error?.startsWith('TimeoutError') ? FRIENDLY_TIMEOUT_MESSAGE : FRIENDLY_FAILURE_MESSAGE;
 }
 
