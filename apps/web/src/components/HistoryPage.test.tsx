@@ -198,6 +198,48 @@ describe('history page (#118)', () => {
     });
   });
 
+  it('lists enhancement jobs by file name, worded for a recording (#162)', async () => {
+    const { user } = setup((url) =>
+      url.startsWith('/api/voice/history?')
+        ? json(200, {
+            entries: [
+              entry({
+                jobId: 'a'.repeat(32),
+                kind: 'enhance',
+                enhancement: { mode: 'denoise', durationSeconds: 62, fileName: 'interview.wav' },
+                textLength: 0,
+                firstLine: '',
+                downloadUrl: 'https://signed.example/a.wav',
+              }),
+              entry({
+                jobId: 'b'.repeat(32),
+                kind: 'enhance',
+                enhancement: { mode: 'denoise', durationSeconds: 400 },
+                textLength: 0,
+                firstLine: '',
+                status: 'failed',
+                error:
+                  'This recording is longer than your browser reported. Convert it to WAV or MP3 and try again.',
+              }),
+            ],
+          })
+        : undefined
+    );
+
+    const list = await screen.findByRole('list', { name: 'Clone history' });
+    const rows = within(list).getAllByRole('listitem');
+    const row = (index: number) => within(rows[index] as HTMLElement);
+    expect(row(0).getByText('Enhanced: interview.wav')).toBeTruthy();
+    expect(row(0).getByText(/Enhance · noise removed · 1:02 · CPU/)).toBeTruthy();
+    expect(row(0).queryByText(/characters/)).toBeNull();
+    // Older jobs kept no file name.
+    expect(row(1).getByText('Enhanced recording')).toBeTruthy();
+    expect(row(1).getByText(/longer than your browser reported/)).toBeTruthy();
+
+    await user.click(row(0).getByRole('button', { name: 'Delete “Enhanced: interview.wav”' }));
+    expect(row(0).getByText('Delete this enhancement?')).toBeTruthy();
+  });
+
   it('pages with the cursor', async () => {
     const { user, calls } = setup((url) => {
       if (url === '/api/voice/history?limit=20') {

@@ -45,7 +45,7 @@ export interface AdminClone {
   completedAt?: string;
   /** `enhance` for an enhancement job (#162). Older APIs leave it out (a clone). */
   kind?: 'clone' | 'enhance';
-  enhancement?: { mode: string; durationSeconds: number; creditRate: number };
+  enhancement?: { mode: string; durationSeconds: number; creditRate: number; fileName?: string };
   textLength: number;
   parts?: number;
   reservedSeconds?: number;

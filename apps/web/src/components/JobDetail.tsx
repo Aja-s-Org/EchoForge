@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import type { JobStatusResponse } from '../api/types';
 import { formatClock, formatCount, formatTime, shortId } from '../lib/format';
-import { describeJob, downloadableStatus, stageOf, type Stage } from '../lib/jobView';
+import { describeJob, downloadableStatus, stageLabel, stageOf, type Stage } from '../lib/jobView';
 import { LANGUAGES } from './UploadPanel';
+import { useServices } from '../state/AppContext';
+import { ENHANCE_HREF } from '../state/useRoute';
 import { isEnhanceJob, type StoredJob } from '../state/jobStore';
 import type { TrackedStatus } from '../state/useJobStatuses';
 import { CopyButton } from './CopyButton';
@@ -36,7 +38,9 @@ export function stepsFor(status: JobStatusResponse | undefined): Step[] {
   ];
   // A failed job stops at the furthest stage it reached.
   const reached = failed ? (status?.completedAt ? 2 : status?.startedAt ? 1 : 0) : rank;
-  return STEPS.map((label, index) => {
+  const kind = status?.kind === 'enhance' ? 'enhance' : 'clone';
+  return STEPS.map((step, index) => {
+    const label = stageLabel(step, kind);
     let state: StepState;
     if (failed) state = index < reached ? 'done' : index === reached ? 'failed' : 'next';
     else if (index < rank || rank === 4) state = 'done';
@@ -60,6 +64,7 @@ export function JobDetail({
   now: number;
   onRetry: (job: StoredJob) => void;
 }) {
+  const { api } = useServices();
   const [actionError, setActionError] = useState<string>();
   const [showScript, setShowScript] = useState(false);
 
@@ -70,8 +75,8 @@ export function JobDetail({
         <div className="panel empty-state">
           <p className="empty-title">This job isn’t in this tab</p>
           <p className="small muted">
-            Each tab only shows the clones it started. Open the tab you started it from, or
-            start a new clone.
+            Each tab only shows the jobs it started. Open the tab you started it from, or
+            start a new one.
           </p>
         </div>
       </div>
@@ -91,7 +96,10 @@ export function JobDetail({
 
   return (
     <div className="stack-32">
-      <a href="#/" className="back-link"><ArrowLeftIcon size={16} /> All files in this tab</a>
+      {/* Back to the page the job was started from, whose list shows it too. */}
+      <a href={enhance ? ENHANCE_HREF : '#/'} className="back-link">
+        <ArrowLeftIcon size={16} /> {enhance ? 'Back to Enhance' : 'All files in this tab'}
+      </a>
 
       <section className="panel detail-hero" aria-labelledby="job-title">
         <div className="detail-hero-top">
@@ -108,10 +116,18 @@ export function JobDetail({
         {view.tone === 'ready' && enhance ? (
           // Before/after (#162): the upload, listen-only, beside the result.
           <div className="before-after">
+            {/* The status's link expires after a few minutes and polling has
+                stopped, so the player signs a fresh one on play. */}
             {status?.originalPlaybackUrl && (
               <div className="stack-4">
                 <p className="small muted">Before</p>
-                <audio controls preload="none" src={status.originalPlaybackUrl} aria-label="Original recording" />
+                <ResultActions
+                  jobId={job.jobId}
+                  playOnly
+                  label="Original recording"
+                  loadPlayback={() => api.originalPlayback(job.jobId)}
+                  onError={setActionError}
+                />
               </div>
             )}
             <div className="stack-4">

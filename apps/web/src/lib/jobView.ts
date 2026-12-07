@@ -41,17 +41,41 @@ export interface JobView {
 export const FAILURE_MESSAGE = 'Something went wrong generating your audio. Please try again.';
 const TIMEOUT_MESSAGE =
   'It ran out of time. Try a shorter script, or split it into several clones.';
+/** The same for an enhancement job (#162), as the API words them (job-health.ts). */
+export const ENHANCE_FAILURE_MESSAGE =
+  'Something went wrong enhancing your recording. Please try again.';
+const ENHANCE_TIMEOUT_MESSAGE =
+  'It ran out of time. Try a shorter recording, or split it into several parts.';
+export const RECORDING_TOO_LONG_MESSAGE =
+  'This recording is longer than your browser reported. Convert it to WAV or MP3 and try again.';
+
+export type JobKind = 'clone' | 'enhance';
 
 /**
  * A short, friendly reason for a failure. The API already sends one; this
  * also covers older APIs that sent the worker's raw error, which only says
- * more than "something went wrong" for a timeout.
+ * more than "something went wrong" for a timeout or, for an enhancement, a
+ * recording longer than the browser measured.
  */
-export function failureReason(error: string | undefined): string {
-  if (error && (error.startsWith('TimeoutError') || error.startsWith('It ran out of time'))) {
-    return TIMEOUT_MESSAGE;
+export function failureReason(error: string | undefined, kind: JobKind = 'clone'): string {
+  const timedOut = Boolean(
+    error && (error.startsWith('TimeoutError') || error.startsWith('It ran out of time'))
+  );
+  if (kind === 'enhance') {
+    if (
+      error &&
+      (error.startsWith('RecordingTooLongError') || error === RECORDING_TOO_LONG_MESSAGE)
+    ) {
+      return RECORDING_TOO_LONG_MESSAGE;
+    }
+    return timedOut ? ENHANCE_TIMEOUT_MESSAGE : ENHANCE_FAILURE_MESSAGE;
   }
-  return FAILURE_MESSAGE;
+  return timedOut ? TIMEOUT_MESSAGE : FAILURE_MESSAGE;
+}
+
+/** What a stage is called for a kind of job: an enhancement "Enhancing" rather than "Generating". */
+export function stageLabel(stage: Stage, kind: JobKind = 'clone'): string {
+  return stage === 'Generating' && kind === 'enhance' ? 'Enhancing' : stage;
 }
 
 /** The plain stage for an API status. */
@@ -121,6 +145,7 @@ export function describeJob(
   }
 
   const stage = stageOf(status.status);
+  const kind: JobKind = status.kind === 'enhance' ? 'enhance' : 'clone';
   const value = percent(status);
   switch (stage) {
     case 'Ready':
@@ -130,7 +155,7 @@ export function describeJob(
         tone: 'failed',
         group: 'other',
         label: 'Failed',
-        reason: failureReason(status.error),
+        reason: failureReason(status.error, kind),
         bars: [],
       };
     case 'Queued':
@@ -142,7 +167,8 @@ export function describeJob(
         bars: [{ label: 'Waiting to start' }],
       };
     default: {
-      const label = stage === 'Generating' && value !== undefined ? `Generating · ${value}%` : stage;
+      const name = stageLabel(stage, kind);
+      const label = stage === 'Generating' && value !== undefined ? `${name} · ${value}%` : name;
       return {
         tone: stage === 'Starting' && !status.startedAt ? 'waiting' : 'working',
         group: 'active',

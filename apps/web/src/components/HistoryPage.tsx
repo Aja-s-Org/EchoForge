@@ -64,6 +64,12 @@ function historyError(error: unknown): string {
   return error.message;
 }
 
+/** An enhancement's title: its recording's file name, when the API kept it (#162). */
+export function entryTitle(entry: Pick<HistoryEntry, 'enhancement'>): string {
+  const name = entry.enhancement?.fileName;
+  return name ? `Enhanced: ${name}` : 'Enhanced recording';
+}
+
 function HistoryRow({
   entry,
   focused = false,
@@ -129,7 +135,7 @@ function HistoryRow({
       <div className="job-main">
         <span className="job-title">
           {entry.kind === 'enhance'
-            ? 'Enhanced recording'
+            ? entryTitle(entry)
             : entry.firstLine
               ? `“${entry.firstLine}”`
               : '(no text)'}
@@ -142,7 +148,9 @@ function HistoryRow({
           {stateLabel(entry.status)}
         </span>
         {entry.status === 'failed' && (
-          <span className="small muted">{failureReason(entry.error)}</span>
+          <span className="small muted">
+            {failureReason(entry.error, entry.kind === 'enhance' ? 'enhance' : 'clone')}
+          </span>
         )}
         {entry.status === 'completed' &&
           (entry.downloadUrl ? (
@@ -165,7 +173,9 @@ function HistoryRow({
       <div className="job-aside history-aside">
         {!finished ? null : confirming ? (
           <div className="history-confirm" role="group" aria-label="Confirm delete">
-            <span className="small">Delete this clone?</span>
+            <span className="small">
+              {entry.kind === 'enhance' ? 'Delete this enhancement?' : 'Delete this clone?'}
+            </span>
             <button
               type="button"
               className="btn btn-outline"
@@ -188,7 +198,9 @@ function HistoryRow({
           <button
             type="button"
             className="btn btn-ghost"
-            aria-label={`Delete “${entry.firstLine || entry.jobId}”`}
+            aria-label={`Delete “${
+              entry.kind === 'enhance' ? entryTitle(entry) : entry.firstLine || entry.jobId
+            }”`}
             onClick={() => setConfirming(true)}
           >
             Delete
