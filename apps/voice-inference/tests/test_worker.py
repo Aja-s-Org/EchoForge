@@ -251,7 +251,8 @@ def test_the_sample_language_and_sliders_reach_the_model(
     assert {(call["language_id"], call["exaggeration"], call["cfg_weight"]) for call in tts.calls} == {
         ("fr", 1.5, 0)
     }
-    assert [call["text"] for call in tts.calls] == ["secret", "request", "words"]
+    # Pieces cut between words carry on with a comma (mark_continuations).
+    assert [call["text"] for call in tts.calls] == ["secret,", "request,", "words"]
     # No Whisper any more, so there is never a transcribing stage.
     assert "transcribing" not in [event["type"] for event in fake_publisher.events]
 
@@ -970,7 +971,7 @@ def test_a_part_stops_between_chunks_once_another_part_failed(
     ) == 0
 
     # Part 0 is "secret request.": two pieces, and the second never starts.
-    assert chunks_run == ["secret"]
+    assert chunks_run == ["secret,"]
     # No failed event of its own, no part file, no partCompleted.
     types = [event["type"] for event in fake_publisher.events]
     assert "failed" not in types and "partCompleted" not in types

@@ -20,7 +20,7 @@ from typing import Any, Callable, Protocol
 import numpy as np
 
 from .assemble import crossfade_join
-from .chunking import split_for_generation
+from .chunking import mark_continuations, split_for_generation
 from .config import Settings
 
 logger = logging.getLogger(__name__)
@@ -159,7 +159,9 @@ class ChatterboxEngine:
             raise EngineNotReadyError("Model is still loading")
         language = (request.language or "en").strip().lower()
         check_clone_settings(language, request.exaggeration, request.cfg_weight)
-        pieces = split_for_generation(request.text, self._settings.chunk_max_chars)
+        pieces = mark_continuations(
+            split_for_generation(request.text, self._settings.chunk_max_chars)
+        )
         if not pieces:
             raise ValueError("text must not be empty")
 

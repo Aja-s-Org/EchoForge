@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from voice_inference.chunking import DEFAULT_MAX_CHARS, split_for_generation, text_weight
+from voice_inference.chunking import (
+    DEFAULT_MAX_CHARS,
+    mark_continuations,
+    split_for_generation,
+    text_weight,
+)
 
 
 def test_short_text_is_one_piece_with_whitespace_normalised():
@@ -77,6 +82,38 @@ def test_weight_counts_syllabic_characters_three_times():
     assert text_weight("ab") == 2
     assert text_weight("中文") == 6
     assert text_weight("한국") == 6
+
+
+def test_pieces_cut_mid_sentence_end_with_a_comma():
+    pieces = split_for_generation("one two three four five six seven.", max_chars=12)
+    assert pieces == ["one two", "three four", "five six", "seven."]
+    assert mark_continuations(pieces) == ["one two,", "three four,", "five six,", "seven."]
+
+
+def test_cjk_pieces_cut_mid_run_end_with_a_fullwidth_comma():
+    assert mark_continuations(split_for_generation("一二三四五。", max_chars=6)) == [
+        "一二，",
+        "三四，",
+        "五。",
+    ]
+
+
+@pytest.mark.parametrize(
+    "pieces",
+    [
+        ["First.", "Second!", "Third?"],
+        ["A clause,", "another clause,", "the end."],
+        ["一二三，", "四五六、", "七八。"],
+        ["Note:", "a list;", "done"],
+        ["well -", "then"],
+    ],
+)
+def test_pieces_ending_in_punctuation_and_the_last_piece_are_left_alone(pieces):
+    assert mark_continuations(pieces) == pieces
+
+
+def test_marking_is_empty_for_no_pieces():
+    assert mark_continuations([]) == []
 
 
 def test_limit_must_be_positive():

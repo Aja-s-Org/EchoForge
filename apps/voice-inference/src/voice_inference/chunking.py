@@ -10,7 +10,8 @@ Pieces end at sentence boundaries, with the same rules as the API's part split
 whitespace, or CJK ``。！？；``. Consecutive sentences are packed into one piece
 up to the size limit, so short sentences keep their natural flow. A sentence
 over the limit is split at commas, then between words, and a run of text with
-no spaces (CJK) by length.
+no spaces (CJK) by length. ``mark_continuations`` then ends each piece cut
+mid-sentence with a comma, so Chatterbox doesn't read it as a finished one.
 
 Sizes are counted like the credit estimate: a CJK ideograph, kana or hangul
 syllable counts three, as it takes about three times as long to say as a
@@ -82,6 +83,31 @@ def split_for_generation(text: str, max_chars: int = DEFAULT_MAX_CHARS) -> list[
     if current:
         chunks.append(current)
     return chunks
+
+
+# Chatterbox's punc_norm (mtl_tts.py) appends "." to any text that doesn't end
+# in one of . ! ? - , 、 ， 。 ？ ！, so a piece cut between words would be read
+# as a finished sentence, with the voice dropping at the cut. ; and : end
+# pieces only at a sentence break, where that drop is right.
+_FINISHED = re.compile(r"[.!?\-,、，。？！;:；：]$")
+
+
+def mark_continuations(pieces: list[str]) -> list[str]:
+    """End each piece that stops mid-sentence with a comma, before generating.
+
+    Every piece but the last whose text doesn't end in punctuation was cut
+    between words (or inside a CJK run), so it gets a comma, a fullwidth one
+    after a CJK character, and Chatterbox reads on instead of ending the
+    sentence. The last piece is left alone: it ends the text. This adds one
+    character to a piece, well inside the room ``DEFAULT_MAX_CHARS`` leaves
+    under Chatterbox's 40-second cap.
+    """
+    marked = []
+    for index, piece in enumerate(pieces):
+        if index < len(pieces) - 1 and not _FINISHED.search(piece):
+            piece += "，" if _SYLLABIC.search(piece[-1]) else ","
+        marked.append(piece)
+    return marked
 
 
 def _join(left: str, right: str) -> str:
