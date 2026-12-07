@@ -5,6 +5,11 @@ import { JobQueueService } from './job-queue.service';
 import { JobSweepService } from './job-sweep.service';
 import { JobFailureCleanup, JobFailureCleanupMode } from './job-failure-cleanup';
 import { VoiceJob } from './job-store';
+import {
+  CloneNotifier,
+  InlineCloneFinishedHook,
+  StreamCloneFinishedHook,
+} from '../notifications/clone-notifier';
 
 const newJob = {
   voiceSampleFile: 'uploads/sample.wav',
@@ -14,6 +19,37 @@ const newJob = {
 describe('JobSweepService', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
+  });
+
+  it('tells the notifier about each job it fails, inline or not at all on AWS (#120)', async () => {
+    for (const mode of ['inline', 'stream'] as const) {
+      const store = new InMemoryJobStore();
+      const queue = new InMemoryCloneJobQueue();
+      const notify = vi.fn().mockResolvedValue({ outcome: 'sent', retry: false });
+      const notifier = {
+        hook:
+          mode === 'inline'
+            ? new InlineCloneFinishedHook({ notify })
+            : new StreamCloneFinishedHook(),
+      } as unknown as CloneNotifier;
+      const sweep = new JobSweepService(
+        store,
+        new JobQueueService(queue, store),
+        { launch: vi.fn(), stopTasks: vi.fn() },
+        new JobFailureCleanup(undefined, undefined, undefined, store, mode),
+        notifier
+      );
+      const stale = await store.create({
+        ...newJob,
+        ownerSub: 'sub-1',
+        estimatedTime: 900,
+        status: 'running',
+        heartbeatAt: new Date(Date.now() - 10 * 60 * 1000),
+      });
+
+      expect((await sweep.run()).failedStaleRunning).toBe(1);
+      expect(notify.mock.calls).toEqual(mode === 'inline' ? [[stale.id]] : []);
+    }
   });
 
   it('fails stale runs, requeues expired leases, republishes stale queued jobs and frees terminal slots', async () => {

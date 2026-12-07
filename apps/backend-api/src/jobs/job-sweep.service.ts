@@ -4,6 +4,7 @@ import { JOB_STORE } from './job-store.factory';
 import { JobStore, VoiceJob } from './job-store';
 import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from './job-launcher';
 import { JobFailureCleanup, JobFailureHook } from './job-failure-cleanup';
+import { CloneFinishedHook, CloneNotifier } from '../notifications/clone-notifier';
 import {
   DEFAULT_HARD_LIMIT_FACTOR,
   DEFAULT_HARD_LIMIT_MARGIN_MS,
@@ -43,6 +44,11 @@ export class JobSweepService {
    * jobs table stream, and does nothing on AWS, where the stream does it.
    */
   private readonly failureHook: JobFailureHook;
+  /**
+   * After the sweep fails a job (#120): emails the owner of a long clone at
+   * once where there is no jobs table stream, and does nothing on AWS.
+   */
+  private readonly finishedHook: CloneFinishedHook | undefined;
   private partTimeoutWarning: string | undefined;
 
   constructor(
@@ -51,9 +57,11 @@ export class JobSweepService {
     @Optional()
     @Inject(VOICE_JOB_LAUNCHER)
     private readonly launcher?: VoiceJobLauncher,
-    @Optional() cleanup?: JobFailureCleanup
+    @Optional() cleanup?: JobFailureCleanup,
+    @Optional() notifier?: CloneNotifier
   ) {
     this.failureHook = (cleanup ?? new JobFailureCleanup(launcher)).hook;
+    this.finishedHook = notifier?.hook;
     // Warn at start-up about a part heartbeat timeout under 2.5 worker beats.
     this.warnAboutPartTimeout();
   }
@@ -80,6 +88,7 @@ export class JobSweepService {
         failedStaleRunning += 1;
         failed.add(job.id);
         await this.failureHook.jobFailed(job);
+        await this.jobFinished(job);
       }
     }
 
@@ -103,6 +112,7 @@ export class JobSweepService {
         failed.add(job.id);
         this.logger.warn(`Failed job ${job.id}: ${stuck.error}`);
         await this.failureHook.jobFailed(job);
+        await this.jobFinished(job);
       }
     }
 
@@ -265,6 +275,15 @@ export class JobSweepService {
       this.logger.error(
         `Could not stop stale ECS tasks for ${job.id}: ${errorMessage(error)}`
       );
+    }
+  }
+
+  private async jobFinished(job: VoiceJob): Promise<void> {
+    if (!this.finishedHook) return;
+    try {
+      await this.finishedHook.jobFinished(job);
+    } catch (error) {
+      this.logger.error(`The email for failed job ${job.id} did not go out: ${errorMessage(error)}`);
     }
   }
 }

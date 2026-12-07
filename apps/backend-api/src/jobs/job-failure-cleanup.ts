@@ -56,7 +56,7 @@ export class StreamJobFailureHook implements JobFailureHook {
   readonly mode = 'stream' as const;
 
   async jobFailed(): Promise<void> {
-    // Cleanup runs from the DynamoDB Stream (job-failure-stream.ts).
+    // Cleanup runs from the DynamoDB Stream (job-terminal-stream.ts).
   }
 }
 
