@@ -259,8 +259,8 @@ variable "voice_enhance_max_processing_seconds" {
 
 variable "voice_enhance_denoise_credit_rate" {
   type        = number
-  default     = 1
-  description = "Voice enhancement (#162): credit seconds charged per second of recording for mode denoise. PLACEHOLDER awaiting the owner's pricing decision: 1 charges an enhanced second like a second of cloned speech."
+  default     = 0.25
+  description = "Voice enhancement (#162): credit seconds charged per second of recording for mode denoise. 0.25 charges 15 credit seconds per minute of recording."
 
   validation {
     condition     = var.voice_enhance_denoise_credit_rate > 0

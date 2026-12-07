@@ -9,17 +9,22 @@ import {
 } from './enhance-estimate';
 
 describe('enhancement estimates (#162)', () => {
-  it('uses the defaults: 75 s start-up, 0.1 s per second, an hour at most', () => {
+  it('uses the defaults: 75 s start-up, 0.1 s per second, an hour at most, 0.25 credits', () => {
+    expect(DEFAULT_ENHANCE_DENOISE_CREDIT_RATE).toBe(0.25);
     const estimate = estimateEnhancement('denoise', 600, {});
     expect(estimate).toEqual({
       mode: 'denoise',
       durationSeconds: 600,
       estimatedSeconds: 135,
-      creditSeconds: 600 * DEFAULT_ENHANCE_DENOISE_CREDIT_RATE,
-      creditRate: DEFAULT_ENHANCE_DENOISE_CREDIT_RATE,
+      creditSeconds: 150,
+      creditRate: 0.25,
       maxDurationSeconds: 3600,
       backend: 'cpu',
     });
+    // Short recordings still reserve at least one credit second; others round up.
+    expect(estimateEnhancement('denoise', 0.5, {}).creditSeconds).toBe(1);
+    expect(estimateEnhancement('denoise', 3, {}).creditSeconds).toBe(1);
+    expect(estimateEnhancement('denoise', 61.2, {}).creditSeconds).toBe(16);
   });
 
   it('reads every value from the environment, per mode where it differs by mode', () => {
@@ -27,13 +32,13 @@ describe('enhancement estimates (#162)', () => {
       VOICE_ENHANCE_STARTUP_SECONDS: '30',
       VOICE_ENHANCE_DENOISE_SECONDS_PER_SECOND: '0.05',
       VOICE_ENHANCE_MAX_PROCESSING_SECONDS: '100',
-      VOICE_ENHANCE_DENOISE_CREDIT_RATE: '0.25',
+      VOICE_ENHANCE_DENOISE_CREDIT_RATE: '0.5',
     };
     const estimate = estimateEnhancement('denoise', 61, env);
     expect(estimate.estimatedSeconds).toBe(Math.ceil(30 + 61 * 0.05));
     expect(estimate.maxDurationSeconds).toBe(2000);
-    expect(estimate.creditRate).toBe(0.25);
-    expect(estimate.creditSeconds).toBe(16);
+    expect(estimate.creditRate).toBe(0.5);
+    expect(estimate.creditSeconds).toBe(31);
   });
 
   it('ignores values that are not positive numbers', () => {
@@ -60,6 +65,9 @@ describe('enhancement estimates (#162)', () => {
 
   it('charges whole credit seconds, at least one', () => {
     expect(enhanceCreditSeconds(0.2, 1)).toBe(1);
+    expect(enhanceCreditSeconds(0.2, 0.25)).toBe(1);
+    // Settlement at 0.25: 60.2 s measured is 15.05, so 16.
+    expect(enhanceCreditSeconds(60.2, 0.25)).toBe(16);
     expect(enhanceCreditSeconds(60.2, 1.5)).toBe(91);
     // 0.1 * 3 is 0.30000000000000004 in floating point; still 1 second.
     expect(enhanceCreditSeconds(3, 0.1)).toBe(1);
