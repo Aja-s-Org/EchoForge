@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { formatCount } from '../lib/format';
+import { formatClock, formatCount } from '../lib/format';
 import type { JobView } from '../lib/jobView';
-import type { StoredJob } from '../state/jobStore';
+import { isEnhanceJob, type StoredJob } from '../state/jobStore';
 import { jobHref } from '../state/useRoute';
 import { CopyButton } from './CopyButton';
 import { ProgressBars } from './ProgressBars';
@@ -23,14 +23,17 @@ export function JobRow({
   onForget: (job: StoredJob) => void;
 }) {
   const [actionError, setActionError] = useState<string>();
-  const meta = `Voice: ${job.voice} · ${formatCount(job.script.length)} characters`;
+  const enhance = isEnhanceJob(job);
+  const meta = enhance
+    ? `Enhance · noise removed${job.durationSeconds !== undefined ? ` · ${formatClock(job.durationSeconds)}` : ''}`
+    : `Voice: ${job.voice} · ${formatCount(job.script.length)} characters`;
 
   return (
     <li className="job-row">
       <StatusIcon tone={view.tone} />
       <div className="job-main">
         <a className="job-title" href={jobHref(job.jobId)}>
-          “{job.title}”
+          {enhance ? job.title : `“${job.title}”`}
         </a>
         <span className="job-meta">{meta}</span>
       </div>

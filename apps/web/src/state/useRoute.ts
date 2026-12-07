@@ -11,6 +11,8 @@ export type AccountPage = (typeof ACCOUNT_PAGES)[number];
 
 export type Route =
   | { name: 'home' }
+  /** Voice enhancement (#162). */
+  | { name: 'enhance' }
   | { name: 'job'; jobId: string }
   | { name: 'account'; page: AccountPage }
   /** `jobId` highlights one clone: the link in a "clone finished" email (#120). */
@@ -19,6 +21,8 @@ export type Route =
   /** Admin tools (#117); `jobId` opens one clone's details. */
   | { name: 'admin'; jobId?: string };
 
+/** Voice enhancement (#162): clean up a recording. */
+export const ENHANCE_HREF = '#/enhance';
 /** The logged-in user's clone history (#118). */
 export const HISTORY_HREF = '#/history';
 /** One clone on the history page, as the "clone finished" email links it (#120). */
@@ -32,6 +36,7 @@ export const adminCloneHref = (jobId: string) => `${ADMIN_HREF}/clones/${jobId}`
 export function parseRoute(hash: string): Route {
   const match = /^#\/jobs\/([a-f0-9]{32})$/.exec(hash);
   if (match?.[1]) return { name: 'job', jobId: match[1] };
+  if (hash === ENHANCE_HREF) return { name: 'enhance' };
   if (hash === HISTORY_HREF) return { name: 'history' };
   const historyClone = /^#\/history\/([a-f0-9]{32})$/.exec(hash);
   if (historyClone?.[1]) return { name: 'history', jobId: historyClone[1] };

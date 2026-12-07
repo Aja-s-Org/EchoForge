@@ -20,6 +20,11 @@ export interface HistoryEntry {
   status: HistoryStatus;
   /** Why a failed clone failed. */
   error?: string;
+  /** `enhance` for an enhancement job (#162); missing for a clone. */
+  kind?: 'enhance';
+  /** An enhancement's mode and the recording's length in seconds (#162). */
+  enhancement?: { mode: string; durationSeconds: number };
+  /** Characters cloned; 0 for an enhancement. */
   textLength: number;
   firstLine: string;
   backend: 'cpu' | 'gpu';
