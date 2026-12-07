@@ -44,7 +44,7 @@ export interface AdminClone {
   /** `enhance` for an enhancement job (#162); `clone` otherwise. */
   kind: 'clone' | 'enhance';
   /** An enhancement job's mode and the recording's declared length (#162). */
-  enhancement?: { mode: string; durationSeconds: number; creditRate: number };
+  enhancement?: { mode: string; durationSeconds: number; creditRate: number; fileName?: string };
   /** Characters of text cloned; 0 for an enhancement job. */
   textLength: number;
   /** Parts of a split clone (#52). */
@@ -407,6 +407,7 @@ export function toAdminClone(job: VoiceJob): AdminClone {
             mode: job.enhancement.mode,
             durationSeconds: job.enhancement.durationSeconds,
             creditRate: job.enhancement.creditRate,
+            ...(job.enhancement.fileName ? { fileName: job.enhancement.fileName } : {}),
           },
         }
       : {}),

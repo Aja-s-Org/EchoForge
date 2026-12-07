@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
+  NotFoundException,
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -30,6 +31,7 @@ describe('VoiceController', () => {
       getJobStatus: vi.fn(),
       getResultDownload: vi.fn(),
       getResultPlayback: vi.fn(),
+      getOriginalPlayback: vi.fn(),
     } as any;
     storageService = { uploadFile: vi.fn().mockResolvedValue(undefined) } as unknown as StorageService;
 
@@ -155,6 +157,32 @@ describe('VoiceController', () => {
 
       await expect(voiceController.playResult({ jobId: 'f'.repeat(32) }, req)).resolves.toBe(link);
       expect(voiceService.getResultPlayback).toHaveBeenCalledWith('f'.repeat(32), 'a'.repeat(32));
+    });
+
+    it('signs an enhancement’s original recording for the tab only (#162)', async () => {
+      const link = { playbackUrl: 'https://signed.example/o', expiresAt: '2030-01-01T00:00:00Z' };
+      vi.mocked(voiceService.getOriginalPlayback).mockResolvedValue(link);
+
+      await expect(
+        voiceController.playOriginal({ jobId: 'f'.repeat(32) }, {
+          user: { webSessionId: 'a'.repeat(32) },
+        } as any),
+      ).resolves.toBe(link);
+      expect(voiceService.getOriginalPlayback).toHaveBeenCalledWith('f'.repeat(32), 'a'.repeat(32));
+
+      await voiceController.playOriginal({ jobId: 'f'.repeat(32) }, { user: {} } as any);
+      expect(voiceService.getOriginalPlayback).toHaveBeenLastCalledWith('f'.repeat(32));
+    });
+
+    it('passes the service’s 404 for another tab’s job straight through', async () => {
+      vi.mocked(voiceService.getOriginalPlayback).mockRejectedValue(
+        new NotFoundException('Job not found'),
+      );
+      await expect(
+        voiceController.playOriginal({ jobId: 'f'.repeat(32) }, {
+          user: { webSessionId: 'b'.repeat(32) },
+        } as any),
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
   });
 

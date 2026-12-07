@@ -464,6 +464,7 @@ describe('VoiceService web sessions', () => {
         creditRate: 0.5,
         sampleRate: 48000,
         outputFormat: 'wav',
+        fileName: 'audio.wav',
       });
       expect(job.credits).toEqual({ reservedSeconds: 31 });
       expect(job.ownerSub).toBe('sub-ada');
@@ -514,10 +515,77 @@ describe('VoiceService web sessions', () => {
         mode: 'denoise',
         durationSeconds: 61.2,
         sampleRate: 48000,
+        fileName: 'audio.wav',
       });
       expect(status.originalPlaybackUrl).toBe(
         `https://signed.example/play/${sampleKey(SID_A)}`,
       );
+    });
+
+    it('never shows another tab the status or its original recording', async () => {
+      const result = await service.enhanceVoice(request, undefined, SID_A);
+      await expect(service.getJobStatus(result.jobId, SID_B)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    describe('original playback link', () => {
+      it('signs a fresh listen-only link for the tab that started the job', async () => {
+        const result = await service.enhanceVoice(request, undefined, SID_A);
+        await expect(service.getOriginalPlayback(result.jobId, SID_A)).resolves.toEqual({
+          playbackUrl: `https://signed.example/play/${sampleKey(SID_A)}`,
+          expiresAt: '2030-01-01T00:05:00.000Z',
+        });
+        // API-key callers (no web session) may read any job.
+        await expect(service.getOriginalPlayback(result.jobId)).resolves.toMatchObject({
+          playbackUrl: expect.any(String),
+        });
+      });
+
+      it('answers 404 to another tab, and for a clone', async () => {
+        const result = await service.enhanceVoice(request, undefined, SID_A);
+        await expect(service.getOriginalPlayback(result.jobId, SID_B)).rejects.toBeInstanceOf(
+          NotFoundException,
+        );
+        const clone = await service.cloneVoice(
+          { voiceSampleFile: sampleKey(SID_A), transcription: 'Hello there.', language: 'en' },
+          undefined,
+          SID_A,
+        );
+        await expect(service.getOriginalPlayback(clone.jobId, SID_A)).rejects.toBeInstanceOf(
+          NotFoundException,
+        );
+        await expect(service.getOriginalPlayback('f'.repeat(32), SID_A)).rejects.toBeInstanceOf(
+          NotFoundException,
+        );
+      });
+
+      it('answers 410 once the upload has been deleted, and the status drops the link', async () => {
+        const result = await service.enhanceVoice(request, undefined, SID_A);
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+          vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000);
+          await expect(
+            service.getOriginalPlayback(result.jobId, SID_A),
+          ).rejects.toBeInstanceOf(GoneException);
+          const status = await service.getJobStatus(result.jobId, SID_A);
+          expect(status.originalPlaybackUrl).toBeUndefined();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+    });
+
+    it('tells the web a too-long recording needs converting (#162)', async () => {
+      const result = await service.enhanceVoice(request, undefined, SID_A);
+      await store.update(result.jobId, {
+        status: 'failed',
+        error: 'RecordingTooLongError: The recording is 400.0 s long, more than the 65.3 s this job allows',
+      });
+      const status = await service.getJobStatus(result.jobId, SID_A);
+      expect(status.error).toMatch(/longer than your browser reported/);
+      // API-key callers still get the raw error.
+      expect((await service.getJobStatus(result.jobId)).error).toMatch(/^RecordingTooLongError/);
     });
   });
 });

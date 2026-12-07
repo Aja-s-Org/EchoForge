@@ -96,6 +96,48 @@ describe('HistoryService (#118)', () => {
       expect(failedEntry.downloadUrl).toBeUndefined();
     });
 
+    it('lists an enhancement job with its kind, settings and file name (#162)', async () => {
+      const now = Date.now();
+      const enhancement = {
+        mode: 'denoise' as const,
+        durationSeconds: 61.2,
+        creditRate: 0.25,
+        sampleRate: 48000,
+        outputFormat: 'wav' as const,
+      };
+      const done = await job(
+        {
+          ownerSub: 'sub-a',
+          kind: 'enhance',
+          transcription: undefined,
+          enhancement: { ...enhancement, fileName: 'interview.wav' },
+        },
+        { status: 'completed', outputFile: 'results/clean.wav', completedAt: new Date(now) }
+      );
+      const tooLong = await job(
+        { ownerSub: 'sub-a', kind: 'enhance', transcription: undefined, enhancement },
+        {
+          status: 'failed',
+          error: 'RecordingTooLongError: The recording is 400.0 s long',
+          completedAt: new Date(now),
+        }
+      );
+
+      const page = await history.list('sub-a', { limit: 20 }, now);
+
+      expect(page.entries.find((entry) => entry.jobId === done.id)).toMatchObject({
+        kind: 'enhance',
+        enhancement: { mode: 'denoise', durationSeconds: 61.2, fileName: 'interview.wav' },
+        textLength: 0,
+        firstLine: '',
+        downloadUrl: 'https://signed.example/results/clean.wav',
+      });
+      const failed = page.entries.find((entry) => entry.jobId === tooLong.id)!;
+      expect(failed).toMatchObject({ kind: 'enhance', textLength: 0 });
+      expect(failed.enhancement).toEqual({ mode: 'denoise', durationSeconds: 61.2 });
+      expect(failed.error).toMatch(/longer than your browser reported/);
+    });
+
     it('marks audio expired 24 hours after completion, with no link', async () => {
       const now = Date.now();
       const old = await job(
