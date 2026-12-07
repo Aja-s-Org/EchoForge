@@ -13,6 +13,7 @@ Every public route, grouped by what it's for. Paths are relative to `/api`. For 
 | [`GET /voice/jobs/{jobId}`](#get-voice-jobs-jobid) | API key or web token |
 | [`GET /voice/results/{jobId}`](#get-voice-results-jobid) | API key or web token |
 | [`GET /voice/results/{jobId}/playback`](#get-voice-results-jobid-playback) | API key or web token |
+| [`GET /voice/results/{jobId}/original/playback`](#get-voice-results-jobid-original-playback) | API key or web token |
 | [`GET /voice/credits`](./credits#get-voice-credits) | API key or web token |
 | [`POST /voice/clone-with-upload`](#post-voice-clone-with-upload) | API key |
 | [`POST /voice/process`](#post-voice-process) | None (legacy) |
@@ -124,9 +125,11 @@ Queues an [enhancement](./enhance) of an uploaded recording (#162). Same credent
 | `401` | No valid credential, or an invalid `X-Account-Token` |
 | `402` | Web token, and the job's credits are more than those left (`code: "InsufficientCredits"`) |
 | `404` | Web token, and the recording belongs to another session |
-| `413` | Recording over `VOICE_SAMPLE_MAX_BYTES` |
+| `413` | Recording over `VOICE_SAMPLE_MAX_BYTES` (50 MB by default; the upload itself is refused at that size too) |
 | `422` | Recording missing, empty, or the wrong stored type |
 | `429` | Web-session limit reached (shared with clones) |
+
+A recording must be within both the size limit and `maxDurationSeconds` (one hour by default). Long recordings need a compressed format such as MP3; see [Enhance a recording](./enhance#_1-upload-the-recording).
 
 ### GET /voice/enhance/estimate {#get-voice-enhance-estimate}
 
@@ -161,6 +164,19 @@ Returns a fresh signed download link. [Details](./clone-a-voice#_5-download-the-
 ### GET /voice/results/:jobId/playback {#get-voice-results-jobid-playback}
 
 Returns a fresh signed link that plays the result in the page: `{ playbackUrl, expiresAt }`, valid for 5 minutes, served `inline`. Works for every clone, including listen-only ones. Same `400`, `401`, `404`, `410` and `503` as above.
+
+### GET /voice/results/:jobId/original/playback {#get-voice-results-jobid-original-playback}
+
+For an [enhancement](./enhance#_4-poll-and-download) job (#162): a fresh signed link that plays the recording as uploaded, `{ playbackUrl, expiresAt }`, valid for 5 minutes, served `inline`, for the before/after player. The same access rule as the result's playback link: a web token reads only its own session's jobs; an API key reads any job. Works while the job runs, too.
+
+| Status | When |
+|---|---|
+| `200` | `{ playbackUrl, expiresAt }` |
+| `400` | Malformed job ID |
+| `401` | No valid credential |
+| `404` | No such job, a clone rather than an enhancement, or (web token) another session's job |
+| `410` | The upload was deleted (a day after the job was created) |
+| `503` | The link could not be signed; try again |
 
 ### GET /voice/credits
 

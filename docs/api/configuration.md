@@ -131,7 +131,7 @@ AWS Terraform supplies GPU routing/time-model values from `voice_gpu_*` only whe
 | `VOICE_ENHANCE_STARTUP_SECONDS`            | `75`    | Fixed seconds per job: task start, model copy (8 MB) and load, upload                                                                                                    |
 | `VOICE_ENHANCE_DENOISE_SECONDS_PER_SECOND` | `0.1`   | Processing seconds per second of recording for `denoise`                                                                                                                 |
 | `VOICE_ENHANCE_MAX_PROCESSING_SECONDS`     | `360`   | Most processing time one job is planned for; the longest recording is this divided by the rate (3,600 s with the defaults), and shorter when `VOICE_JOB_DEADLINE_SECONDS` is set |
-| `VOICE_ENHANCE_DENOISE_CREDIT_RATE`        | `1`     | Credit seconds charged per second of recording for `denoise`. **A placeholder until the price is decided**: `1` charges an enhanced second like a second of cloned speech |
+| `VOICE_ENHANCE_DENOISE_CREDIT_RATE`        | `0.25`  | Credit seconds charged per second of recording for `denoise`: 15 credit seconds per minute of recording. See [Credits](/api/credits#enhancements)                          |
 
 ## Legacy
 

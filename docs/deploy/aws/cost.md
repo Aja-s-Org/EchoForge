@@ -22,6 +22,10 @@ AWS costs are dominated by clone compute when used, and by a small fixed baselin
 
 The Fargate CPU task is sized for the current worker path (4 vCPU / 16 GiB, 30 GiB ephemeral) and runs on Graviton (`voice_cpu_architecture = "ARM64"`), which costs about 6 to 15% less per clone than x86 (#112). CPU clone cost scales with task runtime. Use [Performance](/performance/) for measured timings; this page intentionally does not duplicate benchmark figures that are being updated by benchmark PRs.
 
+## Enhancement jobs
+
+[Enhancement](/api/enhance) jobs (#162) run on the same CPU task, never the GPU, and copy only the 8 MB DeepFilterNet3 model. Locally, denoising takes a minute or two per hour of audio, so their cost is mostly the task's start-up; AWS timings and cost per job are tracked in [#167](https://github.com/Aja-s-Org/EchoForge/issues/167).
+
 ## Optional GPU clones
 
 GPU costs depend on instance type, cold starts, model copy/startup, generation speed, and the ECS scale-in idle tail. The Terraform defaults prefer `g4dn.xlarge`, then `g6.xlarge`, then `g5.xlarge`, but defaults and provisional estimates are not a substitute for measured AWS benchmarks.

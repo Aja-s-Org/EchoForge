@@ -56,7 +56,7 @@
       "minLength": 1
     },
     "durationMs": {
-      "description": "On completed: length of the finished audio in milliseconds, used to settle credits (#115).",
+      "description": "On completed: length in milliseconds used to settle credits (#115): the finished audio for a clone, the input recording as the worker measured it for an enhance job (#162).",
       "type": "integer",
       "minimum": 0
     },
