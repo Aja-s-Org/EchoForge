@@ -286,7 +286,8 @@ public egress, so SQS and other AWS APIs work without NAT or paid interface
 endpoints. GCP keeps its separate Vertex endpoint path.
 
 The API routes jobs to GPU when their CPU estimate exceeds
-`voice_gpu_threshold_seconds` (4,500 seconds by default, about 1,750 characters), or when a warm ECS
+`voice_gpu_threshold_seconds` (4,500 seconds by default; at Chatterbox's CPU
+rate no text of up to 5,000 characters reaches it, #158), or when a warm ECS
 instance has a free GPU. If GPU slots are full or `RunTask` fails, a
 CPU-eligible job is changed to CPU immediately; text beyond the CPU limit stays
 queued for GPU capacity. The one-minute sweep checks pending or

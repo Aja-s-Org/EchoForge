@@ -2,8 +2,8 @@
 
 Measurements from the Google Cloud and AWS deployments, and the limits and defaults derived from them. All CPU runs used the clone task as configured on `main` at the time: 4 vCPU / 16 GiB, `TORCH_NUM_THREADS=4`, one F5-TTS chunk at a time.
 
-::: info Measured with F5-TTS
-Every figure on this page was measured with F5-TTS, before the switch to Chatterbox (#121). The time settings derived from them (`VOICE_CLONE_*`, `voice_gpu_seconds_per_char`, `voice_gpu_startup_seconds`, the GPU threshold and the split settings) are carried over unchanged, as decided in the [Chatterbox evaluation](./chatterbox-evaluation). They will be measured again only if Chatterbox clones turn out slow. Chatterbox's memory has not been measured either: its weights are about 3.2 GB in fp32 and the estimate is 4 to 7 GB at run time, inside the 16 GiB CPU task and the 16 GB T4.
+::: info Measured with F5-TTS, except one section
+Every figure on this page except [AWS Fargate CPU with Chatterbox](#aws-fargate-cpu-with-chatterbox) was measured with F5-TTS, before the switch to Chatterbox (#121). The first Chatterbox clones ran about five times faster on CPU than the F5 time model said, so the AWS CPU rate was measured again (#158). The GPU settings (`voice_gpu_seconds_per_char`, `voice_gpu_startup_seconds`) and the split settings are still F5's. Chatterbox's memory has not been measured: its weights are about 3.2 GB in fp32 and the estimate is 4 to 7 GB at run time, inside the 16 GiB CPU task and the 16 GB T4.
 :::
 
 The Google Cloud deployment is now [shelved](/deploy/gcp). Its numbers below are kept as a record and are still the code defaults; AWS Terraform sets its own CPU time model from the [AWS Fargate benchmark](#aws-fargate-cpu-x86-or-graviton).
@@ -150,6 +150,38 @@ Measured on 2026-12-06 (#112) through the deployed AWS API in `us-west-2`, one c
 - The CPU task runs on Graviton: `voice_cpu_architecture = "ARM64"` (the default). `X86_64` generates 11 to 19% faster for about 6 to 15% more per clone. The release workflow builds the voice-inference image for both.
 - `voice_clone_startup_seconds = 110` and `voice_clone_seconds_per_char = 2.5` set `VOICE_CLONE_STARTUP_SECONDS` and `VOICE_CLONE_SECONDS_PER_CHAR` on AWS. For 202 characters the model gives 615 seconds against 613 measured; for the split runs, with the parts they ran as, it gives 1601 and 1777 seconds against 1635 and 1664 measured (the **Done** column).
 - The split settings stay at 1800, 1200 and 4 parts. With the Graviton model a clone is split from about 680 characters, and anything over 1440 characters uses 4 parts.
+
+These rates were replaced for Chatterbox; see the next section.
+
+## AWS Fargate CPU with Chatterbox
+
+Measured on 2026-12-07 (#158) on the deployed worker image (v0.1.0-alpha.36), as a one-off Graviton Fargate task (4 vCPU / 16 GiB, the same task definition clones use). It skipped the API: the task loaded Chatterbox once, then cloned three English texts one after another, with the default `exaggeration` and `cfg_weight` (0.5) and a 30-second reference clip.
+
+|       Text | Chunks | Generate | Per character | Speech out | Slowest chunk |
+| ---------: | -----: | -------: | ------------: | ---------: | ------------: |
+|  178 chars |      1 |     72 s |        0.40 s |      8.3 s |          58 s |
+| 1981 chars |     10 |    674 s |        0.34 s |    105.5 s |          89 s |
+| 4430 chars |     23 |   1528 s |       0.345 s |    231.6 s |          84 s |
+
+::: details How each column was measured
+
+- **Generate:** the worker's `ChatterboxEngine.clone` call, including about 14 seconds to prepare the reference clip once per clone (the gap between the 178-character clone and its only chunk).
+- **Slowest chunk:** the longest gap between two progress callbacks. Chunks are up to about 200 characters, and took 37 to 89 seconds.
+- Copying the models from S3 and loading Chatterbox took 31 seconds after the container started.
+- The first Chatterbox clone through the API (job `935f9c18`, about 740 characters in 2 parts) took 82 seconds from creation until both parts had loaded the model, and 227 seconds to `completed`.
+  :::
+
+**What the numbers say**
+
+- Chatterbox generates at about **0.35 seconds per character** on Graviton, about seven times faster than F5-TTS's 2.5. Single chunks ran at up to about 0.45.
+- Speech out is about 0.05 seconds per character, against F5's 0.094, so a clone of the same text is shorter. Credits are still estimated at 0.094 before the clone and charged from the real length.
+
+**Settings derived from them**
+
+- `voice_clone_seconds_per_char = 0.45`, the slowest chunk's rate, as the F5 figures used the top of their range. `voice_clone_startup_seconds` stays at 110: task start, model copy and load (82 seconds measured through the API), plus the reference preparation.
+- With these, a clone is split from about 3,750 characters, and up to 5,000 characters always runs as 2 parts. A 5,000-character clone is estimated at about 24 minutes.
+- No text of up to 5,000 characters reaches `voice_gpu_threshold_seconds` (4,500 s) any more: the largest single-task CPU estimate is about 2,360 seconds. That matches the cost: 5,000 characters in 2 CPU parts cost about `$0.13`, against about `$0.25` for a cold GPU clone. So the GPU is only used when an instance is already warm. Lower the threshold to trade money for wait time.
+- The stuck-job hard limit is twice the estimate plus 10 minutes, so it keeps more than double the measured time even for the slowest chunks.
 
 ## AWS GPU estimates
 
