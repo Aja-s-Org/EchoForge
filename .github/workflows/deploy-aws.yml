@@ -376,6 +376,35 @@ jobs:
           done
           echo "TF_VAR_admin_emails=$list" >> "$GITHUB_ENV"
           echo "Admin bootstrap: $(printf '%s' "$list" | jq length) email(s)"
+      # "Clone finished" emails (#120): the verified SES sender, from the
+      # NOTIFY_SENDER_EMAIL secret (or variable), masked. Like ADMIN_EMAILS it
+      # is always passed explicitly, empty when unset, which turns the emails
+      # off. The History link needs the site's public URL, which the Lambda
+      # can't take from the CloudFront distribution in Terraform (a cycle), so
+      # it comes from the NOTIFY_SITE_URL variable or the existing web_url output.
+      - name: notification settings
+        env:
+          NOTIFY_SENDER_EMAIL: ${{ secrets.NOTIFY_SENDER_EMAIL || vars.NOTIFY_SENDER_EMAIL }}
+          NOTIFY_SITE_URL: ${{ vars.NOTIFY_SITE_URL }}
+        run: |
+          sender="$(printf '%s' "$NOTIFY_SENDER_EMAIL" | tr -d '[:space:]')"
+          if [ -n "$sender" ]; then
+            echo "::add-mask::$sender"
+          fi
+          echo "TF_VAR_notify_sender_email=$sender" >> "$GITHUB_ENV"
+          site="$NOTIFY_SITE_URL"
+          if [ -z "$site" ]; then
+            site="$(terraform output -raw web_url 2>/dev/null || true)"
+            case "$site" in https://*) ;; *) site="" ;; esac
+          fi
+          echo "TF_VAR_notify_site_url=$site" >> "$GITHUB_ENV"
+          if [ -z "$sender" ]; then
+            echo "NOTIFY_SENDER_EMAIL is not set; clone-finished emails are off"
+          elif [ -z "$site" ]; then
+            echo "No site URL yet; clone-finished emails stay off until the next deploy"
+          else
+            echo "Clone-finished emails: on, linking to $site"
+          fi
       # Each image's inputs-<hash> tag (#143): an unchanged image keeps its URI.
       - name: terraform plan
         env:

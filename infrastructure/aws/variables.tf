@@ -492,3 +492,37 @@ variable "admin_emails" {
     error_message = "admin_emails must be plain email addresses, without commas or spaces."
   }
 }
+
+variable "notify_sender_email" {
+  type        = string
+  default     = ""
+  sensitive   = true
+  description = "Verified SES sender for the 'clone finished' emails (#120), e.g. no-reply@example.com. Empty (the default) turns the emails off and creates no SES identity. Keep it out of the repository: set TF_VAR_notify_sender_email or the NOTIFY_SENDER_EMAIL GitHub secret the deploy workflow reads. SES emails a verification link to it after the first apply (docs/deploy/aws/notifications.md)"
+
+  validation {
+    condition     = trimspace(var.notify_sender_email) == "" || can(regex("^[^@,\\s]+@[^@,\\s]+\\.[^@,\\s]+$", trimspace(var.notify_sender_email)))
+    error_message = "notify_sender_email must be empty or one plain email address."
+  }
+}
+
+variable "notify_site_url" {
+  type        = string
+  default     = ""
+  description = "Public URL of the web app for the History link in the 'clone finished' emails (#120), e.g. https://d111111abcdef8.cloudfront.net. Empty means https://<web_custom_domain> when that is set; the deploy workflow fills it from the web_url output otherwise. With neither, the emails stay off"
+
+  validation {
+    condition     = trimspace(var.notify_site_url) == "" || can(regex("^https?://[^/?#\\s]+(/[^?#\\s]*)?$", trimspace(var.notify_site_url)))
+    error_message = "notify_site_url must be empty or an http(s) URL without a query or fragment."
+  }
+}
+
+variable "notify_min_seconds" {
+  type        = number
+  default     = 300
+  description = "Only clones whose estimate is over this many seconds get a 'clone finished' email (#120). Shorter clones finish while the user is still watching"
+
+  validation {
+    condition     = var.notify_min_seconds >= 0
+    error_message = "notify_min_seconds must be 0 or more."
+  }
+}
