@@ -56,7 +56,7 @@ aws cognito-idp admin-add-user-to-group --region us-west-2 \
   --username you@example.com --group-name admin
 ```
 
-`--username` takes the email or the `sub`. Remove an admin with `admin-remove-user-from-group` and the same arguments. The change reaches the account at its next login or token refresh, within `cognito_id_token_validity_minutes` (15 by default); log out and in again to see the **Admin** link at once.
+`--username` takes the email or the `sub`. Remove an admin with `admin-remove-user-from-group` and the same arguments. The change reaches the account at its next login or token refresh, within `cognito_id_token_validity_minutes` (15 by default); log out and in again to see **Admin** in the account menu at once.
 
 ### What it changes in AWS
 
@@ -76,9 +76,9 @@ After a release, on the deployed site:
 3. Optionally confirm a request without a Turnstile token is refused: `POST /api/auth/log-in` with only `email` and `password` returns `403`.
 4. While logged in, start a clone, then open **History**: the clone is listed, its download works once it finishes, and **Delete** removes it. Log out and open `#/history`: you are sent to log in.
 5. Start a clone while logged out and check it does not appear in anyone's history.
-6. In **Settings**, change the display name (the header shows it) and the theme, then log in on another browser: the theme follows.
+6. In **Settings**, change the display name (the header shows it, first letter capitalised) and the theme, then log in on another browser: the theme follows.
 7. Change the email: before entering the code the old email still logs in and the new one does not; after it, the reverse.
 8. Delete a test account: you are logged out, its clones are gone from S3 and DynamoDB, and the same email can sign up again.
-9. Log in as an admin: the header shows **Admin**. Find a test user, grant them a few minutes, disable them (they can't log in) and enable them again. The **Usage** tab shows today's minutes, and a normal account opening `#/admin` sees "Admins only".
+9. Log in as an admin: the account menu under your name shows **Admin**. Find a test user, grant them a few minutes, disable them (they can't log in) and enable them again. The **Usage** tab shows today's minutes, and a normal account opening `#/admin` sees "Admins only".
 
 Users can be listed, disabled or deleted in the Cognito console, or with `aws cognito-idp admin-*` commands.

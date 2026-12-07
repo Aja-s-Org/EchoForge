@@ -107,4 +107,4 @@ Owned jobs carry an `ownerSub` attribute, and the DynamoDB jobs table has a glob
 
 ## In the web app
 
-**History** in the header (when logged in) opens `#/history`. It shows each clone's time, status (with the reason for a failure), first line, length, backend and the voice consent given (for example "Consent consent-v1 given …"), a download button while the audio exists or "Audio expired" after, and a delete button that asks for confirmation. Older clones load with **Show older clones**. Visitors who aren't logged in are sent to `#/log-in`.
+**History** in the header's account menu (open it from your name when logged in) opens `#/history`. It shows each clone's time, status (with the reason for a failure), first line, length, backend and the voice consent given (for example "Consent consent-v1 given …"), a download button while the audio exists or "Audio expired" after, and a delete button that asks for confirmation. Older clones load with **Show older clones**. Visitors who aren't logged in are sent to `#/log-in`.
