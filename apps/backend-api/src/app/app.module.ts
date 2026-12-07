@@ -6,7 +6,7 @@ import { VoiceAdminController } from './voice-admin.controller';
 import { AdminController } from './admin.controller';
 import { AdminService } from '../admin/admin.service';
 import { AdminUsersService } from '../admin/admin-users.service';
-import { AdminAuthMiddleware } from '../middleware/admin-auth.middleware';
+import { ADMIN_ROUTES_PATH, AdminAuthMiddleware } from '../middleware/admin-auth.middleware';
 import { AdminAccessService } from '../auth/admin-access.service';
 import { InternalController } from './internal.controller';
 import { StorageService } from '../services/storage.service';
@@ -207,6 +207,6 @@ export class AppModule {
     // of the `admin` group get the role RolesGuard checks there.
     consumer
       .apply(AdminAuthMiddleware)
-      .forRoutes({ path: 'voice/admin/*', method: RequestMethod.ALL });
+      .forRoutes({ path: ADMIN_ROUTES_PATH, method: RequestMethod.ALL });
   }
 }
