@@ -27,11 +27,11 @@ export const DEFAULT_ENHANCE_DENOISE_SECONDS_PER_SECOND = 0.1;
  */
 export const DEFAULT_ENHANCE_MAX_PROCESSING_SECONDS = 360;
 /**
- * Credit seconds charged per second of input, per mode (#162). A placeholder
- * awaiting the owner's pricing decision: 1.0 charges an enhanced second like
- * a second of cloned speech, which errs on the side of charging too much.
+ * Credit seconds charged per second of input, per mode (#162): denoising a
+ * minute of recording costs 15 credit seconds. Configurable with
+ * VOICE_ENHANCE_DENOISE_CREDIT_RATE.
  */
-export const DEFAULT_ENHANCE_DENOISE_CREDIT_RATE = 1;
+export const DEFAULT_ENHANCE_DENOISE_CREDIT_RATE = 0.25;
 
 type Env = Record<string, string | undefined>;
 
