@@ -72,6 +72,10 @@ describe('SettingsController (#116)', () => {
       name: 'Ada',
       theme: 'dark',
     });
+    await c.updateProfile({ notifyLongClones: false }, asCaller());
+    expect(settings.updateProfile).toHaveBeenLastCalledWith('access-ada', {
+      notifyLongClones: false,
+    });
 
     await expect(
       c.changeEmail(
@@ -143,6 +147,19 @@ describe('SettingsController (#116)', () => {
       theme: 'system',
     });
     expect(UpdateProfileSchema.safeParse({}).success).toBe(false);
+    // The long-clone email setting (#120), alone or with the others.
+    expect(UpdateProfileSchema.parse({ notifyLongClones: false })).toEqual({
+      notifyLongClones: false,
+    });
+    expect(
+      UpdateProfileSchema.parse({ theme: 'dark', notifyLongClones: true })
+    ).toEqual({ theme: 'dark', notifyLongClones: true });
+    expect(
+      UpdateProfileSchema.safeParse({ notifyLongClones: 'false' }).success
+    ).toBe(false);
+    expect(UpdateProfileSchema.safeParse({ notifyLongClones: null }).success).toBe(
+      false
+    );
     expect(UpdateProfileSchema.safeParse({ theme: 'blue' }).success).toBe(
       false
     );
