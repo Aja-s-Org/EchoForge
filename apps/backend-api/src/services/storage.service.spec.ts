@@ -12,16 +12,6 @@ vi.mock('@aws-sdk/client-s3', () => {
   return { HeadObjectCommand, GetObjectCommand, PutObjectCommand, DeleteObjectCommand, S3Client };
 });
 
-// Mock GCP Storage
-vi.mock('@google-cloud/storage', () => {
-  const exists = vi.fn();
-  const getMetadata = vi.fn();
-  const file = vi.fn(() => ({ exists, getMetadata }));
-  const bucket = vi.fn(() => ({ file }));
-  const Storage = vi.fn(() => ({ bucket }));
-  return { Storage };
-});
-
 // Mock storage-utils
 vi.mock('@echoforge/storage-utils', () => ({
   getPresignedUpload: vi.fn(),
@@ -29,7 +19,6 @@ vi.mock('@echoforge/storage-utils', () => ({
 }));
 
 import { S3Client, HeadObjectCommand } from '@aws-sdk/client-s3';
-import { Storage } from '@google-cloud/storage';
 import { getPresignedDownload, getPresignedUpload } from '@echoforge/storage-utils';
 
 describe('StorageService', () => {
@@ -50,20 +39,20 @@ describe('StorageService', () => {
   describe('getUploadUrl', () => {
     beforeEach(() => {
       vi.mocked(getPresignedUpload).mockImplementation(
-        async (_provider, _bucket, _key, expiresAt) =>
+        async (_bucket, _key, expiresAt) =>
           ({
             uploadUrl: 'https://presigned.url/upload',
-            method: 'PUT',
-            uploadHeaders: {
+            method: 'POST',
+            uploadFields: {
               'Content-Type': 'audio/wav',
-              'x-goog-content-length-range': '1,52428800',
+              key: 'uploads/audio.wav',
             },
             expiresAt: expiresAt instanceof Date ? expiresAt : new Date(expiresAt),
           }) as any
       );
     });
 
-    it('should return the signed upload URL, key, headers and expiry', async () => {
+    it('should return the signed upload URL, key, fields and expiry', async () => {
       const now = Date.now();
       vi.spyOn(Date, 'now').mockReturnValue(now);
 
@@ -71,14 +60,13 @@ describe('StorageService', () => {
 
       expect(result.uploadUrl).toBe('https://presigned.url/upload');
       expect(result.fileName).toBe(`uploads/${now}-audio.wav`);
-      expect(result.method).toBe('PUT');
-      expect(result.uploadHeaders).toEqual({
+      expect(result.method).toBe('POST');
+      expect(result.uploadFields).toEqual({
         'Content-Type': 'audio/wav',
-        'x-goog-content-length-range': '1,52428800',
+        key: 'uploads/audio.wav',
       });
       expect(result.expiresAt).toBe(new Date(now + 300_000).toISOString());
       expect(getPresignedUpload).toHaveBeenCalledWith(
-        'aws',
         'echoforge-samples',
         `uploads/${now}-audio.wav`,
         now + 300_000,
@@ -96,41 +84,11 @@ describe('StorageService', () => {
 
       expect(result.fileName).toBe(`uploads/${sid}/${now}-audio.wav`);
       expect(getPresignedUpload).toHaveBeenCalledWith(
-        'aws',
         'echoforge-samples',
         `uploads/${sid}/${now}-audio.wav`,
         now + 300_000,
         'audio/wav',
         50 * 1024 * 1024
-      );
-    });
-
-    it('should use AWS provider by default', async () => {
-      await service.getUploadUrl('sample.wav', 'audio/wav');
-
-      expect(getPresignedUpload).toHaveBeenCalledWith(
-        'aws',
-        expect.any(String),
-        expect.any(String),
-        expect.any(Number),
-        'audio/wav',
-        expect.any(Number)
-      );
-    });
-
-    it('should use GCP provider when CLOUD_PROVIDER is gcp', async () => {
-      process.env['CLOUD_PROVIDER'] = 'gcp';
-      service = new StorageService();
-
-      await service.getUploadUrl('sample.wav', 'audio/wav');
-
-      expect(getPresignedUpload).toHaveBeenCalledWith(
-        'gcp',
-        expect.any(String),
-        expect.any(String),
-        expect.any(Number),
-        'audio/wav',
-        expect.any(Number)
       );
     });
 
@@ -141,7 +99,6 @@ describe('StorageService', () => {
       await service.getUploadUrl('sample.wav', 'audio/wav');
 
       expect(getPresignedUpload).toHaveBeenCalledWith(
-        expect.any(String),
         expect.any(String),
         expect.any(String),
         expect.any(Number),
@@ -157,7 +114,6 @@ describe('StorageService', () => {
       await service.getUploadUrl('sample.wav', 'audio/wav');
 
       expect(getPresignedUpload).toHaveBeenCalledWith(
-        expect.any(String),
         'custom-bucket',
         expect.any(String),
         expect.any(Number),
@@ -182,7 +138,7 @@ describe('StorageService', () => {
       const now = 1234567890000;
       vi.spyOn(Date, 'now').mockReturnValue(now);
       vi.mocked(getPresignedDownload).mockImplementation(
-        async (_provider, _bucket, _key, expiresAt, disposition) =>
+        async (_bucket, _key, expiresAt, disposition) =>
           ({
             downloadUrl: 'https://presigned.url/download',
             expiresAt: expiresAt instanceof Date ? expiresAt : new Date(expiresAt),
@@ -200,13 +156,12 @@ describe('StorageService', () => {
         expiresAt: new Date(now + 900_000).toISOString(),
       });
       expect(getPresignedDownload).toHaveBeenCalledWith(
-        'aws',
         'echoforge-samples',
         'voice_results/abc.wav',
         now + 900_000,
         'attachment; filename="abc.wav"'
       );
-      expect(vi.mocked(getPresignedDownload).mock.calls[0]?.[4]).toContain('abc.wav');
+      expect(vi.mocked(getPresignedDownload).mock.calls[0]?.[3]).toContain('abc.wav');
     });
 
     it('propagates signing errors', async () => {
@@ -218,11 +173,10 @@ describe('StorageService', () => {
     });
   });
 
-  describe('fileExists - AWS', () => {
+  describe('fileExists', () => {
     let mockSend: ReturnType<typeof vi.fn>;
 
     beforeEach(() => {
-      process.env['CLOUD_PROVIDER'] = 'aws';
       process.env['AWS_REGION'] = 'us-west-2';
       service = new StorageService();
       mockSend = vi.fn();
@@ -295,70 +249,8 @@ describe('StorageService', () => {
     });
   });
 
-  describe('fileExists - GCP', () => {
-    let mockExists: ReturnType<typeof vi.fn>;
-
-    beforeEach(() => {
-      process.env['CLOUD_PROVIDER'] = 'gcp';
-      service = new StorageService();
-      mockExists = vi.fn();
-      vi.mocked(Storage).mockImplementation(
-        () =>
-          ({
-            bucket: vi.fn(() => ({
-              file: vi.fn(() => ({
-                exists: mockExists,
-              })),
-            })),
-          }) as any
-      );
-    });
-
-    it('should return true when file exists', async () => {
-      mockExists.mockResolvedValue([true]);
-
-      const result = await service.fileExists('uploads/1234567890-audio.wav');
-
-      expect(result).toBe(true);
-      expect(Storage).toHaveBeenCalled();
-    });
-
-    it('should return false when file does not exist', async () => {
-      mockExists.mockResolvedValue([false]);
-
-      const result = await service.fileExists('uploads/nonexistent.wav');
-
-      expect(result).toBe(false);
-    });
-
-    it('should use configured bucket', async () => {
-      process.env['ECHOFORGE_SAMPLES_BUCKET'] = 'gcp-bucket';
-      service = new StorageService();
-      const bucketMock = vi.fn(() => ({
-        file: vi.fn(() => ({ exists: mockExists })),
-      }));
-      vi.mocked(Storage).mockImplementation(
-        () => ({ bucket: bucketMock }) as any
-      );
-      mockExists.mockResolvedValue([true]);
-
-      await service.fileExists('uploads/file.wav');
-
-      expect(bucketMock).toHaveBeenCalledWith('gcp-bucket');
-    });
-
-    it('should propagate GCP errors', async () => {
-      mockExists.mockRejectedValue(new Error('GCP permission error'));
-
-      await expect(service.fileExists('uploads/file.wav')).rejects.toThrow(
-        'GCP permission error'
-      );
-    });
-  });
-
   describe('getObjectMetadata', () => {
     it('reads size and content type from S3', async () => {
-      process.env['CLOUD_PROVIDER'] = 'aws';
       service = new StorageService();
       const send = vi.fn().mockResolvedValue({
         ContentLength: 1234,
@@ -376,40 +268,9 @@ describe('StorageService', () => {
     });
 
     it('returns undefined when the S3 object is missing', async () => {
-      process.env['CLOUD_PROVIDER'] = 'aws';
       service = new StorageService();
       vi.mocked(S3Client).mockImplementation(
         () => ({ send: vi.fn().mockRejectedValue({ name: 'NotFound' }) }) as any
-      );
-
-      await expect(service.getObjectMetadata('uploads/missing.wav')).resolves.toBeUndefined();
-    });
-
-    it('reads size and content type from GCS', async () => {
-      process.env['CLOUD_PROVIDER'] = 'gcp';
-      service = new StorageService();
-      const getMetadata = vi.fn().mockResolvedValue([{ size: '2048', contentType: 'audio/ogg' }]);
-      const bucketMock = vi.fn(() => ({ file: vi.fn(() => ({ getMetadata })) }));
-      vi.mocked(Storage).mockImplementation(() => ({ bucket: bucketMock }) as any);
-
-      const result = await service.getObjectMetadata('uploads/sample.ogg');
-
-      expect(result).toEqual({ size: 2048, contentType: 'audio/ogg' });
-      expect(bucketMock).toHaveBeenCalledWith('echoforge-samples');
-    });
-
-    it('returns undefined when the GCS object is missing', async () => {
-      process.env['CLOUD_PROVIDER'] = 'gcp';
-      service = new StorageService();
-      vi.mocked(Storage).mockImplementation(
-        () =>
-          ({
-            bucket: vi.fn(() => ({
-              file: vi.fn(() => ({
-                getMetadata: vi.fn().mockRejectedValue({ code: 404 }),
-              })),
-            })),
-          }) as any
       );
 
       await expect(service.getObjectMetadata('uploads/missing.wav')).resolves.toBeUndefined();
@@ -420,7 +281,7 @@ describe('StorageService', () => {
     it('should handle concurrent getUploadUrl calls with different timestamps', async () => {
       vi.mocked(getPresignedUpload).mockResolvedValue({
         uploadUrl: 'https://url',
-        method: 'PUT',
+        method: 'POST',
         expiresAt: new Date(Date.now() + 300_000),
       } as any);
       let timestamp = 1000000;
@@ -439,7 +300,7 @@ describe('StorageService', () => {
       vi.spyOn(Date, 'now').mockReturnValue(now);
       vi.mocked(getPresignedUpload).mockResolvedValue({
         uploadUrl: 'https://url',
-        method: 'PUT',
+        method: 'POST',
         expiresAt: new Date(now + 300_000),
       } as any);
       const longName = 'a'.repeat(200) + '.wav';

@@ -21,12 +21,6 @@ function jsonResponse(status: number, body: unknown, headers: Record<string, str
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
 }
 
-/** An unsigned JWT whose payload has the given exp (seconds). */
-function idToken(expSeconds: number): string {
-  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  return `${encode({ alg: 'RS256' })}.${encode({ exp: expSeconds })}.signature`;
-}
-
 describe('VoiceInferenceService', () => {
   const fetchMock = vi.fn();
   let service: VoiceInferenceService;
@@ -34,9 +28,7 @@ describe('VoiceInferenceService', () => {
   beforeEach(() => {
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
-    vi.stubEnv('VOICE_INFERENCE_URL', 'https://voice-inference.example.run.app/');
-    vi.stubEnv('VOICE_INFERENCE_AUTH', 'none');
-    vi.stubEnv('CLOUD_PROVIDER', '');
+    vi.stubEnv('VOICE_INFERENCE_URL', 'https://voice-inference.example.com/');
     service = new VoiceInferenceService();
     service.sleep = vi.fn().mockResolvedValue(undefined);
   });
@@ -66,9 +58,9 @@ describe('VoiceInferenceService', () => {
 
     expect(result).toEqual({ audio: Buffer.from('wav bytes'), sampleRate: 24000 });
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe('https://voice-inference.example.run.app/v1/clone');
+    expect(url).toBe('https://voice-inference.example.com/v1/clone');
     expect(init.method).toBe('POST');
-    expect(init.headers).toEqual({});
+    expect(init.headers).toBeUndefined();
     expect(init.signal).toBeInstanceOf(AbortSignal);
     expect(init.dispatcher).toBeInstanceOf(Agent);
     const form = init.body as FormData;
@@ -170,49 +162,4 @@ describe('VoiceInferenceService', () => {
     });
   });
 
-  describe('with Google identity tokens', () => {
-    beforeEach(() => {
-      vi.stubEnv('VOICE_INFERENCE_AUTH', '');
-      vi.stubEnv('CLOUD_PROVIDER', 'gcp');
-    });
-
-    it('sends an identity token for the service URL from the metadata server', async () => {
-      const token = idToken(Math.floor(Date.now() / 1000) + 3600);
-      fetchMock.mockResolvedValueOnce(new Response(token)).mockResolvedValueOnce(audioResponse());
-
-      await service.clone(request);
-
-      const [metadataUrl, metadataInit] = fetchMock.mock.calls[0];
-      expect(metadataUrl).toBe(
-        'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity' +
-          '?audience=https%3A%2F%2Fvoice-inference.example.run.app',
-      );
-      expect(metadataInit.headers).toEqual({ 'Metadata-Flavor': 'Google' });
-      expect(cloneCalls()[0][1].headers).toEqual({ Authorization: `Bearer ${token}` });
-    });
-
-    it('reuses the token until it is close to expiring', async () => {
-      vi.useFakeTimers({ toFake: ['Date'] });
-      vi.setSystemTime(new Date('2026-11-27T10:00:00Z'));
-      const nowSeconds = Math.floor(Date.now() / 1000);
-      fetchMock.mockImplementation(async (url: string) =>
-        url.includes('metadata.google.internal') ? new Response(idToken(nowSeconds + 3600)) : audioResponse(),
-      );
-
-      await service.clone(request);
-      await service.clone(request);
-      vi.setSystemTime(new Date('2026-11-27T10:56:00Z')); // within 5 minutes of expiry
-      await service.clone(request);
-
-      const metadataCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('metadata.google.internal'));
-      expect(metadataCalls).toHaveLength(2);
-    });
-
-    it('fails clearly when no token is available', async () => {
-      fetchMock.mockResolvedValueOnce(new Response('', { status: 404 }));
-
-      await expect(service.clone(request)).rejects.toThrow('Could not get an identity token from the metadata server (404)');
-      expect(cloneCalls()).toHaveLength(0);
-    });
-  });
 });

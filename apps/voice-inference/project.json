@@ -53,24 +53,14 @@
       "executor": "nx:run-commands",
       "dependsOn": ["build-chatterbox"],
       "options": {
-        "command": "echo 'Please specify a cloud configuration: -c gcp'"
-      },
-      "configurations": {
-        "gcp": {
-          "command": "docker build --platform linux/amd64 -t us-central1-docker.pkg.dev/echoforge-494507/echoforge-repo/voice-inference:latest -f apps/voice-inference/Dockerfile ."
-        }
+        "command": "echo 'AWS images are built by the release workflow (#80).'"
       }
     },
     "docker-push": {
       "executor": "nx:run-commands",
       "dependsOn": ["docker-build"],
       "options": {
-        "command": "echo 'Please specify a cloud configuration: -c gcp'"
-      },
-      "configurations": {
-        "gcp": {
-          "command": "docker push us-central1-docker.pkg.dev/echoforge-494507/echoforge-repo/voice-inference:latest"
-        }
+        "command": "echo 'AWS images are pushed by the release workflow (#80).'"
       }
     },
     "stage-models": {

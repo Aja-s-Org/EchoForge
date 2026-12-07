@@ -7,7 +7,7 @@ Documentation:
 - [Backend API](https://aja-s-org.github.io/EchoForge/components/backend-api): running it, validation, source layout
 - [Using the API](https://aja-s-org.github.io/EchoForge/api/) and the [endpoint reference](https://aja-s-org.github.io/EchoForge/api/reference)
 - [Configuration](https://aja-s-org.github.io/EchoForge/api/configuration): every environment variable
-- [Job store](https://aja-s-org.github.io/EchoForge/components/job-store): memory, Firestore and DynamoDB stores, emulator/local tests
+- [Job store](https://aja-s-org.github.io/EchoForge/components/job-store): memory and DynamoDB stores, local tests
 
 ```bash
 npx nx serve backend-api

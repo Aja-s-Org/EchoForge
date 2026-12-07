@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 
 export const JOB_EVENT_TYPES = [
   'running',
-  // Waiting for the Vertex AI GPU endpoint to scale up from zero (#52).
+  // Waiting for GPU capacity to scale up from zero (#52).
   'provisioning',
   'transcribing',
   'generating',
@@ -16,14 +16,14 @@ export const JOB_EVENT_TYPES = [
 
 export type JobEventType = (typeof JOB_EVENT_TYPES)[number];
 
-/** One Pub/Sub message on job-events. Mirrors docs/job-event-schema.json. */
+/** One SQS message on job-events. Mirrors docs/job-event-schema.json. */
 export interface JobEvent {
   jobId: string;
   executionName: string;
   seq: number;
   type: JobEventType;
   at: string;
-  /** The part (Cloud Run task index) of a split clone; seq increases per part. */
+  /** The part (worker task index) of a split clone; seq increases per part. */
   part?: number;
   current?: number;
   total?: number;

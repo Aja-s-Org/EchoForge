@@ -8,7 +8,6 @@ import { AdminService } from '../admin/admin.service';
 import { AdminUsersService } from '../admin/admin-users.service';
 import { ADMIN_ROUTES_PATH, AdminAuthMiddleware } from '../middleware/admin-auth.middleware';
 import { AdminAccessService } from '../auth/admin-access.service';
-import { InternalController } from './internal.controller';
 import { StorageService } from '../services/storage.service';
 import { VoiceService } from '../services/voice.service';
 import { DatabaseService } from '../services/database.service';
@@ -17,7 +16,6 @@ import { ErrorHandlerService } from '../services/error-handler.service';
 import { VoiceInferenceService } from '../services/voice-inference.service';
 import { AuthMiddleware } from '../middleware/auth.middleware';
 import { CloudFrontOriginMiddleware } from '../middleware/cloudfront-origin.middleware';
-import { InternalAuthGuard } from '../auth/internal-auth.guard';
 import { WebSessionService } from '../auth/web-session.service';
 import { WebApiKeyGuard } from '../auth/web-api-key.guard';
 import { RateLimitHeadersFilter } from '../auth/rate-limit.filter';
@@ -44,16 +42,10 @@ import {
   CognitoIdTokenVerifier,
 } from '../auth/cognito-token-verifier';
 import { TurnstileService } from '../auth/turnstile.service';
-import {
-  GoogleOidcTokenVerifier,
-  OIDC_TOKEN_VERIFIER,
-} from '../auth/oidc-token-verifier';
 import { createJobStore, JOB_STORE } from '../jobs/job-store.factory';
-import { GoogleApiClient } from '../jobs/google-api-client';
 import {
   CLONE_JOB_QUEUE,
   InMemoryCloneJobQueue,
-  PubSubCloneJobQueue,
 } from '../jobs/job-queue';
 import { SqsCloneJobQueue } from '../jobs/sqs-clone-job-queue';
 import { JobQueueService } from '../jobs/job-queue.service';
@@ -73,7 +65,6 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
     VoiceController,
     VoiceAdminController,
     AdminController,
-    InternalController,
     WebSessionController,
     AccountController,
     HistoryController,
@@ -90,20 +81,12 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
     MetricsService,
     ErrorHandlerService,
     VoiceInferenceService,
-    GoogleApiClient,
     {
       provide: CLONE_JOB_QUEUE,
-      useFactory: (api: GoogleApiClient) => {
-        switch (process.env['CLOUD_PROVIDER']) {
-          case 'gcp':
-            return new PubSubCloneJobQueue(api);
-          case 'aws':
-            return new SqsCloneJobQueue();
-          default:
-            return new InMemoryCloneJobQueue();
-        }
-      },
-      inject: [GoogleApiClient],
+      useFactory: () =>
+        process.env['CLOUD_PROVIDER'] === 'aws'
+          ? new SqsCloneJobQueue()
+          : new InMemoryCloneJobQueue(),
     },
     JobQueueService,
     JobEventsService,
@@ -119,7 +102,6 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
         StorageService,
         VoiceInferenceService,
         JOB_EVENT_HANDLER,
-        GoogleApiClient,
       ],
     },
     JobDispatcherService,
@@ -128,11 +110,6 @@ import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
     // "Clone finished" emails (#120): SES on AWS, logged locally.
     CloneNotifier,
     LocalQueueBridge,
-    {
-      provide: OIDC_TOKEN_VERIFIER,
-      useClass: GoogleOidcTokenVerifier,
-    },
-    InternalAuthGuard,
     TurnstileService,
     WebSessionService,
     WebApiKeyGuard,
@@ -193,8 +170,6 @@ export class AppModule {
       .apply(CloudFrontOriginMiddleware)
       .forRoutes({ path: '*path', method: RequestMethod.ALL });
 
-    // Internal Pub/Sub and Scheduler routes are deliberately not listed here;
-    // they authenticate with Google-signed OIDC tokens instead of API keys.
     consumer
       .apply(AuthMiddleware)
       .forRoutes(

@@ -190,7 +190,7 @@ class FakePublisher:
 
     def publish(self, event: JobEvent) -> None:
         if event["type"] in self.fail_on:
-            raise RuntimeError("pubsub unavailable")
+            raise RuntimeError("publisher unavailable")
         with self._lock:
             self.events.append(copy.deepcopy(event))
 

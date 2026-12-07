@@ -36,7 +36,7 @@ export function isResultAudioExpired(
   return finishedAt.getTime() + RESULT_AUDIO_TTL_MS <= now;
 }
 
-/** One limit for the signed upload, the API check and the Cloud Run job. */
+/** One limit for the signed upload, the API check and the worker task. */
 export function getVoiceSampleMaxBytes(): number {
   const raw = process.env['VOICE_SAMPLE_MAX_BYTES'];
   if (raw === undefined || raw.trim() === '') return DEFAULT_VOICE_SAMPLE_MAX_BYTES;

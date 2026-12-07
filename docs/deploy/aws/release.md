@@ -1,11 +1,11 @@
 # AWS release and deploy
 
-AWS releases are deployed by the GitHub Actions workflow `deploy-aws.yml`. The release tags are the same ones the shelved Google Cloud deployment used through Cloud Build.
+AWS releases are deployed by the GitHub Actions workflow `deploy-aws.yml` from the repository's release tags.
 
 ## How a release reaches AWS
 
 1. A merge to `main` runs the normal release flow. Release tags are created only for releasable changes; see [Releases](/contributing/releases) for the `#102` release-projects behavior and versioning details.
-2. With `DEPLOY_TARGET=aws`, the release tag starts [`deploy-aws.yml`](https://github.com/Aja-s-Org/EchoForge/blob/main/.github/workflows/deploy-aws.yml). It assumes the AWS deploy role through GitHub OIDC; GitHub holds no AWS keys.
+2. The release tag starts [`deploy-aws.yml`](https://github.com/Aja-s-Org/EchoForge/blob/main/.github/workflows/deploy-aws.yml). It assumes the AWS deploy role through GitHub OIDC; GitHub holds no AWS keys.
 3. The workflow:
    - builds and pushes `backend-api`, `voice-inference`, and `voice-inference-gpu` to ECR, tagged `inputs-<hash>` and with the release tag. An image whose inputs haven't changed since it was last built is reused, not rebuilt (see [Image tags and skipped builds](#image-tags-and-skipped-builds));
    - builds `dist/apps/web` as a workflow artifact;
@@ -68,7 +68,6 @@ To see what's hashed for an image: `node scripts/image-inputs.mjs files voice-in
 
 | Variable / secret                       | Purpose                                                    |
 | --------------------------------------- | ---------------------------------------------------------- |
-| `DEPLOY_TARGET=aws`                     | Selects AWS release deployment                             |
 | `AWS_DEPLOY_ROLE_ARN`                   | Role assumed by GitHub Actions OIDC                        |
 | `AWS_REGION` (optional)                 | Defaults to `us-west-2`                                    |
 | `BUDGET_ALERT_EMAIL` (secret, optional) | Used when the account has no existing budget alert address |

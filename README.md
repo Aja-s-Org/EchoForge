@@ -13,7 +13,7 @@ Clone a voice from a short recording: upload a few seconds of speech and a scrip
 | [Guide](https://aja-s-org.github.io/EchoForge/guide/overview) | What EchoForge is, quick start, architecture |
 | [API](https://aja-s-org.github.io/EchoForge/api/) | Cloning a voice, web sessions, every endpoint, configuration |
 | [Components](https://aja-s-org.github.io/EchoForge/components/backend-api) | The API, job store, inference service, web app and packages |
-| [Deploy](https://aja-s-org.github.io/EchoForge/deploy/gcp) | Google Cloud: setup, releases, storage, cost, teardown |
+| [Deploy](https://aja-s-org.github.io/EchoForge/deploy/aws/) | AWS: setup, releases, storage, cost, teardown |
 | [Performance](https://aja-s-org.github.io/EchoForge/performance/) | Measured clone times and the limits derived from them |
 | [Contributing](https://aja-s-org.github.io/EchoForge/contributing/releases) | Testing and live coverage, releases, CI/CD switches, editing the docs |
 

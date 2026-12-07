@@ -15,7 +15,7 @@ The token is checked with Cloudflare Turnstile's `siteverify` before anything is
 | Setting                              | Effect                                                                                                                                                                                                      |
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `TURNSTILE_SECRET_KEY` unset         | Verification is skipped, with a warning at startup. For local development only                                                                                                                              |
-| `WEB_SESSION_REQUIRE_TURNSTILE=true` | A missing Turnstile secret makes this route return `503` instead of skipping the check. This is the Terraform default; the shelved Google Cloud alpha set it to `false` and relied on the rate limits alone |
+| `WEB_SESSION_REQUIRE_TURNSTILE=true` | A missing Turnstile secret makes this route return `503` instead of skipping the check. This is the Terraform default |
 | `WEB_SESSION_SIGNING_KEY` unset      | Every `/api/web/*` route returns `503`. Other routes keep working                                                                                                                                           |
 
 Response:
@@ -32,7 +32,7 @@ Response:
 - It lasts `WEB_SESSION_TTL_SECONDS`, 12 hours by default.
 - `maxExp` is fixed when the session is created, `WEB_SESSION_MAX_AGE_SECONDS` later (7 days by default).
 
-Per-IP limits read the client address from `X-Forwarded-For`, skipping the `TRUST_PROXY_HOPS` proxies nearest the API: 2 behind CloudFront -> Function URL on AWS (on the shelved Google Cloud deployment, 2 behind a Firebase Hosting rewrite and 1 for Cloud Run alone). On AWS, CloudFront also injects a secret origin header and the API rejects HTTP requests without it, so direct Function URL calls cannot spoof `X-Forwarded-For`. Use the CloudFront/web URL for API-key clients.
+Per-IP limits read the client address from `X-Forwarded-For`, skipping the `TRUST_PROXY_HOPS` proxies nearest the API: 2 behind CloudFront -> Function URL on AWS. CloudFront also injects a secret origin header and the API rejects HTTP requests without it, so direct Function URL calls cannot spoof `X-Forwarded-For`. Use the CloudFront/web URL for API-key clients.
 
 Per-IP limits count an IPv4 address by itself and an IPv6 address by its /64 prefix, since one subscriber usually holds a whole /64. An IPv4-mapped IPv6 address (`::ffff:203.0.113.7`) counts as its IPv4 address.
 

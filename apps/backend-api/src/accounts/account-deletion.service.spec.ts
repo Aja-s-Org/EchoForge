@@ -13,8 +13,12 @@ import { CreditAccount, userAccount } from '../credits/credit-policy';
 import { AccountSettingsService } from './account-settings.service';
 import { AccountClaims } from '../auth/cognito-token-verifier';
 import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { FirestoreJobStore } from '../jobs/firestore-job-store';
-import { NewVoiceJob, VoiceJob } from '../jobs/job-store';
+import {
+  JobStore,
+  NewVoiceJob,
+  OwnerHistoryUnsupportedError,
+  VoiceJob,
+} from '../jobs/job-store';
 import { DatabaseService } from '../services/database.service';
 import { HistoryService } from '../services/history.service';
 import { StorageService } from '../services/storage.service';
@@ -268,15 +272,20 @@ describe('AccountDeletionService (#116)', () => {
   });
 
   it('still deletes the user where the store has no owner index', async () => {
-    const database = new DatabaseService(new FirestoreJobStore({} as never));
-    const firestore = new AccountDeletionService(
+    const storeWithoutIndex = {
+      listOwnerJobs: async () => {
+        throw new OwnerHistoryUnsupportedError('test');
+      },
+    } as unknown as JobStore;
+    const database = new DatabaseService(storeWithoutIndex);
+    const serviceWithoutIndex = new AccountDeletionService(
       database,
       new HistoryService(database, storage as unknown as StorageService),
       cleaner as unknown as AccountDataCleaner,
       settings as unknown as AccountSettingsService
     );
 
-    await firestore.deleteAccount(ADA, 'access-ada');
+    await serviceWithoutIndex.deleteAccount(ADA, 'access-ada');
 
     expect(calls).toEqual(['credits:sub-ada', 'cognito:access-ada']);
   });

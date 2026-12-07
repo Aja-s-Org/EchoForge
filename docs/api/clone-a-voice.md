@@ -27,27 +27,29 @@ Response, `201 Created`:
 {
   "uploadUrl": "https://...",
   "fileName": "uploads/1730000000000-audio.wav",
-  "uploadHeaders": {
+  "method": "POST",
+  "uploadFields": {
     "Content-Type": "audio/wav",
-    "x-goog-content-length-range": "1,52428800"
+    "key": "uploads/1730000000000-audio.wav",
+    "policy": "...",
+    "x-amz-algorithm": "AWS4-HMAC-SHA256",
+    "x-amz-credential": "...",
+    "x-amz-date": "...",
+    "x-amz-signature": "..."
   },
-  "method": "PUT",
   "expiresAt": "2026-11-29T12:05:00.000Z"
 }
 ```
 
 - The URL expires five minutes after the request.
 - `fileName` is the object key to pass to the next step unchanged. With a web token it is `uploads/<sid>/<timestamp>-<name>`; with an API key, `uploads/<timestamp>-<name>`.
-- `uploadHeaders` are the **exact** headers to send. Don't add, remove or change any of them.
-- On AWS S3 a presigned `PUT` can't enforce a size range, so the response has `method: "POST"` and `uploadFields` for a multipart form with a `content-length-range` policy.
-- On Google Cloud Storage (the shelved Google Cloud deployment) the upload is a `PUT` with a signed `x-goog-content-length-range`, so an empty body or one over `VOICE_SAMPLE_MAX_BYTES` is refused.
+- `uploadFields` are the **exact** form fields to send. Don't add, remove or change any of them.
+- The upload uses an S3 presigned `POST` with an `uploadFields` policy that enforces the content-length range.
 - `fileName` values with `..` or null bytes are rejected.
 
 ## 2. Upload the sample
 
-::: code-group
-
-```js [AWS (POST form)]
+```js
 const form = new FormData();
 for (const [key, value] of Object.entries(uploadFields))
   form.append(key, value);
@@ -55,17 +57,6 @@ form.append('file', audioFile);
 const upload = await fetch(uploadUrl, { method: 'POST', body: form });
 if (!upload.ok) throw new Error(`Upload failed: ${upload.status}`);
 ```
-
-```js [Google Cloud, shelved (PUT)]
-const upload = await fetch(uploadUrl, {
-  method: 'PUT',
-  headers: uploadHeaders,
-  body: audioFile,
-});
-if (!upload.ok) throw new Error(`Upload failed: ${upload.status}`);
-```
-
-:::
 
 Only go on to step 3 if the upload succeeded.
 
@@ -147,7 +138,7 @@ Before queuing, the API checks the text and the stored object:
 | Stored content type not allowed                                                                    | `422`  |
 | With a web token, a sample uploaded by another session                                             | `404`  |
 
-When `VOICE_JOB_DEADLINE_SECONDS` is set, as on the shelved Google Cloud deployment, the text limit comes from the measured generation rate and that deadline. Whether a `sampleTranscript` is sent makes no difference since #121. Local runs have no deadline, and AWS Terraform doesn't set one, so only the 5000-character limit applies there.
+When `VOICE_JOB_DEADLINE_SECONDS` is set, the text limit comes from the measured generation rate and that deadline. Whether a `sampleTranscript` is sent makes no difference since #121. Local runs have no deadline, and AWS Terraform doesn't set one, so only the 5000-character limit applies there.
 
 Response, `202 Accepted`:
 
@@ -188,7 +179,7 @@ Poll every few seconds. A finished job carries a signed download link:
 
 Status moves through `queued`, `dispatched`, `running`, `transcribing`, `generating` and `uploading`, and ends at `completed` or `failed`. `progress` goes from 0 to 100 across the whole clone, split or not; with an API key, `parts` and `progressDetail` add each part's chunk counts.
 
-- A failed job has an `error`. One that ran out of time starts with `TimeoutError:`: the worker stops itself at `VOICE_JOB_DEADLINE_SECONDS`, a few minutes before the task timeout (Cloud Run, on the shelved Google Cloud deployment), instead of being killed. A web token gets a short friendly message instead of the worker's error.
+- A failed job has an `error`. One that ran out of time starts with `TimeoutError:`: the worker stops itself at `VOICE_JOB_DEADLINE_SECONDS`, a few minutes before the task timeout, instead of being killed. A web token gets a short friendly message instead of the worker's error.
 - A clone fails as soon as any part fails, a part stops heartbeating or never starts, or it runs well past its estimate; its other tasks are stopped, its files deleted and its credits refunded. See [When a part fails](/performance/#when-a-part-fails).
 - If signing is briefly unavailable, the response leaves out `downloadUrl` and `expiresAt`. Poll again or call the results route.
 - With a web token, another session's job returns `404`, the same as a missing one.
@@ -223,20 +214,12 @@ const ticket = await (
   })
 ).json();
 
-if (ticket.method === 'PUT') {
-  await fetch(ticket.uploadUrl, {
-    method: 'PUT',
-    headers: ticket.uploadHeaders,
-    body: audioFile,
-  });
-} else {
-  const form = new FormData();
-  Object.entries(ticket.uploadFields).forEach(([key, value]) =>
-    form.append(key, value)
-  );
-  form.append('file', audioFile);
-  await fetch(ticket.uploadUrl, { method: 'POST', body: form });
-}
+const form = new FormData();
+Object.entries(ticket.uploadFields).forEach(([key, value]) =>
+  form.append(key, value)
+);
+form.append('file', audioFile);
+await fetch(ticket.uploadUrl, { method: 'POST', body: form });
 
 const { jobId } = await (
   await fetch('/api/voice/clone', {

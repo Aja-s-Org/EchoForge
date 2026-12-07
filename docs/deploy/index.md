@@ -1,21 +1,18 @@
 # Deploy
 
-EchoForge deploys to AWS. Releases go there when `DEPLOY_TARGET` is `aws`, the supported value.
+EchoForge deploys to AWS. Release tags deploy there through the `Deploy (AWS)` workflow.
 
-The Google Cloud deployment is shelved as of 2026-12-06. Its Terraform, workflow and docs stay in the repo, but they aren't maintained or tested and may fall behind AWS: accounts, credits and the Chatterbox model will be AWS-only. `DEPLOY_TARGET=gcp` still selects it.
+## Target
 
-## Targets
-
-| Target           | Status                                                                                   | Guide                          |
-| ---------------- | ---------------------------------------------------------------------------------------- | ------------------------------ |
-| **AWS**          | Supported. Lambda/SQS/DynamoDB/ECS/CloudFront, including optional GPU clones on ECS EC2. | [AWS overview](./aws/)         |
-| **Google Cloud** | Shelved and torn down. Cloud Run/Pub/Sub/Firestore/Firebase, kept for reference.         | [Google Cloud overview](./gcp) |
+| Target  | Status                                                                                   | Guide                  |
+| ------- | ---------------------------------------------------------------------------------------- | ---------------------- |
+| **AWS** | Supported. Lambda/SQS/DynamoDB/ECS/CloudFront, including optional GPU clones on ECS EC2. | [AWS overview](./aws/) |
 
 ## Shared behaviour
 
 - Samples and generated audio are kept outside the API, in object storage with signed upload/download URLs.
 - Clone jobs are asynchronous and scale to zero when idle.
 - Web sessions give browser tabs short-lived tokens; the browser never holds the API key.
-- Job records, sessions and samples are short-lived (about a day) on both clouds.
+- Job records, sessions and samples are short-lived (about a day).
 
-See [Architecture](/guide/architecture) for the common job flow and cloud-specific diagrams.
+See [Architecture](/guide/architecture) for the common job flow and diagram.

@@ -132,6 +132,7 @@ describe('VoiceService', () => {
     vi.stubEnv('VOICE_JOB_DEADLINE_SECONDS', '600');
     vi.stubEnv('VOICE_SPLIT_MAX_PARTS', '1');
     vi.stubEnv('VOICE_CLONE_STARTUP_SECONDS', '100');
+    vi.stubEnv('VOICE_CLONE_SECONDS_PER_CHAR', '2');
     vi.stubEnv('VOICE_GPU_THRESHOLD_SECONDS', '200');
     vi.stubEnv('VOICE_GPU_STARTUP_SECONDS', '10');
     vi.stubEnv('VOICE_GPU_SECONDS_PER_CHAR', '0.1');
@@ -457,7 +458,7 @@ describe('VoiceService', () => {
       outputFile: 'voice_results/result.wav',
     });
     vi.mocked(storageService.getDownloadUrl).mockRejectedValueOnce(
-      new Error("Permission 'iam.serviceAccounts.signBlob' denied"),
+      new Error('S3 signing failed'),
     );
 
     const status = await voiceService.getJobStatus(completed.id);
@@ -474,7 +475,7 @@ describe('VoiceService', () => {
       outputFile: 'voice_results/result.wav',
     });
     vi.mocked(storageService.getDownloadUrl).mockRejectedValueOnce(
-      new Error("Permission 'iam.serviceAccounts.signBlob' denied"),
+      new Error('S3 signing failed'),
     );
 
     await expect(voiceService.getResultDownload(completed.id)).rejects.toBeInstanceOf(

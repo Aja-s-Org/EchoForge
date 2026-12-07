@@ -1,6 +1,4 @@
-# Job queues and the sweep schedule (#75), the SQS and EventBridge counterparts
-# of the clone-jobs and job-events Pub/Sub topics and the Cloud Scheduler sweep
-# in infrastructure/gcp.
+# Job queues and the sweep schedule (#75).
 #
 # - clone-jobs (standard): the API sends { jobId } when a job is created. The
 #   API's Lambda (#78) consumes it through an event source mapping; a job at

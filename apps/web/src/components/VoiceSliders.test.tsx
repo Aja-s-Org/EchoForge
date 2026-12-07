@@ -30,8 +30,8 @@ function setup() {
       return json(201, {
         uploadUrl: 'https://storage.example/upload',
         fileName: 'uploads/sid/1-voice.wav',
-        method: 'PUT',
-        uploadHeaders: { 'Content-Type': 'audio/wav' },
+        method: 'POST',
+        uploadFields: { key: 'uploads/sid/1-voice.wav', 'Content-Type': 'audio/wav' },
         expiresAt: new Date().toISOString(),
       });
     }

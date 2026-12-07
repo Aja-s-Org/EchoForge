@@ -11,9 +11,9 @@ describe('clientIpFromRequest', () => {
       headers: { 'x-forwarded-for': '6.6.6.6, 203.0.113.7' },
       socket: { remoteAddress: '169.254.1.1' },
     };
-    // One hop (Cloud Run): the front end appended the real client last.
+    // One hop (CloudFront): the front end appended the real client last.
     expect(clientIpFromRequest(request, 1)).toBe('203.0.113.7');
-    // Two hops (Firebase -> Cloud Run): the entry before the Firebase proxy.
+    // Two hops (CloudFront -> load balancer): the entry before the proxy.
     expect(clientIpFromRequest(request, 2)).toBe('6.6.6.6');
   });
 

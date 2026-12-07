@@ -7,8 +7,7 @@ import { SweepSummary } from './job-sweep.service';
 /**
  * AWS entry points for the job pipeline (#75). On AWS the API runs on Lambda
  * (#78) and SQS event source mappings and EventBridge Scheduler invoke it
- * directly, instead of pushing to the HTTP /internal routes as Pub/Sub and
- * Cloud Scheduler do on GCP. Nothing here is reachable from the internet.
+ * directly. Nothing here is reachable from the internet.
  *
  * The event source mappings must enable ReportBatchItemFailures, so a failed
  * record is redelivered after the queue's visibility timeout without

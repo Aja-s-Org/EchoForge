@@ -1,7 +1,7 @@
-"""Store-only heartbeat, independent of Pub/Sub.
+"""Store-only heartbeat, independent of the event queue.
 
 The worker writes ``heartbeatAt`` directly so #32's sweep can tell a live job
-from one abandoned by a dead execution, even when the events topic is down.
+from one abandoned by a dead execution, even when the events queue is down.
 A part of a split clone also writes its own ``partHeartbeats.<i>`` (#132), so
 the sweep can fail the job when one part dies while the others still run.
 Each beat returns the job, so the worker learns of a failure elsewhere (another

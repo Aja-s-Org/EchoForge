@@ -1,6 +1,5 @@
-# DynamoDB job store (#74): one table per entity, on-demand billing. These are
-# the AWS equivalent of the Firestore `voice-jobs` and `web-sessions`
-# collections. The API and the worker both select them with JOB_STORE=dynamodb.
+# DynamoDB job store (#74): one table per entity, on-demand billing. The API
+# and worker both select them with JOB_STORE=dynamodb.
 resource "aws_dynamodb_table" "voice_jobs" {
   name         = "${var.app_name}-voice-jobs"
   billing_mode = "PAY_PER_REQUEST"

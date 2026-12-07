@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://echoforge.local/schemas/job-event-schema.json",
   "title": "EchoForge voice job event",
-  "description": "One Pub/Sub message on job-events. A worker emits events with seq increasing from 1 within its execution, or within its part when the clone is split across the tasks of one execution (#52).",
+  "description": "One ordered job-progress event published by a worker. seq increases from 1 within its execution, or within its part when the clone is split across tasks (#52).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -39,7 +39,7 @@
       ]
     },
     "part": {
-      "description": "Index of the part (Cloud Run task) that sent the event, for a split clone. seq increases per part.",
+      "description": "Index of the ECS task part that sent the event, for a split clone. seq increases per part.",
       "type": "integer",
       "minimum": 0
     },

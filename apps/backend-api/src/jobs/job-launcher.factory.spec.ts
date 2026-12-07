@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { CloudRunJobLauncher, LocalVoiceJobLauncher } from './job-launcher';
+import { LocalVoiceJobLauncher } from './job-launcher';
 import { EcsJobLauncher } from './ecs-job-launcher';
 import { createVoiceJobLauncher } from './job-launcher.factory';
 import { InMemoryJobStore } from './in-memory-job-store';
@@ -21,7 +21,6 @@ describe('createVoiceJobLauncher', () => {
       {} as never,
       {} as never,
       {} as never,
-      {} as never,
     );
   }
 
@@ -29,11 +28,6 @@ describe('createVoiceJobLauncher', () => {
     delete process.env['VOICE_JOB_LAUNCHER'];
     delete process.env['CLOUD_PROVIDER'];
     expect(make()).toBeInstanceOf(LocalVoiceJobLauncher);
-  });
-
-  it('selects Cloud Run when configured for GCP', () => {
-    process.env['VOICE_JOB_LAUNCHER'] = 'gcp';
-    expect(make()).toBeInstanceOf(CloudRunJobLauncher);
   });
 
   it('selects ECS when configured', () => {

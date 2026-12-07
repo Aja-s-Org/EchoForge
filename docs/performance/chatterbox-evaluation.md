@@ -155,7 +155,7 @@ Chatterbox has **no `speed` parameter**. The API takes `speed` (0.5–2.0) and p
 - [ ] Chunk each part's text at sentence ends to at most about 300 characters (port the rules in `text-split.ts`), generate each chunk, report progress per chunk through the existing callback, and join with `assemble.crossfade_join`. Output stays 24 kHz.
 - [ ] Keep the Perth watermarker; add a test that it's `PerthImplicitWatermarker`.
 - [ ] `config.py`: replace `f5_model`, `ckpt_file`, `vocab_file`, `vocoder_dir` and `hf_home` with the Chatterbox checkpoint directory; set `PKUSEG_HOME`.
-- [ ] `worker.py` and `job_schema.py`: pass `exaggeration`, `cfg_weight` and `language` from the job to the engine. `vertex_server.py` imports the engine too; GCP is shelved, so only keep it importing.
+- [ ] `worker.py` and `job_schema.py`: pass `exaggeration`, `cfg_weight` and `language` from the job to the engine.
 - [ ] `tests/test_engine.py` and `conftest.py`: replace the F5-TTS stubs.
 
 **Models: `models.json` and staging**

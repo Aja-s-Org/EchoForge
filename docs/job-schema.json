@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://echoforge.local/schemas/job-schema.json",
   "title": "EchoForge voice job document",
-  "description": "One document in the Firestore voice-jobs collection. TypeScript and Python tests validate against this shared contract.",
+  "description": "One voice job item. TypeScript and Python tests validate against this shared contract.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -90,7 +90,7 @@
       }
     },
     "backend": {
-      "description": "Where the clone runs, chosen by the API at submit time (#52/#73): the CPU worker or the configured GPU path (Vertex AI on GCP, local CUDA ECS task on AWS). Missing means cpu.",
+      "description": "Where the clone runs, chosen by the API at submit time (#52/#73): the CPU worker or the optional CUDA GPU ECS task. Missing means cpu.",
       "type": "string",
       "enum": ["cpu", "gpu"]
     },

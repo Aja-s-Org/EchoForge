@@ -1,6 +1,6 @@
 # Backend API
 
-`apps/backend-api` is the NestJS service behind `/api`. It signs uploads and downloads, checks samples, queues clone jobs and reports their progress. It never runs the model itself: on AWS each clone is an [ECS worker task](./voice-inference#worker), started from an SQS message (on the shelved Google Cloud deployment, a Cloud Run job execution started through Pub/Sub). The routes are documented in the [API reference](/api/reference).
+`apps/backend-api` is the NestJS service behind `/api`. It signs uploads and downloads, checks samples, queues clone jobs and reports their progress. It never runs the model itself: each clone is an [ECS worker task](./voice-inference#worker), started from an SQS message. The routes are documented in the [API reference](/api/reference).
 
 ## Run it
 
@@ -33,9 +33,8 @@ src/
 │   ├── voice.controller.ts       # clone, jobs, results, clone-with-upload
 │   ├── web-session.controller.ts # /web/session, /web/session/refresh
 │   ├── voice-admin.controller.ts # /voice/admin/*
-│   ├── internal.controller.ts    # /internal/* (Pub/Sub and Scheduler)
 │   └── app.module.ts
-├── auth/                         # API keys, web sessions, internal OIDC
+├── auth/                         # API keys and web sessions
 ├── config/                       # limits, TTLs, time estimates
 ├── jobs/                         # job store, dispatcher, events, sweep
 ├── pipes/                        # Zod validation pipe
@@ -47,4 +46,4 @@ src/
 
 - [Job store](./job-store): how jobs are persisted.
 - [Storage utils](./storage-utils): the signing helpers.
-- [Architecture](/guide/architecture): how the API, Pub/Sub and the worker fit together.
+- [Architecture](/guide/architecture): how the API, queues and the worker fit together.

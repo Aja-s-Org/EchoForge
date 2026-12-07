@@ -195,7 +195,7 @@ describe('CloneNotifier (#120)', () => {
     }
   });
 
-  it('is unsupported on a store without the claim (Firestore)', async () => {
+  it('is unsupported on a store without the claim', async () => {
     const store = new InMemoryJobStore() as JobStore;
     Object.defineProperty(store, 'claimNotification', { value: undefined });
     const { mailer, notifier } = setup({ store });

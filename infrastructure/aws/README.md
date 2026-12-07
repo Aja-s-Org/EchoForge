@@ -145,9 +145,9 @@ Change `github_deploy_refs` if the release workflow uses a GitHub environment
 (for example `environment:release`) or a different ref.
 
 The role has `PowerUserAccess` plus an inline policy for the IAM operations
-Terraform needs, limited to `echoforge*` names. That mirrors the broad GCP
-deploy service account: anyone who can push a release tag can change the
-stack. Remove the OIDC provider or tighten the trust policy to stop deploys.
+Terraform needs, limited to `echoforge*` names. Anyone who can push a release
+tag can change the stack. Remove the OIDC provider or tighten the trust policy
+to stop deploys.
 
 The release workflow, `.github/workflows/deploy-aws.yml` (#80), runs on every
 release tag. It pushes images as `<repository-url>:inputs-<hash>` (plus the
@@ -156,9 +156,8 @@ applies this configuration with each image's `inputs-<hash>` tag in
 `backend_api_image_tag`, `voice_inference_image_tag` and
 `voice_inference_gpu_image_tag` (#143). It stays off until the
 `AWS_DEPLOY_ROLE_ARN` repository variable is set to
-`terraform output -raw deploy_role_arn` and `DEPLOY_TARGET` is `aws` (#82;
-`gcp` sends releases to Google Cloud instead). See
-[Release and deploy](../../docs/deploy/release.md#aws).
+`terraform output -raw deploy_role_arn`. See
+[Release and deploy](../../docs/deploy/aws/release.md).
 
 Changes to the deploy role itself (`ci.tf`) can't be applied by the workflow:
 the role is denied changes to its own permissions. Apply those as an
@@ -214,11 +213,9 @@ with a 15-minute presigned GET. The API only signs.
 
 ## Queues
 
-The job pipeline matches GCP, with SQS in place of Pub/Sub and EventBridge
-Scheduler in place of Cloud Scheduler. The API Lambda (#78) consumes both
-queues through SQS event source mappings and handles the sweep, all in
-`apps/backend-api/src/lambda.ts`. Nothing reaches it over HTTP: on AWS the
-`/internal/*` routes return 404.
+The API Lambda (#78) consumes both queues through SQS event source mappings
+and handles the sweep, all in `apps/backend-api/src/lambda.ts`. Queue and
+schedule invocations call the Lambda handler directly.
 
 - **clone-jobs** (standard): the API sends `{ jobId }`. A job at the
   concurrency cap, or whose launch failed, is reported as a batch item
@@ -234,8 +231,7 @@ queues through SQS event source mappings and handles the sweep, all in
 - **#78 wiring:** the API Lambda has SQS event source mappings with
   `ReportBatchItemFailures` for both queues, timeout at or below
   `clone_jobs_retry_seconds`, queue/storage/DynamoDB/ECS/secrets access, and
-  the sweep schedule enabled by default. The Function URL serves HTTP; `/internal/*`
-  HTTP routes return 404 on AWS.
+  the sweep schedule enabled by default. The Function URL serves HTTP.
 - **For #76:** attach `queue_policy_arns.worker` to the task role and set
   `CLOUD_PROVIDER=aws` and `JOB_EVENTS_QUEUE_URL`.
 - **Access:** queues use SQS-managed encryption and refuse plain HTTP.
@@ -245,7 +241,7 @@ Lambda (added in #75); apply that change to `ci.tf` as an administrator.
 
 ## DynamoDB job store
 
-`voice_jobs_table_name` and `web_sessions_table_name` are the AWS equivalents of the Firestore `voice-jobs` and `web-sessions` collections. Both tables use on-demand billing and point-in-time recovery. Their TTL attribute is `expiresAt` (epoch seconds), one day after a job or session is created. DynamoDB TTL deletion is asynchronous, so both stores also treat an expired item as gone when they read it.
+`voice_jobs_table_name` and `web_sessions_table_name` name the job and web-session tables. Both use on-demand billing and point-in-time recovery. Their TTL attribute is `expiresAt` (epoch seconds), one day after a job or session is created. DynamoDB TTL deletion is asynchronous, so both stores also treat an expired item as gone when they read it.
 
 The API selects DynamoDB with `JOB_STORE=dynamodb`, and defaults `DYNAMODB_TABLE` and `DYNAMODB_WEB_SESSIONS_TABLE` to the Terraform table names. The worker also selects DynamoDB with `JOB_STORE=dynamodb` and uses the same `DYNAMODB_TABLE`. `DYNAMODB_ENDPOINT` (or `AWS_ENDPOINT_URL`) is only for local development.
 
@@ -262,9 +258,9 @@ cd apps/voice-inference && PYTHONPATH=src python3 -m pytest
 
 ## ECS clone workers
 
-The API launches one Fargate task per clone part with `RunTask`, passing `JOB_ID` and `PART_INDEX` in container overrides. ECS has no Cloud Run-style task index, so `PART_INDEX` is explicit and the worker falls back to `CLOUD_RUN_TASK_INDEX` for GCP. Before the first `RunTask`, the API writes an `ecsLaunch` gate to the job metadata; workers wait for it to become `ready` before claiming, and exit if it becomes `aborted`. If a later `RunTask` fails or returns no task ARN, the API marks the gate aborted and stops any tasks already started.
+The API launches one Fargate task per clone part with `RunTask`, passing `JOB_ID` and `PART_INDEX` in container overrides. Before the first `RunTask`, the API writes an `ecsLaunch` gate to the job metadata; workers wait for it to become `ready` before claiming, and exit if it becomes `aborted`. If a later `RunTask` fails or returns no task ARN, the API marks the gate aborted and stops any tasks already started.
 
-The CPU task definition is 4 vCPU / 16 GiB with 30 GiB ephemeral storage and `TORCH_NUM_THREADS=4`, sized for the model copy and CPU inference. The task role has the same scoped storage, DynamoDB and queue permissions as the GCP worker service account. The sweep marks stale/expired jobs failed or requeued; `StopTask` for the task ARNs recorded in job metadata comes from the requeue path and, for failed jobs, from the [failure cleanup stream](#failure-cleanup-stream), because ECS has no task timeout. Model copy vs Mountpoint-for-S3 startup tradeoff is tracked in #81.
+The CPU task definition is 4 vCPU / 16 GiB with 30 GiB ephemeral storage and `TORCH_NUM_THREADS=4`, sized for the model copy and CPU inference. The task role has scoped storage, DynamoDB and queue permissions. The sweep marks stale/expired jobs failed or requeued; `StopTask` for the task ARNs recorded in job metadata comes from the requeue path and, for failed jobs, from the [failure cleanup stream](#failure-cleanup-stream), because ECS has no task timeout. Model copy vs Mountpoint-for-S3 startup tradeoff is tracked in #81.
 
 Set `voice_inference_image_tag` and `backend_api_image_tag` (and optionally `voice_inference_gpu_image_tag`, which defaults to `voice_inference_image_tag`) to pushed image tags before applying Terraform: `inputs-<hash>` tags as the release workflow uses, or `v*` release tags (ECR repositories are immutable, so `:latest` is not usable). The API Lambda (#78) is configured with these ECS/queue/DynamoDB/storage env vars by Terraform and has `ecs_api_policy_arn` attached.
 
@@ -279,11 +275,11 @@ ECS managed scaling launches capacity for GPU tasks and scales it back in after
 the idle window. The account needs sufficient G/VT vCPU quota in `aws_region`.
 
 The existing release workflow builds `voice-inference-gpu`. The ECS GPU task
-overrides that image's Vertex entrypoint with `python -m voice_inference.worker`,
-reserves one GPU, and runs Chatterbox locally on CUDA. It uses bridge networking
+runs `python -m voice_inference.worker`, reserves one GPU, and runs Chatterbox
+locally on CUDA. It uses bridge networking
 with no task ENI or per-task public IP; the container shares its EC2 host's
 public egress, so SQS and other AWS APIs work without NAT or paid interface
-endpoints. GCP keeps its separate Vertex endpoint path.
+endpoints.
 
 The API routes jobs to GPU when their CPU estimate exceeds
 `voice_gpu_threshold_seconds` (4,500 seconds by default; at Chatterbox's CPU
@@ -319,7 +315,7 @@ Every route to a failed clone (a part's `failed` event, the sweep, or a worker's
 - **IAM.** The API role gets `dynamodb:DescribeStream`, `GetRecords` and `GetShardIterator` on this table's stream ARN, and `ListStreams` (which has no resource scope). The worker role gets `s3:DeleteObject` on `voice_results/*`, so a worker that finds its job failed right after an upload deletes what it wrote.
 - **Cost.** Streams themselves are free, Lambda reads of them are free, and filtered-out records aren't billed, so the Lambda runs once per failed clone.
 
-Secrets are managed in Secrets Manager: `web-session-signing-key` and `api-keys` have Terraform-managed initial versions (sensitive outputs/state, like GCP), and `turnstile-secret-key` is created empty for out-of-band rotation. To turn on Turnstile, add a version with `aws secretsmanager put-secret-value --secret-id echoforge/turnstile-secret-key --secret-string file://turnstile.txt` (a file keeps the key out of shell history); the API reads it on its next cold start, with no Terraform change. With `web_session_require_turnstile=true` (default), web sessions are refused until configured.
+Secrets are managed in Secrets Manager: `web-session-signing-key` and `api-keys` have Terraform-managed initial versions (sensitive outputs/state), and `turnstile-secret-key` is created empty for out-of-band rotation. To turn on Turnstile, add a version with `aws secretsmanager put-secret-value --secret-id echoforge/turnstile-secret-key --secret-string file://turnstile.txt` (a file keeps the key out of shell history); the API reads it on its next cold start, with no Terraform change. With `web_session_require_turnstile=true` (default), web sessions are refused until configured.
 
 Key Terraform vars: `backend_api_image_tag` (required, immutable ECR tag), `api_lambda_timeout_seconds` (<= `clone_jobs_retry_seconds`), `api_lambda_memory_mb`, `api_trust_proxy_hops` (`2` in `terraform.tfvars` because CloudFront is in front; `1` for a direct Function URL), `voice_sample_max_bytes`, and web-session limit vars. Outputs: `api_function_url` (origin only; direct HTTP requests are rejected), `api_function_name`, `service_api_key` (sensitive), `api_secret_arns`, `web_bucket_name`, `web_distribution_id`, `web_distribution_domain_name`, `web_url` (use this as the API base URL for clients).
 
@@ -344,7 +340,7 @@ Control. `web_url` is either the `*.cloudfront.net` domain or
 - Response headers policies add HSTS, `X-Content-Type-Options: nosniff`,
   `X-Frame-Options: DENY` and `Referrer-Policy: strict-origin-when-cross-origin`
   to web responses, `Cache-Control: no-cache` for HTML, and `nosniff` plus
-  `Cache-Control: no-store` for `/api/*`, matching `firebase.json`'s intent.
+  `Cache-Control: no-store` for `/api/*`.
 
 The release workflow builds the app, uploads assets, uploads HTML/unhashed
 files, prunes assets older than the current or previous release, and

@@ -1,10 +1,8 @@
 import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { getSignedUrl as getAwsSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { Storage } from '@google-cloud/storage';
 
 export async function getUniversalPresignedUrl(
-  provider: 'aws' | 'gcp',
   bucket: string,
   key: string,
   operation: 'read' | 'write',
@@ -18,44 +16,23 @@ export async function getUniversalPresignedUrl(
     throw new Error('EchoForge Error: expiresAt must be in the future.');
   }
 
-  if (provider === 'aws') {
-    const s3 = new S3Client({ region: process.env['AWS_REGION'] || 'us-east-1' });
-    
-    const command = operation === 'read' 
+  const s3 = new S3Client({ region: process.env['AWS_REGION'] || 'us-east-1' });
+
+  const command =
+    operation === 'read'
       ? new GetObjectCommand({ Bucket: bucket, Key: key })
       : new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: contentType });
 
-    const expiresInSeconds = Math.floor((expiryDate.getTime() - now.getTime()) / 1000);
+  const expiresInSeconds = Math.floor((expiryDate.getTime() - now.getTime()) / 1000);
 
-    return getAwsSignedUrl(s3, command, { expiresIn: expiresInSeconds });
-  }
-
-  if (provider === 'gcp') {
-    const storage = new Storage();
-    
-    const [url] = await storage
-      .bucket(bucket)
-      .file(key)
-      .getSignedUrl({
-        version: 'v4',
-        action: operation,
-        expires: expiryDate,
-        contentType: contentType
-      });
-      
-    return url;
-  }
-
-  throw new Error(`Cloud provider ${provider} not supported by EchoForge.`);
+  return getAwsSignedUrl(s3, command, { expiresIn: expiresInSeconds });
 }
 
 export interface PresignedUpload {
   uploadUrl: string;
-  method: 'PUT' | 'POST';
-  /** Exact headers the client must send with a PUT upload. */
-  uploadHeaders?: Record<string, string>;
-  /** Form fields the client must send with a multipart POST upload (S3). */
-  uploadFields?: Record<string, string>;
+  method: 'POST';
+  /** Exact form fields the client must send with a multipart S3 POST. */
+  uploadFields: Record<string, string>;
   expiresAt: Date;
 }
 
@@ -80,50 +57,18 @@ function awsRegion(): string {
   return process.env['AWS_REGION'] || 'us-east-1';
 }
 
-function assertProvider(provider: 'aws' | 'gcp'): void {
-  if (provider !== 'aws' && provider !== 'gcp') {
-    throw new Error(`Cloud provider ${provider} not supported by EchoForge.`);
-  }
-}
-
 /**
- * Signs a bounded upload. GCS uses a V4 PUT with the content type and size range
- * signed as extension headers; S3 uses a presigned POST because a presigned PUT
+ * Signs a bounded upload. S3 uses a presigned POST because a presigned PUT
  * cannot enforce `content-length-range`.
  */
 export async function getPresignedUpload(
-  provider: 'aws' | 'gcp',
   bucket: string,
   key: string,
   expiresAt: Date | number,
   contentType: string,
   maxBytes: number
 ): Promise<PresignedUpload> {
-  assertProvider(provider);
   const { expiryDate, expiresInSeconds } = expiryFrom(expiresAt);
-
-  if (provider === 'gcp') {
-    // Reject empty objects at the storage boundary; the API also rejects them
-    // before queuing so a zero-byte upload cannot waste a worker cold start.
-    const lengthRange = `1,${maxBytes}`;
-    const storage = new Storage();
-    const [uploadUrl] = await storage.bucket(bucket).file(key).getSignedUrl({
-      version: 'v4',
-      action: 'write',
-      expires: expiryDate,
-      contentType,
-      extensionHeaders: { 'x-goog-content-length-range': lengthRange },
-    });
-    return {
-      uploadUrl,
-      method: 'PUT',
-      uploadHeaders: {
-        'Content-Type': contentType,
-        'x-goog-content-length-range': lengthRange,
-      },
-      expiresAt: expiryDate,
-    };
-  }
 
   const s3 = new S3Client({ region: awsRegion() });
   const post = await createPresignedPost(s3, {
@@ -146,25 +91,12 @@ export async function getPresignedUpload(
 
 /** Signs a short-lived GET whose download filename is fixed by the job id. */
 export async function getPresignedDownload(
-  provider: 'aws' | 'gcp',
   bucket: string,
   key: string,
   expiresAt: Date | number,
   responseDisposition: string
 ): Promise<PresignedDownload> {
-  assertProvider(provider);
   const { expiryDate, expiresInSeconds } = expiryFrom(expiresAt);
-
-  if (provider === 'gcp') {
-    const storage = new Storage();
-    const [downloadUrl] = await storage.bucket(bucket).file(key).getSignedUrl({
-      version: 'v4',
-      action: 'read',
-      expires: expiryDate,
-      responseDisposition,
-    });
-    return { downloadUrl, expiresAt: expiryDate };
-  }
 
   const s3 = new S3Client({ region: awsRegion() });
   const downloadUrl = await getAwsSignedUrl(

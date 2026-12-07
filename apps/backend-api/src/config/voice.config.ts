@@ -40,7 +40,7 @@ export interface VoiceCloningConfig {
   allowedAudioFormats: string[];
   
   // Storage configuration
-  storageProvider: 'aws' | 'gcp' | 'local';
+  storageProvider: 'aws' | 'local';
   storageBucket: string;
   storageRegion?: string;
   storageBasePath: string;
@@ -217,8 +217,8 @@ export class VoiceConfigManager {
 
     // Storage configuration
     if (env['CLOUD_PROVIDER']) {
-      const provider = env['CLOUD_PROVIDER'] as 'aws' | 'gcp' | 'local';
-      if (['aws', 'gcp', 'local'].includes(provider)) {
+      const provider = env['CLOUD_PROVIDER'] as 'aws' | 'local';
+      if (['aws', 'local'].includes(provider)) {
         this.config.storageProvider = provider;
       }
     }

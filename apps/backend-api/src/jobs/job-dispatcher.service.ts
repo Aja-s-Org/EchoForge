@@ -76,8 +76,7 @@ export class JobDispatcherService {
   }
 
   private get supportsGpuCpuFallback(): boolean {
-    // GCP's Vertex endpoint is a different execution path; this fallback is
-    // for the AWS ECS capacity-provider worker only.
+    // The fallback is for the AWS ECS capacity-provider worker only.
     return this.launcher.gpuTaskState !== undefined;
   }
 

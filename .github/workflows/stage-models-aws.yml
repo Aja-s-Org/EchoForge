@@ -4,8 +4,7 @@ name: Stage models (AWS)
 # Hugging Face into the models bucket under models.json's bucketPrefix, then
 # writes a _STAGED marker holding models.json's sha256. A prefix whose marker
 # matches this checkout's models.json is skipped, so this is cheap to call on
-# every deploy (#80, #121). The S3 counterpart of the
-# stage-models step in cloudbuild.yaml.
+# every deploy (#80, #121).
 #
 # Run it by hand to stage new model files ahead of a release. The deploy role
 # only trusts release tags, so pick a v* tag under "Use workflow from".
@@ -33,7 +32,7 @@ concurrency:
 
 jobs:
   stage:
-    if: ${{ vars.DEPLOY_TARGET == 'aws' && vars.AWS_DEPLOY_ROLE_ARN != '' && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ vars.AWS_DEPLOY_ROLE_ARN != '' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:

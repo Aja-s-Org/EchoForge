@@ -10,11 +10,8 @@ python-multipart>=0.0.9
 numpy>=1.26,<2
 soundfile>=0.12
 jsonschema>=4.21,<5
-google-cloud-storage>=2.18,<4
-# S3 for samples and models on AWS (CLOUD_PROVIDER=aws, MODEL_BUCKET=s3://...).
+# S3 for samples and models on AWS.
 boto3>=1.35,<2
-google-cloud-firestore>=2.20,<4
-google-cloud-pubsub>=2.21,<3
 
 # Chatterbox's own dependencies (its pyproject.toml at the pinned commit), less
 # gradio (its demo UI) and pykakasi (GPL-3.0, used only for Japanese, which

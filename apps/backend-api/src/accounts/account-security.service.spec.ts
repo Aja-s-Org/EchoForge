@@ -9,7 +9,7 @@ import {
 } from './account-settings.service';
 import type { AccountClaims } from '../auth/cognito-token-verifier';
 import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { FirestoreJobStore } from '../jobs/firestore-job-store';
+import { JobStore } from '../jobs/job-store';
 import { DatabaseService } from '../services/database.service';
 
 const ADA: AccountClaims = {
@@ -107,7 +107,7 @@ describe('AccountSecurityService (#116)', () => {
   });
 
   it('does not limit where the store has no allowance counters', async () => {
-    const { service } = setup(new FirestoreJobStore({} as never) as never);
+    const { service } = setup({} as JobStore);
     for (let i = 0; i < 10; i++) await service.takeEmailChange(ADA);
   });
 });

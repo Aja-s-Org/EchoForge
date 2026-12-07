@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "EchoForge Voice Cloning",
-    "description": "Primary presigned upload/download flow, the 10 MB convenience path, and validation failures. Set `baseUrl` and `apiKey`, then choose the GCS PUT or S3 POST upload request for your provider.",
+    "description": "Primary presigned upload/download flow, the 10 MB convenience path, and validation failures. Set `baseUrl` and `apiKey`, then follow the S3 POST upload flow.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -10,9 +10,7 @@
     { "key": "sampleFile", "value": "path/to/voice-sample.wav" },
     { "key": "fileName", "value": "" },
     { "key": "uploadUrl", "value": "" },
-    { "key": "uploadMethod", "value": "PUT" },
     { "key": "expiresAt", "value": "" },
-    { "key": "uploadHeadersJson", "value": "{}" },
     { "key": "uploadFieldsJson", "value": "{}" },
     { "key": "jobId", "value": "" },
     { "key": "downloadUrl", "value": "" },
@@ -42,13 +40,8 @@
                   "  pm.expect(json.expiresAt).to.be.a('string');",
                   "  pm.collectionVariables.set('uploadUrl', json.uploadUrl);",
                   "  pm.collectionVariables.set('fileName', json.fileName);",
-                  "  pm.collectionVariables.set('uploadMethod', json.method || 'PUT');",
                   "  pm.collectionVariables.set('expiresAt', json.expiresAt);",
-                  "  pm.collectionVariables.set('uploadHeadersJson', JSON.stringify(json.uploadHeaders || {}));",
-                  "  pm.collectionVariables.set('uploadFieldsJson', JSON.stringify(json.uploadFields || {}));",
-                  "  Object.entries(json.uploadHeaders || {}).forEach(([key, value]) => {",
-                  "    pm.collectionVariables.set('uploadHeader_' + key, value);",
-                  "  });",
+                  "  pm.collectionVariables.set('uploadFieldsJson', JSON.stringify(json.uploadFields));",
                   "});"
                 ]
               }
@@ -66,42 +59,7 @@
           }
         },
         {
-          "name": "2a. Upload sample to GCS (PUT)",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const headers = JSON.parse(pm.collectionVariables.get('uploadHeadersJson') || '{}');",
-                  "pm.request.headers.upsert({ key: 'Content-Type', value: headers['Content-Type'] || 'audio/wav' });",
-                  "if (headers['x-goog-content-length-range']) {",
-                  "  pm.request.headers.upsert({ key: 'x-goog-content-length-range', value: headers['x-goog-content-length-range'] });",
-                  "}"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": ["pm.test('storage accepted the upload', () => {", "  pm.expect(pm.response.code).to.be.within(200, 204);", "});"]
-              }
-            }
-          ],
-          "request": {
-            "auth": { "type": "noauth" },
-            "method": "PUT",
-            "header": [
-              { "key": "Content-Type", "value": "{{uploadHeader_Content-Type}}" },
-              { "key": "x-goog-content-length-range", "value": "{{uploadHeader_x-goog-content-length-range}}" }
-            ],
-            "body": { "mode": "file", "file": { "src": "{{sampleFile}}" } },
-            "url": "{{uploadUrl}}"
-          }
-        },
-        {
-          "name": "2b. Upload sample to S3 (presigned POST)",
+          "name": "2. Upload sample to S3 (presigned POST)",
           "event": [
             {
               "listen": "prerequest",

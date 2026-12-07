@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'crypto';
 
 /**
  * Accepted API keys come from a secret injected as a plain environment
- * variable (Secret Manager on Cloud Run, any secret store elsewhere). Prefixes
+ * variable (Secret Manager on AWS, any secret store elsewhere). Prefixes
  * alone are not credentials: without this variable every API key is rejected,
  * so a forged `sk_…` string cannot bypass Turnstile or web-session ownership.
  */

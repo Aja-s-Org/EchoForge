@@ -3,27 +3,20 @@
  *
  * Generation time grows linearly with the text, on top of a fixed cost per
  * execution (start, model copy and load, upload). The defaults were measured
- * with F5-TTS, the model before Chatterbox (#121), on clones of 202-4883
- * characters on the deployed 4 vCPU / 16 GiB Cloud Run job (#35): 1.85-1.91 s
- * per character for longer texts, and 122-204 s of fixed cost. Google Cloud is
- * shelved, so they are kept only as the defaults for runs without Terraform.
- * AWS Terraform sets its own values, measured with Chatterbox on Graviton
- * Fargate (#158): 110 s of fixed cost and 0.45 s per character.
+ * with Chatterbox on Graviton Fargate (#158): 110 s of fixed cost and 0.45 s
+ * per character. AWS Terraform sets its own values too.
  *
- * F5-TTS also needed Whisper to transcribe a sample sent without a
- * sampleTranscript, which these estimates used to allow for. Chatterbox needs
- * no transcript, so that allowance is gone and VOICE_CLONE_TRANSCRIBE_SECONDS
- * and VOICE_GPU_TRANSCRIBE_SECONDS are no longer read.
+ * Chatterbox needs no sample transcript, so VOICE_CLONE_TRANSCRIBE_SECONDS and
+ * VOICE_GPU_TRANSCRIBE_SECONDS are not read.
  */
 
 /** Fixed per-clone time: execution start, model copy and load, upload. */
-export const DEFAULT_CLONE_STARTUP_SECONDS = 210;
-/** Generation seconds per character of text (measured with F5-TTS). */
-export const DEFAULT_CLONE_SECONDS_PER_CHAR = 1.9;
+export const DEFAULT_CLONE_STARTUP_SECONDS = 110;
+/** Generation seconds per character of text (measured with Chatterbox). */
+export const DEFAULT_CLONE_SECONDS_PER_CHAR = 0.45;
 /**
  * Texts whose estimate is above this share of the deadline are rejected. The
- * measured rate varied by about 20% between runs (1.55-1.91 s per character);
- * the defaults above already use the top of that range.
+ * defaults above already leave headroom for run-to-run variation.
  */
 export const CLONE_DEADLINE_SAFETY = 0.9;
 
@@ -65,9 +58,9 @@ export function maxCloneChars(model: CloneTimeModel = getCloneTimeModel()): numb
 }
 
 /*
- * GPU routing (#52/#73). GCP uses a Vertex endpoint; AWS runs the worker task
- * directly on an ECS GPU capacity provider. The values stay configurable so
- * each deployment can set them from its own benchmarks.
+ * GPU routing (#52/#73). The worker runs directly on an ECS GPU capacity
+ * provider. The values stay configurable so each deployment can set them from
+ * its own benchmarks.
  */
 
 /** Fixed GPU time: job start, endpoint scale-up from zero, reference prep, upload. */
@@ -91,10 +84,10 @@ export interface CloneRoute {
 /*
  * CPU split (#52). A text whose single-task CPU estimate is over the split
  * threshold is split at sentence boundaries into parts that run as parallel
- * tasks of one Cloud Run execution; the last task to finish joins them. Each
- * part pays the fixed start-up cost, so the total CPU time grows a little,
- * but the wait drops to about one part's time and texts up to the 5000
- * character limit fit under the task timeout.
+ * ECS tasks; the last task to finish joins them. Each part pays the fixed
+ * start-up cost, so the total CPU time grows a little, but the wait drops to
+ * about one part's time and texts up to the 5000 character limit fit under the
+ * task timeout.
  */
 
 /** Split when the single-task CPU estimate is over this (30 minutes). */

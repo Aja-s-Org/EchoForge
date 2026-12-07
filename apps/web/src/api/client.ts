@@ -171,26 +171,14 @@ export class ApiClient {
     }
   }
 
-  /**
-   * Sends the sample straight to storage with the exact headers or form
-   * fields the API signed. The API is not involved in the transfer.
-   */
+  /** Sends the sample straight to S3 using the exact form fields the API signed. */
   async upload(ticket: UploadTicket, file: Blob): Promise<void> {
-    let response: Response;
-    if (ticket.method === 'POST') {
-      const form = new FormData();
-      for (const [key, value] of Object.entries(ticket.uploadFields ?? {})) {
-        form.append(key, value);
-      }
-      form.append('file', file);
-      response = await this.fetchImpl(ticket.uploadUrl, { method: 'POST', body: form });
-    } else {
-      response = await this.fetchImpl(ticket.uploadUrl, {
-        method: 'PUT',
-        headers: ticket.uploadHeaders ?? {},
-        body: file,
-      });
+    const form = new FormData();
+    for (const [key, value] of Object.entries(ticket.uploadFields)) {
+      form.append(key, value);
     }
+    form.append('file', file);
+    const response = await this.fetchImpl(ticket.uploadUrl, { method: 'POST', body: form });
     if (!response.ok) {
       throw new ApiError(response.status, `The upload to storage failed (${response.status}).`);
     }

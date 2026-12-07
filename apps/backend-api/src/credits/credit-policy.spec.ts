@@ -242,9 +242,9 @@ describe('credit policy (#115)', () => {
     });
   });
 
-  it('turns the Firestore store’s refusal into 501', () => {
+  it('turns a store’s refusal into 501', () => {
     expect(
-      translateCreditsError(new CreditsUnsupportedError('Firestore'))
+      translateCreditsError(new CreditsUnsupportedError('test'))
     ).toBeInstanceOf(NotImplementedException);
     const other = new Error('boom');
     expect(translateCreditsError(other)).toBe(other);

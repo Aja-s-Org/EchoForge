@@ -1,6 +1,6 @@
 ﻿# Architecture
 
-The API never generates audio. It signs storage URLs, keeps job state, and hands each clone to a short-lived worker. The worker runs as an ECS task on AWS (or a Cloud Run job execution on the shelved Google Cloud deployment), so nothing heavy runs between clones.
+The API never generates audio. It signs storage URLs, keeps job state, and hands each clone to a short-lived worker. The worker runs as an ECS task on AWS, so nothing heavy runs between clones.
 
 ## A clone, step by step
 
@@ -22,14 +22,6 @@ The dispatcher also reclaims stale dispatch slots, so a dead API instance can't 
 
 CloudFront serves the web app from a private S3 bucket and forwards `/api/*` to the API Lambda Function URL, injecting `x-cloudfront-origin-verify`. DynamoDB stores jobs and web sessions. SQS carries clone dispatch and FIFO job events; Lambda consumes them directly. EventBridge Scheduler invokes the same Lambda every minute for the sweep. Clone workers run on ECS Fargate for CPU, or on an optional EC2 GPU capacity provider when GPU routing is enabled.
 
-## Google Cloud (shelved)
-
-The Google Cloud deployment is [shelved](/deploy/gcp): it isn't maintained or tested. AWS is the supported target.
-
-<a class="diagram" href="/EchoForge/diagrams/gcp-architecture.drawio.svg" target="_blank" title="Open full size"><img src="/diagrams/gcp-architecture.drawio.svg" alt="Google Cloud architecture"></a>
-
-Cloud Run hosts the public API. Firestore stores jobs and web sessions. Pub/Sub carries clone dispatch and job events, pushing them to internal API routes. Cloud Scheduler invokes the sweep endpoint every minute.
-
 ## Job states
 
 <a class="diagram" href="/EchoForge/diagrams/job-lifecycle.drawio.svg" target="_blank" title="Open full size"><img src="/diagrams/job-lifecycle.drawio.svg" alt="Job lifecycle: queued, dispatched, running, transcribing (skipped when a transcript is given), generating, uploading, completed; any stage can end in failed"></a>
@@ -41,11 +33,11 @@ Only the worker's events move a job forward after `running`. That keeps a single
 - **Scale to zero.** Cloning is slow and bursty. Running each clone as a short-lived job means no idle workers; the API itself only wakes for requests.
 - **No large bodies through the API.** Signed URLs keep large uploads and results off the API's request path, and storage enforces the size limit.
 - **At-most-once cloning.** The job claim is atomic and worker retries do not rerun a claimed clone.
-- **Portable code.** The API reads plain environment variables and picks its storage, job store and launcher by setting, so the same code runs locally and on AWS (and on the shelved Google Cloud deployment).
+- **Portable code.** The API reads plain environment variables and picks its storage, job store and launcher by setting, so the same code runs locally and on AWS.
 
 ## Web sessions
 
-The browser gets a short-lived token from `POST /api/web/session` instead of using the API key. The token lives in page memory, is sent as a bearer token, and stays on the same tab (refreshes go through the service worker). Limits, Turnstile and cloud setup are in [AWS web sessions](/deploy/aws/web-sessions) (and, for the shelved deployment, [Google Cloud web sessions](/deploy/web-sessions)).
+The browser gets a short-lived token from `POST /api/web/session` instead of using the API key. The token lives in page memory, is sent as a bearer token, and stays on the same tab (refreshes go through the service worker). Limits, Turnstile and cloud setup are in [AWS web sessions](/deploy/aws/web-sessions).
 
 ## Running locally
 

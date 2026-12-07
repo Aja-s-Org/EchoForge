@@ -9,7 +9,7 @@ All paths are relative to `/api`, for example `https://<host>/api/voice/clone`.
 | [Clone a voice](./clone-a-voice)     | The upload, queue, poll and download steps, with code               |
 | [Web sessions](./web-sessions)       | How a browser tab gets a short-lived token instead of an API key    |
 | [Endpoints](./reference)             | Every public route, its request and its responses                   |
-| [Admin and internal routes](./admin) | Monitoring and the routes the shelved Google Cloud deployment calls |
+| [Admin routes](./admin) | Monitoring routes for operators |
 | [Configuration](./configuration)     | Environment variables the API reads                                 |
 
 ## Authentication

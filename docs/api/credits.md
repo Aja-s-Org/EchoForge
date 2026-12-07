@@ -87,7 +87,7 @@ X-Account-Token: <Cognito ID token>
 | ------ | ------------------------------------------------------------------------------------ |
 | `200`  | The balance, or `{ "scope": "service", "unlimited": true }` when credits are off     |
 | `401`  | No valid credential, or an invalid `X-Account-Token` (`code: "AccountTokenInvalid"`) |
-| `501`  | Credits are on, but this deployment can't keep them (GCP)                            |
+| `501`  | Credits are on, but this deployment can't keep them                               |
 
 ## Listen-only results {#listen-only}
 
@@ -135,7 +135,7 @@ The minutes and reservations move first, in one transaction. The clones are then
 | `400`  | Missing `webSessionToken`                                                             |
 | `401`  | No valid ID token, or a web token that is invalid, too old, or from a revoked session |
 | `409`  | Another account already claimed this session                                          |
-| `501`  | Credits are off, or this deployment can't keep them (GCP)                             |
+| `501`  | Credits are off, or this deployment can't keep them                                  |
 
 ## How it is stored
 

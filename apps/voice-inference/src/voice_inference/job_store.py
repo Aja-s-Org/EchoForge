@@ -1,9 +1,9 @@
-"""Voice job persistence shared by the API and the Cloud Run job.
+"""Voice job persistence shared by the API and the worker task.
 
 The claim rules mirror ``claimTransition`` in
 ``apps/backend-api/src/jobs/job-store.ts``: a job can be claimed from
 ``queued`` or from ``dispatched`` when nobody owns it yet, and only the winning
-execution may re-claim it. Claims and updates are transactional in Firestore.
+execution may re-claim it. Claims and updates are transactional.
 """
 
 from __future__ import annotations
@@ -49,20 +49,8 @@ def _parse_timestamp(value: str) -> datetime:
 
 
 def _clean(document: Mapping[str, Any]) -> JobDocument:
-    """Drop unset fields: Firestore documents follow the schema exactly."""
+    """Drop unset fields: stored documents follow the schema exactly."""
     return {key: value for key, value in document.items() if value is not None}
-
-
-def _transaction_snapshot(transaction: Any, ref: Any) -> Any:
-    """Read one document in a transaction across Firestore client versions.
-
-    google-cloud-firestore 2.21 returns a one-element generator from
-    ``Transaction.get(document_ref)``; older clients return the snapshot.
-    """
-    result = transaction.get(ref)
-    if hasattr(result, "__next__"):
-        return next(result, None)
-    return result
 
 
 def claim_transition(
@@ -301,160 +289,12 @@ class InMemoryJobStore:
         return self._modify(job_id, lambda job: part_heartbeat_transition(job, part))
 
 
-class FirestoreJobStore:
-    """Native Firestore implementation. One document per job in a collection."""
-
-    def __init__(
-        self,
-        collection_name: str = "voice-jobs",
-        *,
-        project: str | None = None,
-        client: Any = None,
-    ) -> None:
-        # Imported lazily: unit tests with fakes need no Google client library.
-        from google.cloud import firestore
-
-        self._firestore = firestore
-        self._db = client or firestore.Client(project=project)
-        self._collection_name = collection_name
-
-    def create(self, job: Mapping[str, Any]) -> JobDocument:
-        now = utc_now()
-        document = _clean(job)
-        document.setdefault("id", uuid4().hex)
-        document.setdefault("status", "queued")
-        document.setdefault("createdAt", iso_timestamp(now))
-        document.setdefault("updatedAt", iso_timestamp(now))
-        document.setdefault("expiresAt", iso_timestamp(now + timedelta(days=1)))
-        validate_job(document)
-        self._collection.document(str(document["id"])).set(self._serialize(document))
-        return document
-
-    def get(self, job_id: str) -> JobDocument | None:
-        snapshot = self._collection.document(job_id).get()
-        if not snapshot.exists:
-            return None
-        document = self._deserialize(snapshot.to_dict() or {}, job_id)
-        validate_job(document)
-        return document
-
-    def claim(self, job_id: str, owner_id: str) -> bool:
-        ref = self._collection.document(job_id)
-
-        @self._firestore.transactional
-        def claim_in_transaction(transaction: Any) -> bool:
-            snapshot = _transaction_snapshot(transaction, ref)
-            if snapshot is None or not snapshot.exists:
-                return False
-            current = self._deserialize(snapshot.to_dict() or {}, job_id)
-            patch = claim_transition(current, owner_id)
-            if patch is None:
-                return False
-            transaction.update(ref, self._serialize(patch))
-            return True
-
-        return claim_in_transaction(self._db.transaction())
-
-    def update(
-        self, job_id: str, patch: Mapping[str, Any], *, unless_terminal: bool = False
-    ) -> JobDocument | None:
-        ref = self._collection.document(job_id)
-
-        @self._firestore.transactional
-        def update_in_transaction(transaction: Any) -> JobDocument | None:
-            snapshot = _transaction_snapshot(transaction, ref)
-            if snapshot is None or not snapshot.exists:
-                return None
-            current = self._deserialize(snapshot.to_dict() or {}, job_id)
-            if unless_terminal and current.get("status") in TERMINAL_STATUSES:
-                return None
-            changes = dict(patch)
-            updated = {**current, **changes}
-            for key, value in changes.items():
-                if value is None:
-                    updated.pop(key, None)
-            updated["updatedAt"] = iso_timestamp()
-            validate_job(updated)
-
-            serialized = {
-                key: self._firestore.DELETE_FIELD if value is None else self._serialize({key: value})[key]
-                for key, value in changes.items()
-            }
-            serialized["updatedAt"] = self._serialize({"updatedAt": updated["updatedAt"]})["updatedAt"]
-            transaction.update(ref, serialized)
-            return updated
-
-        return update_in_transaction(self._db.transaction())
-
-    def _modify(self, job_id: str, decide: Any) -> Any:
-        """Atomically apply ``decide(current) -> (patch | None, result)``.
-
-        Only the fields in the patch are written, so this never overwrites
-        fields the API writes from events (``parts``, ``status`` on events).
-        """
-        ref = self._collection.document(job_id)
-
-        @self._firestore.transactional
-        def modify_in_transaction(transaction: Any) -> Any:
-            snapshot = _transaction_snapshot(transaction, ref)
-            if snapshot is None or not snapshot.exists:
-                return None
-            current = self._deserialize(snapshot.to_dict() or {}, job_id)
-            patch, result = decide(current)
-            if patch:
-                validate_job({**current, **patch})
-                transaction.update(ref, self._serialize(patch))
-            return result
-
-        return modify_in_transaction(self._db.transaction())
-
-    def claim_part(self, job_id: str, owner_id: str, part: int) -> bool:
-        def decide(job: JobDocument) -> tuple[JobDocument | None, bool]:
-            patch = claim_part_transition(job, owner_id, part)
-            return patch, patch is not None
-
-        return bool(self._modify(job_id, decide))
-
-    def record_part_output(self, job_id: str, part: int, output_file: str) -> bool:
-        return bool(
-            self._modify(job_id, lambda job: record_part_transition(job, part, output_file))
-        )
-
-    def record_part_heartbeat(self, job_id: str, part: int) -> JobDocument | None:
-        return self._modify(job_id, lambda job: part_heartbeat_transition(job, part))
-
-    @property
-    def _collection(self) -> Any:
-        return self._db.collection(self._collection_name)
-
-    def _serialize(self, document: Mapping[str, Any]) -> JobDocument:
-        result: JobDocument = {}
-        for key, value in document.items():
-            if key in TIMESTAMP_FIELDS and isinstance(value, str):
-                result[key] = _parse_timestamp(value)
-            else:
-                result[key] = value
-        return result
-
-    def _deserialize(self, data: Mapping[str, Any], job_id: str) -> JobDocument:
-        result: JobDocument = {}
-        for key, value in data.items():
-            if key in TIMESTAMP_FIELDS and isinstance(value, datetime):
-                result[key] = iso_timestamp(value)
-            else:
-                result[key] = value
-        result["id"] = job_id
-        return result
-
-
-
-
 class DynamoDBJobStore:
     """DynamoDB implementation of the shared worker job store.
 
     Claims and part ownership are conditional writes: the item is only mutated
     when the read snapshot still matches the owner/state rules. That keeps the
-    same "two workers, one winner" guarantee the in-memory and Firestore stores
+    same "two workers, one winner" guarantee the in-memory store
     provide. Internal bookkeeping fields are stripped before validation.
     """
 
@@ -1157,15 +997,9 @@ class DynamoDBJobStore:
 
 def create_job_store(env=None):
     env = os.environ if env is None else env
-    store_type = (env.get("JOB_STORE") or "firestore").lower()
-    collection = env.get("FIRESTORE_COLLECTION") or "voice-jobs"
+    store_type = (env.get("JOB_STORE") or "dynamodb").lower()
     if store_type == "memory":
         return InMemoryJobStore()
-    if store_type == "firestore":
-        return FirestoreJobStore(
-            collection,
-            project=env.get("GOOGLE_CLOUD_PROJECT") or env.get("GCLOUD_PROJECT"),
-        )
     if store_type == "dynamodb":
         return DynamoDBJobStore(
             table_name=env.get("DYNAMODB_TABLE") or "echoforge-voice-jobs",

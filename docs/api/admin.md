@@ -117,19 +117,3 @@ A clone a user started with the [voice-consent attestation](./clone-a-voice#voic
   "ipHash": "5d41402abc4b2a76…"
 }
 ```
-
-## Internal routes
-
-These routes belong to the shelved Google Cloud deployment. On AWS the API Lambda consumes the SQS queues and the EventBridge sweep directly, so no internal HTTP route is involved.
-
-The `/internal/*` routes are called by Google Cloud itself, not by clients. Each request must carry a Google-signed OIDC token whose audience is that exact route URL and whose identity is one of `INTERNAL_SERVICE_ACCOUNTS` (by default the Pub/Sub push and Cloud Scheduler service accounts). Anything else gets `401`.
-
-| Route                                                        | Called by                                        | Does                                                                                                                                                     |
-| ------------------------------------------------------------ | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| <span class="method post">POST</span> `/internal/clone-jobs` | Pub/Sub push from the `clone-jobs` topic         | Starts a Cloud Run job execution for the queued job. Returns `429` at the concurrency cap so Pub/Sub retries with backoff, and `503` if the launch fails |
-| <span class="method post">POST</span> `/internal/job-events` | Pub/Sub push from the ordered `job-events` topic | Applies a worker's progress, completion or failure to the job                                                                                            |
-| <span class="method post">POST</span> `/internal/sweep`      | Cloud Scheduler                                  | Fails jobs with expired leases or stale heartbeats and frees their slots                                                                                 |
-
-Pub/Sub wraps the JSON payload in base64 in `message.data`. A push with an invalid payload is answered `200` with `{ "accepted": false }`, so it isn't redelivered. Job events follow [`docs/job-event-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-event-schema.json).
-
-How these fit together is shown in [Architecture](/guide/architecture).

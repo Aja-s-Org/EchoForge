@@ -118,8 +118,8 @@ export class AccountDeletionService {
         cursor = page.nextCursor;
       } while (cursor);
     } catch (error) {
-      // Stores without the owner index (Firestore) never link jobs to an
-      // account, so there is nothing of the user's to delete there.
+      // Stores without the owner index never link jobs to an account, so
+      // there is nothing of the user's to delete there.
       if (error instanceof OwnerHistoryUnsupportedError) return [];
       throw error;
     }

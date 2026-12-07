@@ -22,24 +22,14 @@
       "executor": "nx:run-commands",
       "dependsOn": ["build"],
       "options": {
-        "command": "echo 'Please specify a cloud configuration: -c gcp. AWS images are built by the release workflow (#80).'"
-      },
-      "configurations": {
-        "gcp": {
-          "command": "docker build --platform linux/amd64 -t us-central1-docker.pkg.dev/echoforge-494507/echoforge-repo/backend-api:latest -f apps/backend-api/Dockerfile ."
-        }
+        "command": "echo 'AWS images are built by the release workflow (#80).'"
       }
     },
     "docker-push": {
       "executor": "nx:run-commands",
       "dependsOn": ["docker-build"],
       "options": {
-        "command": "echo 'Please specify a cloud configuration: -c gcp. AWS images are pushed by the release workflow (#80).'"
-      },
-      "configurations": {
-        "gcp": {
-          "command": "docker push us-central1-docker.pkg.dev/echoforge-494507/echoforge-repo/backend-api:latest"
-        }
+        "command": "echo 'AWS images are pushed by the release workflow (#80).'"
       }
     },
     "serve": {
@@ -60,26 +50,14 @@
     "deploy": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "echo 'Please specify a cloud configuration: -c gcp. AWS deploys run in the release workflow (#80).'"
-      },
-      "configurations": {
-        "gcp": {
-          "command": "gcloud builds submit --region us-central1 --config cloudbuild.yaml --service-account projects/echoforge-494507/serviceAccounts/echoforge-deploy-sa@echoforge-494507.iam.gserviceaccount.com --substitutions _IMAGE_TAG={args.tag} ."
-        }
+        "command": "echo 'AWS deploys run in the release workflow (#80).'"
       }
     },
     "destroy": {
       "executor": "nx:run-commands",
       "options": {
+        "cwd": "infrastructure/aws",
         "command": "terraform destroy"
-      },
-      "configurations": {
-        "gcp": {
-          "cwd": "infrastructure/gcp"
-        },
-        "aws": {
-          "cwd": "infrastructure/aws"
-        }
       }
     },
     "test": {

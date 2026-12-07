@@ -1,8 +1,6 @@
 # syntax=docker/dockerfile:1
-# CUDA image for ECS GPU tasks (#73) and the shelved Vertex AI endpoint (#52).
-# It keeps the Vertex server as the default command; the ECS GPU task
-# definition overrides it with `python -m voice_inference.worker` to run a
-# local clone. Build it from the repository root after
+# CUDA image for ECS GPU tasks (#73). It runs a local clone with
+# `python -m voice_inference.worker`. Build it from the repository root after
 # `nx run voice-inference:build-chatterbox`.
 
 FROM docker.io/python:3.12-slim-bookworm
@@ -59,6 +57,4 @@ ENV PYTHONPATH=/app/src \
   VOICE_DEVICE=cuda
 USER app
 
-# Vertex AI sets AIP_HTTP_PORT, AIP_HEALTH_ROUTE and AIP_PREDICT_ROUTE.
-EXPOSE 8080
-CMD ["python", "-m", "voice_inference.vertex_server"]
+CMD ["python", "-m", "voice_inference.worker"]

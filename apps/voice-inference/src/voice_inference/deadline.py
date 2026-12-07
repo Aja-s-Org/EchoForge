@@ -1,6 +1,6 @@
-"""Stop a job just before Cloud Run's task timeout kills it.
+"""Stop a job just before ECS's task timeout kills it.
 
-Cloud Run kills the container at the task timeout without a signal the worker
+ECS stops the container at the task timeout without a signal the worker
 can act on, so no terminal event is published and the sweep only notices
 about three minutes later. Terraform passes ``VOICE_JOB_DEADLINE_SECONDS``, a
 few minutes under the timeout; when it passes, the worker reports a timeout

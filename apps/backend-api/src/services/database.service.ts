@@ -95,7 +95,7 @@ export class DatabaseService {
 
   /**
    * Count one use of an account allowance (#116). Stores without allowance
-   * counters (Firestore) allow everything.
+   * counters allow everything.
    */
   async takeAccountAllowance(
     input: AccountAllowanceInput

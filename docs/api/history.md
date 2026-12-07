@@ -1,6 +1,6 @@
 # Clone history
 
-A logged-in user can see the clones they started in the last 30 days, newest first, and delete them. History is AWS only, like [accounts](./accounts): on the shelved GCP deployment the routes return `501`.
+A logged-in user can see the clones they started in the last 30 days, newest first, and delete them. History needs the DynamoDB job store, like [accounts](./accounts).
 
 ## Which clones are in it
 
@@ -84,7 +84,7 @@ A page can hold fewer than `limit` entries and still have a `nextCursor`; keep g
 | `200` | A page of the caller's clones |
 | `400` | Bad `limit`, or a cursor that is malformed or belongs to another account |
 | `401` | No valid ID token |
-| `501` | This deployment has no history (GCP) |
+| `501` | This deployment has no history |
 
 ## DELETE /voice/history/:jobId {#delete-voice-history-jobid}
 
