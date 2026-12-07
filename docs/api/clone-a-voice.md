@@ -147,7 +147,7 @@ Before queuing, the API checks the text and the stored object:
 | Stored content type not allowed                                                                    | `422`  |
 | With a web token, a sample uploaded by another session                                             | `404`  |
 
-When `VOICE_JOB_DEADLINE_SECONDS` is set, as on the shelved Google Cloud deployment, the text limit comes from the measured generation rate and that deadline. It is lower without a `sampleTranscript`: that allowance was measured for the Whisper transcription F5-TTS needed, and is carried over unchanged (#121). Local runs have no deadline, and AWS Terraform doesn't set one, so only the 5000-character limit applies there.
+When `VOICE_JOB_DEADLINE_SECONDS` is set, as on the shelved Google Cloud deployment, the text limit comes from the measured generation rate and that deadline. Whether a `sampleTranscript` is sent makes no difference since #121. Local runs have no deadline, and AWS Terraform doesn't set one, so only the 5000-character limit applies there.
 
 Response, `202 Accepted`:
 

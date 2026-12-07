@@ -211,8 +211,7 @@ export class VoiceService {
     // Long texts are split across parallel CPU tasks, or go to the GPU when it
     // is switched on (#52). Reject texts the chosen route cannot finish before
     // the deadline instead of queuing them to fail hours later (#35).
-    const hasSampleTranscript = Boolean(request.sampleTranscript?.trim());
-    const coldRoute = routeClone(request.transcription.length, hasSampleTranscript);
+    const coldRoute = routeClone(request.transcription.length);
     let route = coldRoute;
     let warmGpu = false;
     // Length-routed GPU jobs need no capacity probe; checking ECS is only useful
@@ -229,18 +228,13 @@ export class VoiceService {
       }
     }
     if (warmGpu) {
-      route = routeClone(
-        request.transcription.length,
-        hasSampleTranscript,
-        process.env,
-        true,
-      );
+      route = routeClone(request.transcription.length, process.env, true);
     }
     if (route.maxChars !== undefined && request.transcription.length > route.maxChars) {
       throw new BadRequestException(
         `transcription is ${request.transcription.length} characters; the most this ` +
           `deployment can clone within its ${route.model.deadlineSeconds} s job time limit is ` +
-          `${route.maxChars} characters${hasSampleTranscript ? '' : ' without a sampleTranscript'}`,
+          `${route.maxChars} characters`,
       );
     }
 
@@ -272,7 +266,7 @@ export class VoiceService {
 
     const cpuFallbackCandidate =
       route.backend === 'gpu'
-        ? routeClone(request.transcription.length, hasSampleTranscript, {
+        ? routeClone(request.transcription.length, {
             ...process.env,
             VOICE_GPU_THRESHOLD_SECONDS: '',
           })

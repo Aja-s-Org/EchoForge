@@ -11,14 +11,13 @@ import {
   splitPartCount,
 } from './clone-estimate';
 
-const model = { startupSeconds: 100, secondsPerChar: 2, transcribeSeconds: 40, deadlineSeconds: 10_000 };
+const model = { startupSeconds: 100, secondsPerChar: 2, deadlineSeconds: 10_000 };
 
 describe('clone time model', () => {
   it('uses the measured defaults without env and has no deadline locally', () => {
     expect(getCloneTimeModel({})).toEqual({
       startupSeconds: DEFAULT_CLONE_STARTUP_SECONDS,
       secondsPerChar: DEFAULT_CLONE_SECONDS_PER_CHAR,
-      transcribeSeconds: 40,
     });
   });
 
@@ -33,22 +32,23 @@ describe('clone time model', () => {
     ).toEqual({
       startupSeconds: 90,
       secondsPerChar: 1.5,
-      transcribeSeconds: 40,
       deadlineSeconds: 10500,
     });
     expect(getCloneTimeModel({ VOICE_JOB_DEADLINE_SECONDS: '0' }).deadlineSeconds).toBeUndefined();
   });
 
-  it('estimates from the text length, adding Whisper only without a transcript', () => {
-    expect(estimateCloneSeconds(250, true, model)).toBe(600);
-    expect(estimateCloneSeconds(250, false, model)).toBe(640);
+  it('estimates from the text length alone (#121: no Whisper allowance)', () => {
+    expect(estimateCloneSeconds(250, model)).toBe(600);
+    // The old transcribe settings are no longer read.
+    expect(
+      getCloneTimeModel({ VOICE_CLONE_TRANSCRIBE_SECONDS: '40', VOICE_CLONE_STARTUP_SECONDS: '100' }),
+    ).not.toHaveProperty('transcribeSeconds');
   });
 
   it('limits text to what fits in the deadline with a safety margin', () => {
     const limit = (10_000 * CLONE_DEADLINE_SAFETY - 100) / 2;
-    expect(maxCloneChars(true, model)).toBe(Math.floor(limit));
-    expect(maxCloneChars(false, model)).toBe(Math.floor(limit - 20));
-    expect(maxCloneChars(true, { ...model, deadlineSeconds: undefined })).toBeUndefined();
+    expect(maxCloneChars(model)).toBe(Math.floor(limit));
+    expect(maxCloneChars({ ...model, deadlineSeconds: undefined })).toBeUndefined();
   });
 });
 
@@ -69,7 +69,7 @@ describe('GPU routing (#52)', () => {
 
   it('is off without a threshold: everything runs on CPU with the CPU limit', () => {
     expect(getGpuTimeModel(env)).toBeUndefined();
-    const route = routeClone(4000, true, env);
+    const route = routeClone(4000, env);
     expect(route.backend).toBe('cpu');
     expect(route.estimatedSeconds).toBe(210 + 4000 * 1.9);
     expect(route.maxChars).toBe(4863);
@@ -77,13 +77,13 @@ describe('GPU routing (#52)', () => {
 
   it('keeps texts at or under the threshold on CPU', () => {
     // 210 + 836 * 1.9 = 1798.4 s, under 1800 s.
-    const route = routeClone(836, true, gpuEnv);
+    const route = routeClone(836, gpuEnv);
     expect(route.backend).toBe('cpu');
     expect(route.estimatedSeconds).toBe(1799);
   });
 
   it('sends longer texts to the GPU with the GPU estimate and limit', () => {
-    const route = routeClone(5000, true, gpuEnv);
+    const route = routeClone(5000, gpuEnv);
     expect(route.backend).toBe('gpu');
     expect(route.estimatedSeconds).toBe(400 + 5000 * 0.05);
     // The 5000-character schema maximum fits the GPU model easily.
@@ -91,10 +91,15 @@ describe('GPU routing (#52)', () => {
     expect(route.model.deadlineSeconds).toBe(10500);
   });
 
-  it('counts Whisper against the CPU threshold when there is no sampleTranscript', () => {
-    // 210 + 40 + 820 * 1.9 = 1808 s without a transcript, 1768 s with one.
-    expect(routeClone(820, false, gpuEnv).backend).toBe('gpu');
-    expect(routeClone(820, true, gpuEnv).backend).toBe('cpu');
+  it('adds nothing for transcription, even with the old transcribe settings (#121)', () => {
+    // 210 + 820 * 1.9 = 1768 s, under the 1800 s threshold.
+    const withOldSettings = {
+      ...gpuEnv,
+      VOICE_CLONE_TRANSCRIBE_SECONDS: '40',
+      VOICE_GPU_TRANSCRIBE_SECONDS: '10',
+    };
+    expect(routeClone(820, withOldSettings)).toMatchObject({ backend: 'cpu', estimatedSeconds: 1768 });
+    expect(routeClone(5000, withOldSettings).estimatedSeconds).toBe(400 + 5000 * 0.05);
   });
 });
 
@@ -107,14 +112,14 @@ describe('CPU split routing (#52)', () => {
 
   it('keeps texts under the split threshold in one task', () => {
     // 210 + 800 * 1.9 = 1730 s, under the 1800 s default threshold.
-    const route = routeClone(800, true, env);
+    const route = routeClone(800, env);
     expect(route).toMatchObject({ backend: 'cpu', parts: 1, estimatedSeconds: 1730 });
   });
 
   it('splits longer texts into enough parts to stay near the target', () => {
     // 1710 s of generation: two parts of about 20 minutes or less.
-    expect(routeClone(900, true, env).parts).toBe(2);
-    const route = routeClone(5000, true, env);
+    expect(routeClone(900, env).parts).toBe(2);
+    const route = routeClone(5000, env);
     expect(route.backend).toBe('cpu');
     expect(route.parts).toBe(4);
     // 210 + 1250 * 1.15 * 1.9 + 30 = 2971.25 s: the longest part plus joining.
@@ -125,26 +130,26 @@ describe('CPU split routing (#52)', () => {
 
   it('splits a text over the single-task limit even under the threshold', () => {
     const lenient = { ...env, VOICE_SPLIT_THRESHOLD_SECONDS: '100000' };
-    expect(routeClone(1500, true, lenient).parts).toBe(1);
+    expect(routeClone(1500, lenient).parts).toBe(1);
     // The single-task limit is floor((3240 - 210) / 1.9) = 1594 characters;
     // 3800 s of generation at a 1200 s target is four parts.
-    expect(routeClone(2000, true, lenient).parts).toBe(4);
+    expect(routeClone(2000, lenient).parts).toBe(4);
   });
 
   it('is off with VOICE_SPLIT_MAX_PARTS=1 and capped by it otherwise', () => {
-    expect(routeClone(5000, true, { ...env, VOICE_SPLIT_MAX_PARTS: '1' })).toMatchObject({
+    expect(routeClone(5000, { ...env, VOICE_SPLIT_MAX_PARTS: '1' })).toMatchObject({
       parts: 1,
       maxChars: 1594,
     });
-    expect(routeClone(5000, true, { ...env, VOICE_SPLIT_MAX_PARTS: '3' }).parts).toBe(3);
-    const model = { startupSeconds: 0, secondsPerChar: 1, transcribeSeconds: 0 };
+    expect(routeClone(5000, { ...env, VOICE_SPLIT_MAX_PARTS: '3' }).parts).toBe(3);
+    const model = { startupSeconds: 0, secondsPerChar: 1 };
     const split = { thresholdSeconds: 0, targetSeconds: 100, maxParts: 16, assembleSeconds: 0 };
     expect(splitPartCount(50, model, split)).toBe(2);
     expect(splitPartCount(10_000, model, split)).toBe(16);
   });
 
   it('prefers the GPU when it is switched on', () => {
-    const route = routeClone(5000, true, { ...env, VOICE_GPU_THRESHOLD_SECONDS: '1800' });
+    const route = routeClone(5000, { ...env, VOICE_GPU_THRESHOLD_SECONDS: '1800' });
     expect(route).toMatchObject({ backend: 'gpu', parts: 1 });
   });
 });

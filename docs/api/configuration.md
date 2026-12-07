@@ -107,13 +107,13 @@ See [Clone-finished emails](/api/accounts#clone-finished-emails) (#120). A signe
 
 ## Time estimates and splitting
 
-The defaults are the measured CPU rates from [Performance](/performance/). They were measured with F5-TTS and are carried over unchanged to Chatterbox (#121); they will be measured again only if Chatterbox clones turn out slower. The `*_TRANSCRIBE_SECONDS` allowances were for Whisper, which Chatterbox doesn't need, so they now only make the estimate for a clone without a `sampleTranscript` a little more generous.
+The defaults are the measured CPU rates from [Performance](/performance/). They were measured with F5-TTS and are carried over unchanged to Chatterbox (#121); they will be measured again only if Chatterbox clones turn out slower. The `VOICE_CLONE_TRANSCRIBE_SECONDS` and `VOICE_GPU_TRANSCRIBE_SECONDS` allowances were for Whisper, which Chatterbox doesn't need, so since #121 the API no longer reads them, even if Terraform still sets them.
 
 | Variable                            | Default | Notes                                                                                                                                         |
 | ----------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `VOICE_CLONE_STARTUP_SECONDS`       | `210`   | Fixed cost to start a clone. AWS Terraform sets `110` (Graviton, #112)                                                                        |
 | `VOICE_CLONE_SECONDS_PER_CHAR`      | `1.9`   | Generation time per character. AWS Terraform sets `2.5`                                                                                       |
-| `VOICE_CLONE_TRANSCRIBE_SECONDS`    | `40`    | Added when there's no `sampleTranscript`                                                                                                      |
+| `VOICE_CLONE_TRANSCRIBE_SECONDS`  | none    | Ignored since #121 (was the Whisper allowance)                                                                                                  |
 | `VOICE_SPLIT_THRESHOLD_SECONDS`     | `1800`  | Clones expected to take longer are split                                                                                                      |
 | `VOICE_SPLIT_TARGET_SECONDS`        | `1200`  | Aim for parts of about this long                                                                                                              |
 | `VOICE_SPLIT_MAX_PARTS`             | `4`     | `1` turns splitting off                                                                                                                       |
@@ -121,7 +121,7 @@ The defaults are the measured CPU rates from [Performance](/performance/). They 
 | `VOICE_GPU_THRESHOLD_SECONDS`       | none    | Clones expected to take longer go to the GPU. Unset means no GPU routing. AWS Terraform default is `4500` when GPU is enabled.                |
 | `VOICE_GPU_STARTUP_SECONDS`         | `600`   | GPU cold-start estimate used for routing/ETA.                                                                                                 |
 | `VOICE_GPU_SECONDS_PER_CHAR`        | `0.05`  | GPU generation estimate per character.                                                                                                        |
-| `VOICE_GPU_TRANSCRIBE_SECONDS`      | `10`    | Added when there's no `sampleTranscript` on the GPU path.                                                                                     |
+| `VOICE_GPU_TRANSCRIBE_SECONDS`    | none    | Ignored since #121 (was the Whisper allowance on the GPU)                                                                                       |
 | `VOICE_GPU_MAX_CONCURRENT`          | `1`     | GPU clones running at once.                                                                                                                   |
 | `VOICE_GPU_SCALEUP_TIMEOUT_SECONDS` | unset   | Required for AWS GPU when enabled; set from a cold-start benchmark before enabling GPU. Pending/unclaimed tasks fall back after this timeout. |
 
