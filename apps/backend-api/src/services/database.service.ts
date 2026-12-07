@@ -315,14 +315,17 @@ export class DatabaseService {
     return metrics.slice(0, limit);
   }
 
-  async getPerformanceStats(fromDate?: Date): Promise<{
-    totalJobs: number;
-    completedJobs: number;
-    failedJobs: number;
-    averageProcessingTimeMs: number;
-    successRate: number;
-    recentOperations: VoiceCloningOperationMetrics[];
-  }> {
+  /**
+   * Job counts and processing time since `fromDate` (default: the last 24
+   * hours). The top-level figures are clones only; enhancement jobs (#162)
+   * take far less time per job, so they are reported apart in `enhancements`.
+   */
+  async getPerformanceStats(fromDate?: Date): Promise<
+    JobKindStats & {
+      enhancements: JobKindStats;
+      recentOperations: VoiceCloningOperationMetrics[];
+    }
+  > {
     const jobs = await this.listJobs();
     const now = new Date();
     const cutoffDate =
@@ -333,35 +336,35 @@ export class DatabaseService {
       (m) => m.timestamp >= cutoffDate
     );
 
-    const completedJobs = recentJobs.filter(
-      (job) => job.status === 'completed'
-    ).length;
-    const failedJobs = recentJobs.filter(
-      (job) => job.status === 'failed'
-    ).length;
-
-    const completedJobMetrics = recentJobs
-      .filter(
-        (job) => job.status === 'completed' && job.startedAt && job.completedAt
-      )
-      .map((job) => job.completedAt!.getTime() - job.startedAt!.getTime());
-
-    const averageProcessingTimeMs =
-      completedJobMetrics.length > 0
-        ? completedJobMetrics.reduce((sum, time) => sum + time, 0) /
-          completedJobMetrics.length
-        : 0;
-
-    const successRate =
-      recentJobs.length > 0 ? (completedJobs / recentJobs.length) * 100 : 100;
-
     return {
-      totalJobs: recentJobs.length,
-      completedJobs,
-      failedJobs,
-      averageProcessingTimeMs,
-      successRate,
+      ...jobKindStats(recentJobs.filter((job) => job.kind !== 'enhance')),
+      enhancements: jobKindStats(recentJobs.filter((job) => job.kind === 'enhance')),
       recentOperations: recentMetrics.slice(-10), // Last 10 operations
     };
   }
+}
+
+/** Counts and average processing time for one kind of job. */
+export interface JobKindStats {
+  totalJobs: number;
+  completedJobs: number;
+  failedJobs: number;
+  averageProcessingTimeMs: number;
+  successRate: number;
+}
+
+function jobKindStats(jobs: DatabaseVoiceCloningJob[]): JobKindStats {
+  const completedJobs = jobs.filter((job) => job.status === 'completed').length;
+  const failedJobs = jobs.filter((job) => job.status === 'failed').length;
+  const times = jobs
+    .filter((job) => job.status === 'completed' && job.startedAt && job.completedAt)
+    .map((job) => job.completedAt!.getTime() - job.startedAt!.getTime());
+  return {
+    totalJobs: jobs.length,
+    completedJobs,
+    failedJobs,
+    averageProcessingTimeMs:
+      times.length > 0 ? times.reduce((sum, time) => sum + time, 0) / times.length : 0,
+    successRate: jobs.length > 0 ? (completedJobs / jobs.length) * 100 : 100,
+  };
 }

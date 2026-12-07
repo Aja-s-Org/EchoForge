@@ -58,6 +58,13 @@
         "outputFormat": {
           "type": "string",
           "enum": ["wav"]
+        },
+        "fileName": {
+          "description": "The uploaded recording's file name as sanitised into its upload key, shown in history and job lists. Missing on older jobs.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[A-Za-z0-9._ -]+$"
         }
       }
     },

@@ -126,6 +126,29 @@ export interface VoiceJobEnhancement {
   /** Sample rate of the result. */
   sampleRate: number;
   outputFormat: 'wav';
+  /**
+   * The uploaded recording's file name, as sanitised into its upload key,
+   * for history and job lists. Missing on jobs from before it was kept.
+   */
+  fileName?: string;
+}
+
+/** Longest `VoiceJobEnhancement.fileName` kept (docs/job-schema.json). */
+export const ENHANCEMENT_FILE_NAME_MAX_LENGTH = 100;
+
+/**
+ * The original file name inside an upload key (`uploads/[<sid>/]<ms>-<name>`),
+ * cleaned to the characters upload keys use, or undefined if none is left.
+ */
+export function enhancementFileName(uploadKey: string): string | undefined {
+  const base = uploadKey.split('/').pop() ?? '';
+  const name = base
+    .replace(/^\d+-/, '')
+    .replace(/[^a-zA-Z0-9._ -]/g, '-')
+    .replace(/^[ .-]+|[ .-]+$/g, '')
+    .slice(0, ENHANCEMENT_FILE_NAME_MAX_LENGTH)
+    .trim();
+  return name ? name : undefined;
 }
 
 /** One record in the voice-jobs store. */

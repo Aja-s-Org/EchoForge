@@ -45,6 +45,7 @@ import { MetricsService } from './metrics.service';
 import { JobQueueService } from '../jobs/job-queue.service';
 import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from '../jobs/job-launcher';
 import {
+  enhancementFileName,
   NewVoiceJob,
   VoiceJob,
   VoiceJobCredits,
@@ -105,10 +106,18 @@ export interface JobStatusResponse {
   /** `enhance` for an enhancement job (#162); missing means a clone. */
   kind?: VoiceJobKind;
   /** An enhancement job's settings (#162). */
-  enhancement?: { mode: EnhanceMode; durationSeconds: number; sampleRate: number };
+  enhancement?: {
+    mode: EnhanceMode;
+    durationSeconds: number;
+    sampleRate: number;
+    /** The recording's file name, when the job kept it. */
+    fileName?: string;
+  };
   /**
    * An enhancement job's original recording, for the before/after player
-   * (#162): a short-lived listen-only link, while the upload is kept.
+   * (#162): a short-lived listen-only link, while the upload is kept. It
+   * expires after a few minutes; GET /voice/results/:jobId/original/playback
+   * signs a fresh one.
    */
   originalPlaybackUrl?: string;
   status: VoiceJobStatus;
@@ -383,6 +392,7 @@ export class VoiceService {
 
     await this.checkUploadedAudio(request.audioFile, 'Recording');
 
+    const fileName = enhancementFileName(request.audioFile);
     const newJob: NewVoiceJob = {
       kind: 'enhance',
       voiceSampleFile: request.audioFile,
@@ -392,6 +402,7 @@ export class VoiceService {
         creditRate: estimate.creditRate,
         sampleRate: request.sampleRate,
         outputFormat: request.outputFormat,
+        ...(fileName ? { fileName } : {}),
       },
       status: 'queued',
       estimatedTime: estimate.estimatedSeconds,
@@ -617,6 +628,7 @@ export class VoiceService {
               mode: job.enhancement.mode,
               durationSeconds: job.enhancement.durationSeconds,
               sampleRate: job.enhancement.sampleRate,
+              ...(job.enhancement.fileName ? { fileName: job.enhancement.fileName } : {}),
             },
           }
         : {}),
@@ -635,7 +647,7 @@ export class VoiceService {
       ...(detailed
         ? { error: job.error }
         : job.status === 'failed'
-          ? { error: userFacingJobError(job.error) }
+          ? { error: userFacingJobError(job.error, job.kind) }
           : {}),
       createdAt: job.createdAt,
       startedAt: job.startedAt,
@@ -690,6 +702,38 @@ export class VoiceService {
         }`,
       );
       throw new ServiceUnavailableException('Result playback is temporarily unavailable');
+    }
+  }
+
+  /**
+   * A fresh listen-only link to an enhancement job's original recording, for
+   * the before/after player (#162). Same rule as the result's playback link:
+   * a web session reads only its own jobs. The upload is kept for a day.
+   */
+  async getOriginalPlayback(
+    jobId: string,
+    webSessionId?: string,
+  ): Promise<ResultPlaybackLink> {
+    const job = await this.databaseService.getJob(jobId);
+    if (
+      !job ||
+      (webSessionId && job.webSessionId !== webSessionId) ||
+      job.kind !== 'enhance'
+    ) {
+      throw new NotFoundException(`Job not found: ${jobId}`);
+    }
+    if (Date.now() - job.createdAt.getTime() >= RESULT_AUDIO_TTL_MS) {
+      throw new GoneException('The original recording for this job has expired');
+    }
+    try {
+      return await this.storageService.getPlaybackUrl(job.voiceSampleFile);
+    } catch (error) {
+      this.logger.warn(
+        `Could not sign the original recording for job ${job.id}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw new ServiceUnavailableException('Playback is temporarily unavailable');
     }
   }
 

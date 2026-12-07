@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_PART_HEARTBEAT_TIMEOUT_MS,
+  FRIENDLY_ENHANCE_FAILURE_MESSAGE,
+  FRIENDLY_ENHANCE_TIMEOUT_MESSAGE,
   FRIENDLY_FAILURE_MESSAGE,
   FRIENDLY_TIMEOUT_MESSAGE,
+  RECORDING_TOO_LONG_MESSAGE,
   StuckJobLimits,
   activeSweepLimit,
   claimDeadline,
@@ -281,5 +284,25 @@ describe('userFacingJobError (#132)', () => {
     expect(userFacingJobError('TimeoutError: the voice job did not finish')).toBe(
       FRIENDLY_TIMEOUT_MESSAGE,
     );
+  });
+
+  it('words enhancement failures for a recording, not a clone (#162)', () => {
+    expect(userFacingJobError('RuntimeError: boom', 'enhance')).toBe(
+      FRIENDLY_ENHANCE_FAILURE_MESSAGE,
+    );
+    expect(userFacingJobError('TimeoutError: the voice job did not finish', 'enhance')).toBe(
+      FRIENDLY_ENHANCE_TIMEOUT_MESSAGE,
+    );
+    expect(FRIENDLY_ENHANCE_TIMEOUT_MESSAGE).not.toMatch(/clone|script/i);
+  });
+
+  it('tells a web user a too-long recording needs converting, not retrying (#162)', () => {
+    expect(
+      userFacingJobError(
+        'RecordingTooLongError: The recording is 400.0 s long, more than the 106.0 s this job allows',
+        'enhance',
+      ),
+    ).toBe(RECORDING_TOO_LONG_MESSAGE);
+    expect(RECORDING_TOO_LONG_MESSAGE).toMatch(/WAV or MP3/);
   });
 });

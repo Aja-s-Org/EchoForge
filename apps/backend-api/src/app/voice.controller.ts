@@ -243,6 +243,35 @@ export class VoiceController {
     }
   }
 
+  /**
+   * Listen-only link to an enhancement job's original recording, for the
+   * before/after player (#162); the same access rule as the result's
+   * playback link above.
+   */
+  @Get('results/:jobId/original/playback')
+  @HttpCode(200)
+  @UseGuards(WebApiKeyGuard)
+  @UsePipes(new ZodValidationPipe(DownloadResultSchema))
+  async playOriginal(
+    @Param() params: DownloadResultDto,
+    @Req() req?: AuthenticatedRequest,
+  ): Promise<ResultPlaybackLink> {
+    try {
+      const sessionId = req?.user?.webSessionId;
+      return sessionId
+        ? await this.voiceService.getOriginalPlayback(params.jobId, sessionId)
+        : await this.voiceService.getOriginalPlayback(params.jobId);
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+      throw this.errorHandler.createHttpException(error, {
+        endpoint: 'playOriginal',
+        jobId: params.jobId,
+      });
+    }
+  }
+
   @Get('results/:jobId')
   @HttpCode(200)
   // Anonymous visitors are refused with 403 SignUpToDownload (#115).
