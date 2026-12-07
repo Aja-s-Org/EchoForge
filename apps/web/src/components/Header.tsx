@@ -126,10 +126,14 @@ function UserMenu({ session }: { session: AccountSession }) {
     event.preventDefault();
   };
 
-  // Focus leaving the button and menu (for example to the page) closes it.
+  // Focus moving to another control outside the button and menu closes it.
+  // A null relatedTarget is ignored: Safari and Firefox on macOS don't focus
+  // a clicked button, so clicking the name button blurs the item with no
+  // target, and closing here would let the click reopen the menu. Clicks
+  // outside are covered by the pointerdown listener instead.
   const onBlur = (event: FocusEvent<HTMLDivElement>) => {
     const next = event.relatedTarget as Node | null;
-    if (open && !wrapRef.current?.contains(next)) setOpen(false);
+    if (open && next && !wrapRef.current?.contains(next)) setOpen(false);
   };
 
   const logOut = async () => {
@@ -156,7 +160,12 @@ function UserMenu({ session }: { session: AccountSession }) {
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         title={session.user.email}
-        onClick={() => (open ? setOpen(false) : openMenu('first'))}
+        // Keep focus in the open menu on mousedown, so the click toggles it
+        // closed rather than a blur closing it first.
+        onMouseDown={(event) => {
+          if (open) event.preventDefault();
+        }}
+        onClick={() => (open ? closeToButton() : openMenu('first'))}
         onKeyDown={onButtonKeyDown}
       >
         <span className="account-name">{who}</span>
