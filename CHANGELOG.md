@@ -1,3 +1,27 @@
+## 0.1.0-alpha.31 (2026-12-07)
+
+### 🚀 Features
+
+- **web:** account menu with a capitalised name and a dropdown ([#141](https://github.com/Aja-s-Org/EchoForge/pull/141))
+
+### 🩹 Fixes
+
+- **deploy:** only add the release tag when it isn't already in ecr ([#143](https://github.com/Aja-s-Org/EchoForge/pull/143))
+- **deploy:** emit image tags without blank lines and fail on real ecr errors ([#143](https://github.com/Aja-s-Org/EchoForge/pull/143))
+- **web:** keep the account menu closed on a second click in safari ([#141](https://github.com/Aja-s-Org/EchoForge/pull/141))
+- **web:** focus log in after logging out and drop the unreachable leaving state ([#141](https://github.com/Aja-s-Org/EchoForge/pull/141))
+- **web:** ignore blank names, close the account menu on route changes, title the full name ([#141](https://github.com/Aja-s-Org/EchoForge/pull/141))
+
+### 🔥 Performance
+
+- **aws:** give the GPU worker its own image tag and keep inputs-* images ([#143](https://github.com/Aja-s-Org/EchoForge/pull/143))
+- **ci:** compute a content hash for each release image ([#143](https://github.com/Aja-s-Org/EchoForge/pull/143))
+- **ci:** skip rebuilding release images whose inputs haven't changed ([#143](https://github.com/Aja-s-Org/EchoForge/pull/143))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.30 (2026-12-06)
 
 ### 🚀 Features
