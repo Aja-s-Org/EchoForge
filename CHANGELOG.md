@@ -1,3 +1,27 @@
+## 0.1.0-alpha.38 (2026-12-08)
+
+### 🚀 Features
+
+- **api:** add voice enhancement jobs with per-second credits ([#162](https://github.com/Aja-s-Org/EchoForge/issues/162))
+- **credits:** price denoise enhancement at 0.25 credit seconds per second ([68dcc08](https://github.com/Aja-s-Org/EchoForge/commit/68dcc08))
+- **voice-inference:** denoise recordings with DeepFilterNet3 ([#162](https://github.com/Aja-s-Org/EchoForge/issues/162))
+- **web:** add an Enhance tab ([#162](https://github.com/Aja-s-Org/EchoForge/issues/162))
+
+### 🩹 Fixes
+
+- reword the too-long recording message ([8f04929](https://github.com/Aja-s-Org/EchoForge/commit/8f04929))
+- **api:** fresh original-recording links and enhancement-aware job wording ([9d12859](https://github.com/Aja-s-Org/EchoForge/commit/9d12859))
+- **api:** cap an enhancement's charge at its quote ([e35a9fc](https://github.com/Aja-s-Org/EchoForge/commit/e35a9fc))
+- **infra:** give the CPU worker VOICE_SAMPLE_MAX_BYTES ([5cad5d1](https://github.com/Aja-s-Org/EchoForge/commit/5cad5d1))
+- **scripts:** leave COPY --from and mounts from other stages out of image inputs ([f786d17](https://github.com/Aja-s-Org/EchoForge/commit/f786d17))
+- **voice-inference:** load DeepFilterNet without git and bound enhancement memory ([977dacc](https://github.com/Aja-s-Org/EchoForge/commit/977dacc))
+- **web:** fresh "before" links, upload limits and enhancement wording ([6b64e66](https://github.com/Aja-s-Org/EchoForge/commit/6b64e66))
+- **web:** read MP3 length from frame headers instead of decoding ([48fbd4e](https://github.com/Aja-s-Org/EchoForge/commit/48fbd4e))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.37 (2026-12-07)
 
 ### 🩹 Fixes
