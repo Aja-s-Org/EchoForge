@@ -19,9 +19,16 @@ export const DEFAULT_CLONE_SECONDS_PER_CHAR = 0.45;
  * defaults above already leave headroom for run-to-run variation.
  */
 export const CLONE_DEADLINE_SAFETY = 0.9;
-/** Conservative RTF and load overhead for denoising a short reference sample (#163). */
-export const SAMPLE_CLEANUP_STARTUP_SECONDS = 5;
-export const SAMPLE_CLEANUP_SECONDS_PER_SECOND = 0.1;
+/**
+ * What the optional sample cleanup (#163) adds to a CPU clone, measured on
+ * Graviton Fargate (#175, docs/performance/sample-cleanup.md): copying and
+ * loading DeepFilterNet3 took at most 2.5 s, plus a margin. The cold librosa
+ * import in a fresh task (14 to 18 s) is not counted: cleanup pays it first
+ * and Chatterbox's load and conditioning then skip it.
+ */
+export const SAMPLE_CLEANUP_STARTUP_SECONDS = 4;
+/** Denoising rate: 0.056 s per sample second on Graviton2, the slower host. */
+export const SAMPLE_CLEANUP_SECONDS_PER_SECOND = 0.06;
 
 /** Extra wall time for the optional denoise pass, over the first ten seconds. */
 export function estimateSampleCleanupSeconds(durationSeconds: number): number {
