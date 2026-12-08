@@ -118,7 +118,8 @@ describe('VoiceService', () => {
         creditRate: 0.25,
         creditSeconds: 3,
       });
-      expect(response.estimatedTime).toBe(estimateCloneSeconds(request.transcription.length) + 6);
+      // Cleaning the first ten seconds adds 5 s, as measured on AWS (#175).
+      expect(response.estimatedTime).toBe(estimateCloneSeconds(request.transcription.length) + 5);
       expect(launcher.hasWarmGpuCapacity).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();

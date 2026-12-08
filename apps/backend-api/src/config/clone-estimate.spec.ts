@@ -15,10 +15,13 @@ import {
 const model = { startupSeconds: 100, secondsPerChar: 2, deadlineSeconds: 10_000 };
 
 describe('clone time model', () => {
-  it('adds sample denoise time to the clone estimate (#163)', () => {
+  it('adds the measured sample denoise time to the clone estimate (#163, #175)', () => {
     expect(estimateSampleCleanupSeconds(0)).toBe(0);
-    expect(estimateSampleCleanupSeconds(8)).toBe(6);
-    expect(estimateSampleCleanupSeconds(30)).toBe(6);
+    // 4 s to copy and load DeepFilterNet3, then 0.06 s per sample second.
+    expect(estimateSampleCleanupSeconds(8)).toBe(5);
+    expect(estimateSampleCleanupSeconds(10)).toBe(5);
+    // Only the first ten seconds are cleaned.
+    expect(estimateSampleCleanupSeconds(30)).toBe(5);
     expect(
       routeClone(
         10,
@@ -26,7 +29,7 @@ describe('clone time model', () => {
         false,
         estimateSampleCleanupSeconds(8),
       ).estimatedSeconds,
-    ).toBe(111);
+    ).toBe(110);
   });
 
   it('uses the measured defaults without env and has no deadline locally', () => {
