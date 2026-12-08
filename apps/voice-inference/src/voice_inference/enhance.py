@@ -391,16 +391,29 @@ def clean_sample_file(
 
 def trim_and_normalize(audio: np.ndarray) -> np.ndarray:
     """Trim quiet edges and normalise RMS loudness to -20 dBFS, capped at -1 dBFS peak."""
-    import librosa
-
     audio = np.asarray(audio, dtype=np.float32).reshape(-1)
     if audio.size == 0:
         raise ValueError("The voice sample has no audio")
-    trimmed, _ = librosa.effects.trim(
-        audio, top_db=35, frame_length=2048, hop_length=512
+
+    frame_length, hop_length = 2048, 512
+    half_frame = frame_length // 2
+    padded = np.pad(audio, (half_frame, half_frame))
+    frames = np.lib.stride_tricks.sliding_window_view(padded, frame_length)[::hop_length]
+    rms_by_frame = np.sqrt(
+        np.mean(np.square(frames, dtype=np.float64), axis=1)
     )
-    if trimmed.size:
-        audio = trimmed.astype(np.float32, copy=False)
+    loudest = float(rms_by_frame.max())
+    if loudest > 0:
+        active = np.flatnonzero(rms_by_frame >= loudest * 10 ** (-35 / 20))
+        if active.size:
+            start = max(0, int(active[0] * hop_length - half_frame))
+            end = min(
+                audio.size,
+                int(active[-1] * hop_length - half_frame + frame_length),
+            )
+            if end > start:
+                audio = audio[start:end]
+
     peak = float(np.max(np.abs(audio)))
     rms = float(np.sqrt(np.mean(np.square(audio, dtype=np.float64))))
     if peak > 0 and rms > 0:

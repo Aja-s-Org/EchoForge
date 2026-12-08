@@ -92,7 +92,7 @@ Queues a clone from an uploaded sample. [Details](./clone-a-voice#_3-queue-the-c
 | `speed` | number | no | `0.5` to `2.0`; ignored since #121 |
 | `sampleTranscript` | string | no | Ignored since #121 |
 | `sampleCleanup` | string | no | `off` (default) or `denoise`; cleans the reference sample before conditioning (#163) |
-| `sampleDurationSeconds` | number | when cleanup is `denoise` | Client-measured duration; only the first ten seconds are processed |
+| `sampleDurationSeconds` | number | when cleanup is `denoise` | Client-measured duration used for the quote; the worker processes up to ten actual seconds from the file |
 | `voiceConsent` | object | web token, except admins | `{ "accepted": true, "version": "consent-v1" }`: the [voice-consent attestation](./clone-a-voice#voice-consent). API-key clients and admins are exempt; the key holder is responsible for consent |
 
 With a web token, an optional `X-Account-Token: <Cognito ID token>` header saves the clone to that account's [history](./history) and keeps its record for 30 days. API-key requests ignore the header.
@@ -199,7 +199,7 @@ Uploads a small sample and queues the clone in one `multipart/form-data` request
 | `speed` | no | `0.5` to `2.0`; ignored since #121 |
 | `sampleTranscript` | no | Ignored since #121 |
 | `sampleCleanup` | no | `off` (default) or `denoise` |
-| `sampleDurationSeconds` | when cleanup is `denoise` | Duration measured by the client; only the first ten seconds are cleaned |
+| `sampleDurationSeconds` | when cleanup is `denoise` | Client-measured duration used for the quote; the worker processes up to ten actual seconds |
 
 Returns the same `202` as `/voice/clone`. The API buffers the file in memory, which is why the limit is lower; use the presigned flow for anything larger.
 
