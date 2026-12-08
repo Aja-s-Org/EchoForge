@@ -9,7 +9,7 @@ import {
 } from './enhance-estimate';
 
 describe('enhancement estimates (#162)', () => {
-  it('uses the defaults: 75 s start-up, 0.1 s per second, an hour at most, 0.25 credits', () => {
+  it('uses the defaults: 90 s start-up, 0.075 s per second, an hour at most, 0.25 credits', () => {
     expect(DEFAULT_ENHANCE_DENOISE_CREDIT_RATE).toBe(0.25);
     const estimate = estimateEnhancement('denoise', 600, {});
     expect(estimate).toEqual({
@@ -48,9 +48,9 @@ describe('enhancement estimates (#162)', () => {
       VOICE_ENHANCE_MAX_PROCESSING_SECONDS: '-5',
     });
     expect(model).toEqual({
-      startupSeconds: 75,
-      secondsPerSecond: 0.1,
-      maxProcessingSeconds: 360,
+      startupSeconds: 90,
+      secondsPerSecond: 0.075,
+      maxProcessingSeconds: 270,
     });
     expect(estimateEnhancement('denoise', 10, { VOICE_ENHANCE_DENOISE_CREDIT_RATE: '' }).creditRate).toBe(
       DEFAULT_ENHANCE_DENOISE_CREDIT_RATE,
@@ -59,8 +59,8 @@ describe('enhancement estimates (#162)', () => {
 
   it('keeps the longest recording inside a worker deadline when one is set', () => {
     const model = getEnhanceTimeModel('denoise', { VOICE_JOB_DEADLINE_SECONDS: '300' });
-    // 300 s * 0.9 safety - 75 s start-up = 195 s of processing.
-    expect(maxEnhanceSeconds(model)).toBe(1950);
+    // 300 s * 0.9 safety - 90 s start-up = 180 s of processing, at 0.075 s per second.
+    expect(maxEnhanceSeconds(model)).toBe(2400);
   });
 
   it('charges whole credit seconds, at least one', () => {

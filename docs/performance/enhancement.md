@@ -1,57 +1,101 @@
 # Voice enhancement
 
-How fast DeepFilterNet3 cleans up a recording, how much memory it needs, and where the enhancement defaults come from (#162).
-
-::: warning Local measurements
-Everything on this page was measured on a laptop CPU, not on AWS. The defaults leave a wide margin for that. [#167](https://github.com/Aja-s-Org/EchoForge/issues/167) measures the Fargate Graviton task and the g4dn T4, and its numbers will replace these.
-:::
+How fast DeepFilterNet3 cleans up a recording on AWS, how much memory it needs, and where the enhancement defaults come from (#162, measured in #167).
 
 ## Setup
 
-- **Machine:** Intel Core Ultra 5 225H (14 cores), WSL 2, Python 3.12, PyTorch 2.6.0 (CPU build), `deepfilternet` 0.5.6 with DeepFilterLib 0.5.6 built from source, the pinned `DeepFilterNet3.zip` from `models.json`.
-- **Code:** `enhance_audio` in `apps/voice-inference/src/voice_inference/enhance.py`, exactly as the worker runs it: mono, resampled to 48 kHz, cut into chunks, denoised, joined with a crossfade. One recording at a time, a fresh process for each run.
-- **Recordings:** freely licensed and kept out of the repository. Speech is a LibriVox reading of _The Adventures of Sherlock Holmes_ (public domain, DC offset removed). Noise is public-domain ambience from Wikimedia Commons ("Restaurant ambience", "Shopping mall less crowded", "Group discussion 3"), mixed in at a fixed SNR.
-- **Measured:** wall time of `enhance_audio` (decoded audio in, result out; model load apart), its real-time factor (RTF, processing seconds per second of audio), the process's peak resident memory, and SI-SDR against the clean speech as a rough quality check.
+- **CPU task:** the deployed Fargate task (`echoforge-voice-inference`, release v0.1.0-alpha.39 image): Graviton (ARM64), 4 vCPU, 16 GiB, `TORCH_NUM_THREADS=4`, us-west-2. Fargate placed 10 of the 12 benchmark tasks on Graviton3 (Neoverse-V1) hosts and 2 on Graviton2 (Neoverse-N1); both are shown, because a job cannot choose.
+- **GPU task:** the deployed GPU task definition (`echoforge-voice-inference-gpu`) on a `g4dn.xlarge` (NVIDIA T4) from the cluster's GPU capacity provider, `TORCH_NUM_THREADS=2`. The GPU image does not include DeepFilterNet (enhancement is CPU only), so the benchmark task installed the pinned DeepFilterLib 0.5.6 and `deepfilternet` 0.5.6 wheels into that one container before measuring.
+- **Code:** one-off `aws ecs run-task` calls with a command override; the images, roles, network and task definitions were the deployed ones. Each task copied `deepfilternet/` from the models bucket with the worker's own `sync_models`, then ran every recording in a fresh process, as one job: `create_denoiser(...).load()`, download from S3, `enhance_file` with the worker's chunking (30 s chunks, 3 s warm-up, 0.5 s crossfade) and a 48 kHz result, `wav_bytes`, upload to S3.
+- **Recordings:** the same freely licensed recordings as the local run in #162, kept out of the repository. Speech is a LibriVox reading of _The Adventures of Sherlock Holmes_ (public domain); noise is public-domain ambience from Wikimedia Commons ("Restaurant ambience", "Shopping mall less crowded", "Group discussion 3"), mixed in at a fixed SNR. The 30-second, 2-minute and 10-minute recordings are 16-bit WAV; the 10-minute one is also an MP3, and the 45-, 60- and 120-minute ones are MP3 only (19 to 32 MB), since WAV that long is over the 50 MB upload limit. The 60- and 120-minute ones repeat the reading.
+- **Measured:** wall time of `enhance_file` (decode, resample, denoise, resample; model load apart), its real-time factor (RTF, processing seconds per second of audio), the process's peak resident memory (`VmHWM`), the time of every other step of a job, and SI-SDR against the clean speech for the WAV recordings as a quality check.
 
 ## Results
 
-Chunking is `chunk / warm-up`: seconds of new audio per chunk, and how much earlier each chunk after the first starts so the model settles. Every chunked run crossfades over 0.5 s.
+The first recording in each task ran in a fresh container, as every real job does; later ones ran in the same container, in new processes. The first model call in a fresh container takes 12 to 17 seconds longer than later ones, on the T4 as well (most likely the libraries being read from a cold disk), so first runs are shown apart. That extra time is part of the fixed cost below, not of the rate.
 
-| Recording                 | Threads | Chunking | Time   | RTF   | Peak memory | SI-SDR noisy → enhanced |
-| ------------------------- | ------: | -------- | -----: | ----: | ----------: | ----------------------: |
-| Restaurant, 30 s, 5 dB    |       4 | 30 / 3   |  1.9 s | 0.063 |      785 MB |        5.0 → 10.5 dB    |
-| Babble, 2 min, 0 dB       |       4 | none     |  2.4 s | 0.020 |    1,408 MB |        0.0 → 7.6 dB     |
-| Babble, 2 min, 0 dB       |       4 | 30 / 1   |  2.3 s | 0.019 |      760 MB |        0.0 → 7.6 dB     |
-| Babble, 2 min, 0 dB       |       4 | 30 / 3   |  2.0 s | 0.016 |      746 MB |        0.0 → 7.6 dB     |
-| Babble, 2 min, 0 dB       |       4 | 30 / 5   |  2.1 s | 0.018 |      753 MB |        0.0 → 7.6 dB     |
-| Babble, 2 min, 0 dB       |       4 | 60 / 3   |  2.4 s | 0.020 |      951 MB |        0.0 → 7.6 dB     |
-| Mall, 10 min, 10 dB       |       4 | none     | 13.9 s | 0.023 |    5,722 MB |       10.0 → 15.1 dB    |
-| Mall, 10 min, 10 dB       |       4 | 30 / 3   | 12.7 s | 0.021 |    1,206 MB |       10.0 → 15.1 dB    |
-| Mall, 10 min, 10 dB       |       1 | 30 / 3   | 20.4 s | 0.034 |    1,238 MB |       10.0 → 15.1 dB    |
-| Restaurant, 45 min, 5 dB  |       4 | 30 / 3   | 43.9 s | 0.016 |    2,371 MB |        5.0 → 11.3 dB    |
-| Restaurant, 45 min, 5 dB  |       2 | 30 / 3   | 54.6 s | 0.020 |    2,381 MB |        5.0 → 11.3 dB    |
-| Restaurant, 45 min, 5 dB  |       1 | 30 / 3   | 84.0 s | 0.031 |    2,362 MB |        5.0 → 11.3 dB    |
+**Fargate Graviton, 4 vCPU**
 
-Loading the model took 0.1 to 0.4 seconds, and the process held 238 MB once it was loaded. The 30-second recording's RTF includes PyTorch's first-call warm-up.
+| Recording           | Host      | Run        |          Time |         RTF |  Peak memory | SI-SDR noisy → enhanced |
+| ------------------- | --------- | ---------- | ------------: | ----------: | -----------: | ----------------------: |
+| Restaurant, 30 s    | Graviton3 | first (×2) |   15.0-16.5 s |   0.50-0.55 | 0.82-0.93 GB |           5.0 → 10.5 dB |
+| Restaurant, 30 s    | Graviton3 | later (×4) |     2.6-3.0 s |  0.086-0.10 | 0.81-0.84 GB |           5.0 → 10.5 dB |
+| Babble, 2 min       | Graviton3 | later (×2) |     4.9-5.0 s |       0.041 |      0.88 GB |            0.0 → 7.6 dB |
+| Mall, 10 min, MP3   | Graviton3 | first (×6) |   40.2-41.7 s | 0.067-0.069 | 1.32-1.35 GB |                       - |
+| Mall, 10 min, MP3   | Graviton3 | later (×2) |   26.9-27.5 s | 0.045-0.046 | 1.23-1.25 GB |                       - |
+| Mall, 10 min, WAV   | Graviton3 | later (×2) |        27.3 s |       0.045 | 1.20-1.22 GB |          10.0 → 15.0 dB |
+| Mall, 10 min, MP3   | Graviton2 | first      |        54.4 s |       0.091 |      1.34 GB |                       - |
+| Restaurant, 45 min  | Graviton2 | first      |       188.2 s |       0.069 |      2.09 GB |                       - |
+| Restaurant, 45 min  | Graviton2 | later      |       171.3 s |       0.063 |      2.01 GB |                       - |
+| Restaurant, 60 min  | Graviton3 | first      |       167.9 s |       0.047 |      2.48 GB |                       - |
+| Restaurant, 60 min  | Graviton3 | later (×6) | 155.4-161.4 s | 0.043-0.045 |      2.38 GB |                       - |
+| Restaurant, 60 min  | Graviton2 | later      |       224.4 s |       0.062 |      2.38 GB |                       - |
+| Restaurant, 120 min | Graviton3 | first      |       318.3 s |       0.044 |      4.41 GB |                       - |
+
+**g4dn.xlarge, T4** (one task, recordings in this order)
+
+| Recording          | Run   |   Time |   RTF | Peak memory | GPU memory |
+| ------------------ | ----- | -----: | ----: | ----------: | ---------: |
+| Restaurant, 30 s   | first | 17.8 s |  0.59 |     1.22 GB |     351 MB |
+| Babble, 2 min      | later |  1.2 s | 0.010 |     0.99 GB |     386 MB |
+| Mall, 10 min, MP3  | later |  8.0 s | 0.013 |     1.37 GB |     386 MB |
+| Mall, 10 min, WAV  | later |  7.7 s | 0.013 |     1.36 GB |     386 MB |
+| Restaurant, 45 min | later | 28.8 s | 0.011 |     2.27 GB |     386 MB |
+| Restaurant, 60 min | later | 37.1 s | 0.010 |     2.74 GB |     386 MB |
+
+SI-SDR on the T4 matched the CPU to 0.1 dB.
+
+**Fixed cost per job** (Fargate, 12 tasks)
+
+| Step                                         | Time                                                                    |
+| -------------------------------------------- | ----------------------------------------------------------------------- |
+| `RunTask` until the container runs           | 44-58 s (image pull 17-27 s of it)                                      |
+| Copying `deepfilternet/` (4 files, 8 MB)     | 0.35-0.61 s                                                             |
+| Loading the model                            | 1.25-1.7 s                                                              |
+| Downloading the recording                    | 0.3-1.6 s                                                               |
+| First model call in a fresh container, extra | 12-15 s on Graviton3, about 17 s on Graviton2                           |
+| Encoding and uploading the 48 kHz WAV result | grows with length: 0.2 s for 2 min, 4.6 s for 60 min, 8.9 s for 120 min |
+
+The slowest job measured spent about 80 seconds on the fixed steps (a Graviton2 task that took 58 s to start).
+
+**Chunk length** (Graviton3, 10-minute MP3, 3 s warm-up, one run each)
+
+| Chunk |   Time |   RTF | Peak memory |
+| ----: | -----: | ----: | ----------: |
+|  15 s | 29.9 s | 0.050 |     0.99 GB |
+|  30 s | 26.9 s | 0.045 |     1.25 GB |
+|  60 s | 25.5 s | 0.043 |     1.77 GB |
+| 120 s | 26.6 s | 0.044 |     2.18 GB |
 
 **What the numbers say**
 
-- DeepFilterNet3 runs at 30 to 60 times real time on 4 threads, and still about 30 times on one. An hour of audio takes about a minute.
-- Without chunking, memory grows with the recording: 5.7 GB for 10 minutes. With 30-second chunks it stays at about 0.75 GB plus what holding the recording takes. The 45-minute run's 2.4 GB is the recording and the result as 48 kHz float32 arrays and the resampler's buffers, not the model.
-- Chunking costs no measurable quality once each chunk starts 3 seconds early: SI-SDR is within 0.1 dB of the unchunked run. A 1-second warm-up is slightly worse. The worker uses 30-second chunks, a 3-second warm-up and a 0.5-second crossfade.
+- On Graviton3, DeepFilterNet3 runs at about 22 times real time (RTF 0.043-0.046); on Graviton2, about 16 times (0.062-0.063). That is 2 to 4 times slower than the laptop CPU of the local run. An hour of audio takes 2½ to 4 minutes.
+- Decoding MP3 costs nothing measurable: the 10-minute MP3 and WAV took the same time.
+- Memory grows only with the recording itself: 2.4 GB for an hour, 4.4 GB for two, against the task's 16 GiB. The model and one chunk take about 0.8 GB of it.
+- Longer chunks are no faster within run-to-run variation and cost memory; shorter ones are slower. The worker's 30-second chunks, 3-second warm-up and 0.5-second crossfade stay.
+- Every job pays about a minute before denoising starts, mostly Fargate starting the task.
 
 ## Defaults
 
-| Setting                                    | Default | Why                                                                                                                                       |
-| ------------------------------------------ | ------: | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `VOICE_ENHANCE_STARTUP_SECONDS`            |    `75` | Task start, copying the 8 MB model, loading it, uploading the result. A guess below the clone's measured 110 s, which copies 3 GB          |
-| `VOICE_ENHANCE_DENOISE_SECONDS_PER_SECOND` |   `0.1` | About three times the slowest local rate (one thread) and six times the 4-thread rate, for Graviton cores and a busy host                 |
-| `VOICE_ENHANCE_MAX_PROCESSING_SECONDS`     |   `360` | The longest recording is this divided by the rate: one hour. That needs about 3 GB, well inside the 16 GiB task                          |
+| Setting                                    | Default | Why                                                                                                                                             |
+| ------------------------------------------ | ------: | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VOICE_ENHANCE_STARTUP_SECONDS`            |    `90` | The fixed steps above took at most about 80 s; 10 s more for a slower task start                                                                |
+| `VOICE_ENHANCE_DENOISE_SECONDS_PER_SECOND` | `0.075` | The slower host's rate, 0.063, plus encoding and uploading (about 0.002) is 0.065; 15% headroom on top. On Graviton3 jobs finish well inside it |
+| `VOICE_ENHANCE_MAX_PROCESSING_SECONDS`     |   `270` | The longest recording is this divided by the rate: one hour, as before. That needs 2.5 GB, well inside the 16 GiB task                          |
+
+With these defaults an hour of audio is estimated at 360 s; the slowest measured hour-long job (Graviton2) would have taken about 310 s and a Graviton3 one about 230 s. A 10-minute recording is estimated at 135 s against 90 to 115 s measured.
+
+Two hours fit as well (4.4 GB, about 5½ minutes on Graviton3), so a deployment that expects recordings that long can set `VOICE_ENHANCE_MAX_PROCESSING_SECONDS` to `540`. The default stays at an hour because the 50 MB upload limit already needs a low-bitrate MP3 for that much speech, and the web app converts WAV to MP3 in the browser, which takes gigabytes of memory for long recordings.
 
 The [configuration reference](/api/configuration#voice-enhancement) lists them all, with the credit rate.
 
-At these rates the GPU task never pays back: its start-up (`VOICE_GPU_STARTUP_SECONDS`, 600 s by default) is longer than the CPU task needs for an hour of audio. Enhancement always runs on the CPU task; [#167](https://github.com/Aja-s-Org/EchoForge/issues/167) measures the T4 to confirm it.
+## CPU or GPU
+
+Enhancement stays on the CPU task. The T4 is about four times faster than Graviton3 (RTF 0.010-0.013), but:
+
+- A cold GPU start took 261 s from `RunTask` until the container ran (159 s for the instance to launch and join the cluster, 92 s to pull the image), and the scale-in tail keeps the instance running for at least another 15 minutes. The CPU task finishes an hour of audio, start-up included, in 230 to 310 s.
+- A GPU that is already warm would save 2 to 3 minutes on an hour of audio, and seconds on anything short. Using it would mean adding DeepFilterNet to the GPU image and taking the slot from a clone, which gains far more from it.
 
 ## Reproducing
 
-The scripts are not in the repository. In a Python 3.12 virtualenv with `torch==2.6.0` and `torchaudio==2.6.0` from the PyTorch CPU index, DeepFilterLib 0.5.6 (built with `pip wheel deepfilterlib==0.5.6` and Rust 1.83), `deepfilternet==0.5.6 --no-deps`, `loguru`, `appdirs`, `requests`, `soundfile`, `librosa` and `psutil`, call `enhance_audio` with `DeepFilterNetDenoiser` on a model directory unpacked from the pinned zip, and record the time and `psutil.Process().memory_info().rss` from a sampling thread.
+The benchmark script, the launcher and the recordings are not in the repository. Upload the recordings and a script that calls the worker's own functions (as in Setup) under a test prefix of the samples bucket, which the task role can read; start it with `aws ecs run-task` on the deployed task definition and a command override that downloads and runs the script; and read the results from the task's log stream. Results uploaded under `voice_results/` must be deleted afterwards, as must the test objects and log streams.

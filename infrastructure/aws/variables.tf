@@ -226,8 +226,8 @@ variable "voice_clone_seconds_per_char" {
 
 variable "voice_enhance_startup_seconds" {
   type        = number
-  default     = 75
-  description = "Voice enhancement estimate (#162): fixed seconds per job for the Fargate task to start, copy the 8 MB DeepFilterNet3 model and upload the result. A local guess until the AWS benchmark replaces it."
+  default     = 90
+  description = "Voice enhancement estimate (#162): fixed seconds per job for the Fargate task to start, copy and load the 8 MB DeepFilterNet3 model, and make its slower first call. Measured at up to about 80 s on Fargate Graviton (#167, docs/performance/enhancement.md); the default adds 10 s."
 
   validation {
     condition     = var.voice_enhance_startup_seconds > 0
@@ -237,8 +237,8 @@ variable "voice_enhance_startup_seconds" {
 
 variable "voice_enhance_denoise_seconds_per_second" {
   type        = number
-  default     = 0.1
-  description = "Voice enhancement estimate (#162): processing seconds per second of recording for mode denoise on the 4 vCPU Fargate task. Measured locally at 0.016-0.034 (docs/performance/enhancement.md); the default leaves room for Graviton until the AWS benchmark replaces it."
+  default     = 0.075
+  description = "Voice enhancement estimate (#162): processing seconds per second of recording for mode denoise on the 4 vCPU Fargate Graviton task, including encoding and uploading the result. Measured at 0.045-0.047 on Graviton3 and 0.065 on Graviton2 (#167, docs/performance/enhancement.md); the default is the slower rate plus 15%."
 
   validation {
     condition     = var.voice_enhance_denoise_seconds_per_second > 0
@@ -248,8 +248,8 @@ variable "voice_enhance_denoise_seconds_per_second" {
 
 variable "voice_enhance_max_processing_seconds" {
   type        = number
-  default     = 360
-  description = "Voice enhancement (#162): the most processing time one job is planned for. The longest recording accepted is this divided by the mode's seconds per second: one hour with the defaults."
+  default     = 270
+  description = "Voice enhancement (#162): the most processing time one job is planned for. The longest recording accepted is this divided by the mode's seconds per second: one hour with the defaults. Two hours measured at 4.4 GB of the 16 GiB task (#167), so 540 allows two hours where uploads that long are expected."
 
   validation {
     condition     = var.voice_enhance_max_processing_seconds > 0

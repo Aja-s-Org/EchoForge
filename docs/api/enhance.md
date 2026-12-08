@@ -20,7 +20,7 @@ GET /voice/enhance/estimate?mode=denoise&durationSeconds=93.4
 {
   "mode": "denoise",
   "durationSeconds": 93.4,
-  "estimatedSeconds": 85,
+  "estimatedSeconds": 98,
   "creditSeconds": 24,
   "creditRate": 0.25,
   "maxDurationSeconds": 3600,

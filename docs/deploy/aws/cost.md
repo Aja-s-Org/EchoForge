@@ -24,7 +24,7 @@ The Fargate CPU task is sized for the current worker path (4 vCPU / 16 GiB, 30 G
 
 ## Enhancement jobs
 
-[Enhancement](/api/enhance) jobs (#162) run on the same CPU task, never the GPU, and copy only the 8 MB DeepFilterNet3 model. Locally, denoising takes a minute or two per hour of audio, so their cost is mostly the task's start-up; AWS timings and cost per job are tracked in [#167](https://github.com/Aja-s-Org/EchoForge/issues/167).
+[Enhancement](/api/enhance) jobs (#162) run on the same CPU task, never the GPU, and copy only the 8 MB DeepFilterNet3 model. A job runs for about a minute of start-up plus 2½ to 4 minutes per hour of audio, so even an hour-long recording takes only minutes of task time; [Voice enhancement](/performance/enhancement) has the measurements (#167) and why the GPU is not used.
 
 ## Optional GPU clones
 

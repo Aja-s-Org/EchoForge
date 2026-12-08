@@ -15,7 +15,7 @@ function setup(admin = false) {
     enhanceVoice: vi.fn(async () => ({
       jobId: 'f'.repeat(32),
       status: 'queued',
-      estimatedTime: 82,
+      estimatedTime: 95,
       creditSeconds: 62,
     })),
   };
