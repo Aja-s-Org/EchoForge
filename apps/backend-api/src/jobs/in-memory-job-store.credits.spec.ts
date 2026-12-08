@@ -44,4 +44,45 @@ describe('InMemoryJobStore credits (#115)', () => {
       chargedSeconds: 31,
     });
   });
+
+  it('caps an enhancement the sweep settles at its quote (#162)', async () => {
+    const store = new InMemoryJobStore();
+    const sid = 'a'.repeat(32);
+    const result = await store.createWebSessionJob({
+      voiceSampleFile: `uploads/${sid}/a.wav`,
+      transcription: '',
+      webSessionId: sid,
+      maxActiveJobs: 5,
+      maxClonesPerHour: 5,
+      clonesSince: new Date(0),
+      kind: 'enhance',
+      enhancement: {
+        mode: 'denoise',
+        durationSeconds: 61,
+        creditRate: 0.25,
+        sampleRate: 48000,
+        outputFormat: 'wav',
+      },
+      creditReservation: {
+        seconds: 16,
+        accounts: [{ id: 'user:e:d', allowanceSeconds: 900, expiresAt: new Date() }],
+      },
+    });
+    if (result.outcome !== 'created') throw new Error(result.outcome);
+    const jobs = (store as unknown as { jobs: Map<string, VoiceJob> }).jobs;
+    jobs.set(result.job.id, {
+      ...result.job,
+      status: 'completed',
+      outputFile: 'voice_results/x.wav',
+      // 64.5 s × 0.25 would be 17, more than the 16 quoted.
+      audioDurationMs: 64_500,
+    });
+
+    expect(await store.settleTerminalCredits()).toBe(1);
+    expect((await store.getCreditBalances(['user:e:d']))[0]?.usedSeconds).toBe(16);
+    expect((await store.get(result.job.id))?.credits).toEqual({
+      reservedSeconds: 16,
+      chargedSeconds: 16,
+    });
+  });
 });

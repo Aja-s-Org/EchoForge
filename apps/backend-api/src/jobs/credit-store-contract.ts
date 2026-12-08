@@ -696,6 +696,64 @@ export function creditStoreContract(makeStore: () => JobStore): void {
       expect(after?.users[sub]).toBe(91);
     });
 
+    it('never charges an enhancement more than its quote, whichever path settles it (#162)', async () => {
+      const store = makeStore();
+      const sub = newSub();
+      const enhancement = {
+        mode: 'denoise' as const,
+        durationSeconds: 61,
+        creditRate: 0.25,
+        sampleRate: 48000,
+        outputFormat: 'wav' as const,
+      };
+      // Quoted ceil(61 × 0.25) = 16. The worker accepts up to 5% + 1 s more:
+      // 64.5 s would be ceil(16.125) = 17, but the charge stops at the quote.
+      const viaEvent = await created(
+        reserve(store, newSid(), 16, [account(`user:${sub}:d`, 900)], {
+          ownerSub: sub,
+          kind: 'enhance',
+          enhancement,
+        })
+      );
+      await running(store, viaEvent.id);
+      await store.applyEvent(event(viaEvent.id, 1, 'completed', { durationMs: 64_500 }));
+      expect((await store.get(viaEvent.id))?.credits).toEqual({
+        reservedSeconds: 16,
+        chargedSeconds: 16,
+      });
+
+      const viaUpdate = await created(
+        reserve(store, newSid(), 16, [account(`user:${sub}:d`, 900)], {
+          ownerSub: sub,
+          kind: 'enhance',
+          enhancement,
+        })
+      );
+      await store.update(viaUpdate.id, {
+        status: 'completed',
+        outputFile: 'voice_results/x.wav',
+        audioDurationMs: 64_500,
+      });
+      expect((await store.get(viaUpdate.id))?.credits).toEqual({
+        reservedSeconds: 16,
+        chargedSeconds: 16,
+      });
+      expect(await used(store, `user:${sub}:d`)).toEqual([32]);
+
+      // A shorter recording than declared is still charged only what it measured.
+      const shorter = await created(
+        reserve(store, newSid(), 16, [account(`user:${sub}:d`, 900)], {
+          ownerSub: sub,
+          kind: 'enhance',
+          enhancement,
+        })
+      );
+      await running(store, shorter.id);
+      await store.applyEvent(event(shorter.id, 1, 'completed', { durationMs: 40_000 }));
+      expect((await store.get(shorter.id))?.credits?.chargedSeconds).toBe(10);
+      expect(await used(store, `user:${sub}:d`)).toEqual([42]);
+    });
+
     it('refunds a failed enhancement in full and counts no usage (#162)', async () => {
       const store = makeStore();
       const sub = newSub();

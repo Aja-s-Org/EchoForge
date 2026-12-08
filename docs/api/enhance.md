@@ -49,7 +49,7 @@ Content-Type: application/json
 
 The answer is `202` with `{ jobId, status: "queued", estimatedTime, creditSeconds }`.
 
-Credits work as for a clone: `creditSeconds` is held when the job is accepted, settled to the recording's real length times the rate when it finishes, and returned in full if it fails. The worker measures the recording itself and fails the job, with nothing charged, if it is more than 5% and a second longer than `durationSeconds`. A web user then sees "This recording is longer than your browser reported. Convert it to WAV or MP3 and try again."; API-key callers get the worker's `RecordingTooLongError`. Measure MP3 files by decoding them: their header length is only an estimate. Enhancement jobs count towards the same per-tab limits as clones. No voice-consent attestation is needed: nothing is cloned.
+Credits work as for a clone: `creditSeconds` is held when the job is accepted, settled when it finishes to the recording's measured length times the rate, but never more than the quoted `creditSeconds`, and returned in full if it fails. The worker measures the recording itself and fails the job, with nothing charged, if it is more than 5% and a second longer than `durationSeconds`. A web user then sees "This recording is longer than your browser reported. Re-save it (for example as WAV or a constant-bit-rate MP3) and try again."; API-key callers get the worker's `RecordingTooLongError`. Measure an MP3 from its frames (a Xing, Info or VBRI frame count, or every frame header summed), not from the length a player reports: that is only an estimate. Enhancement jobs count towards the same per-tab limits as clones. No voice-consent attestation is needed: nothing is cloned.
 
 ## 4. Poll and download
 
