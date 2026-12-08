@@ -85,7 +85,7 @@ The slowest job measured spent about 80 seconds on the fixed steps (a Graviton2 
 
 With these defaults an hour of audio is estimated at 360 s; the slowest measured hour-long job (Graviton2) would have taken about 310 s and a Graviton3 one about 230 s. A 10-minute recording is estimated at 135 s against 90 to 115 s measured.
 
-Two hours fit as well (4.4 GB, about 5½ minutes on Graviton3), so a deployment that expects recordings that long can set `VOICE_ENHANCE_MAX_PROCESSING_SECONDS` to `540`. The default stays at an hour because the 50 MB upload limit already needs a low-bitrate MP3 for that much speech, and the web app converts WAV to MP3 in the browser, which takes gigabytes of memory for long recordings.
+Two hours fit as well (4.4 GB, about 5½ minutes on Graviton3), so a deployment that expects recordings that long can set `VOICE_ENHANCE_MAX_PROCESSING_SECONDS` to `540`. The default stays at an hour because of the 50 MB upload limit, under which two hours of speech fits only as a low-bitrate MP3, and because the web app tells users that it enhances recordings of up to an hour.
 
 The [configuration reference](/api/configuration#voice-enhancement) lists them all, with the credit rate.
 
