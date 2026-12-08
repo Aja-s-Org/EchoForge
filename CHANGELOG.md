@@ -1,3 +1,17 @@
+## 0.1.0-alpha.40 (2026-12-08)
+
+### 🚀 Features
+
+- **infra:** send Cognito emails through the SES identity behind cognito_ses_email ([#147](https://github.com/Aja-s-Org/EchoForge/issues/147))
+
+### 🔥 Performance
+
+- **enhance:** set enhancement defaults from the AWS benchmark ([#167](https://github.com/Aja-s-Org/EchoForge/issues/167))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.39 (2026-12-08)
 
 ### 🚀 Features
