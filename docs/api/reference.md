@@ -91,17 +91,20 @@ Queues a clone from an uploaded sample. [Details](./clone-a-voice#_3-queue-the-c
 | `pacing` | number | no | `0` to `1.0`, default `0.5` |
 | `speed` | number | no | `0.5` to `2.0`; ignored since #121 |
 | `sampleTranscript` | string | no | Ignored since #121 |
+| `sampleCleanup` | string | no | `off` (default) or `denoise`; cleans the reference sample before conditioning (#163) |
+| `sampleDurationSeconds` | number | when cleanup is `denoise` | Client-measured duration; only the first ten seconds are processed |
 | `voiceConsent` | object | web token, except admins | `{ "accepted": true, "version": "consent-v1" }`: the [voice-consent attestation](./clone-a-voice#voice-consent). API-key clients and admins are exempt; the key holder is responsible for consent |
 
 With a web token, an optional `X-Account-Token: <Cognito ID token>` header saves the clone to that account's [history](./history) and keeps its record for 30 days. API-key requests ignore the header.
+Cleanup denoises, trims silence and normalises the first ten seconds with DeepFilterNet3. It adds `ceil(min(sampleDurationSeconds, 10) × 0.25)` credit seconds (at least one when enabled) and about six seconds to the CPU clone estimate. The uploaded original is kept unchanged.
 
 | Status | When |
 |---|---|
-| `202` | `{ jobId, status: "queued", estimatedTime }` |
+| `202` | `{ jobId, status: "queued", estimatedTime }`; cleanup time is included when requested |
 | `400` | Invalid body, or text too long to clone in time. With a web token (not an admin): `voiceConsent` missing, malformed or not accepted (`code: "VoiceConsentRequired"`), or a missing, non-string or old version (`code: "VoiceConsentOutdated"`); both carry `currentVersion` |
 | `401` | No valid credential, or an `X-Account-Token` that is not a valid ID token (`code: "AccountTokenInvalid"`) |
 | `404` | Web token, and the sample belongs to another session |
-| `402` | Web token, and the clone's estimated audio is more than the [credits](./credits#insufficient-credits) left (`code: "InsufficientCredits"`) |
+| `402` | Web token, and the clone plus any cleanup fee exceed the [credits](./credits#insufficient-credits) left (`code: "InsufficientCredits"`) |
 | `413` | Sample over `VOICE_SAMPLE_MAX_BYTES` |
 | `422` | Sample missing, empty, or the wrong stored type |
 | `429` | IP or web-session limit reached |
@@ -141,7 +144,7 @@ Reads a job's status. [Details](./clone-a-voice#_4-poll-the-job).
 
 | Status | When |
 |---|---|
-| `200` | The job: `jobId`, `status`, `progress`, `createdAt`, `downloadable`, and when finished `completedAt` with `downloadUrl` and `expiresAt` (or, [listen-only](./credits#listen-only), `playbackUrl` and `playbackExpiresAt`), or `error`. A web clone also has `credits`. An [enhancement](./enhance#_4-poll-and-download) also has `kind: "enhance"`, `enhancement` and `originalPlaybackUrl` |
+| `200` | The job: `jobId`, `status`, `progress`, `createdAt`, `downloadable`, and when finished `completedAt` with `downloadUrl` and `expiresAt` (or, [listen-only](./credits#listen-only), `playbackUrl` and `playbackExpiresAt`), or `error`. A web clone also has `credits`; a cleaned clone has `sampleCleanup`. An [enhancement](./enhance#_4-poll-and-download) also has `kind: "enhance"`, `enhancement` and `originalPlaybackUrl` |
 | `401` | No valid credential, or an invalid `X-Account-Token` |
 | `404` | No such job, or (web token) another session's job |
 
@@ -195,6 +198,8 @@ Uploads a small sample and queues the clone in one `multipart/form-data` request
 | `pacing` | no | `0` to `1.0`, default `0.5`. An empty field counts as not sent |
 | `speed` | no | `0.5` to `2.0`; ignored since #121 |
 | `sampleTranscript` | no | Ignored since #121 |
+| `sampleCleanup` | no | `off` (default) or `denoise` |
+| `sampleDurationSeconds` | when cleanup is `denoise` | Duration measured by the client; only the first ten seconds are cleaned |
 
 Returns the same `202` as `/voice/clone`. The API buffers the file in memory, which is why the limit is lower; use the presigned flow for anything larger.
 

@@ -35,6 +35,10 @@ export interface CloneRequest {
   expressiveness?: number;
   /** 0 to 1.0; the API uses 0.5 when left out (#121). */
   pacing?: number;
+  /** Optional DeepFilterNet denoising of the first ten seconds of the sample (#163). */
+  sampleCleanup?: 'off' | 'denoise';
+  /** Sample duration measured by the browser; required when cleanup is denoise. */
+  sampleDurationSeconds?: number;
   /** The ticked voice-consent box (#119); admins send none. */
   voiceConsent?: { accepted: true; version: string };
 }
@@ -51,6 +55,7 @@ export interface JobStatusResponse {
   /** `enhance` for an enhancement job (#162); missing for a clone. */
   kind?: 'enhance';
   enhancement?: { mode: EnhanceMode; durationSeconds: number; sampleRate: number; fileName?: string };
+  sampleCleanup?: { mode: 'denoise'; durationSeconds: number };
   /**
    * An enhancement's original recording, listen-only, for the before/after
    * player (#162). It expires within minutes; `ApiClient.originalPlayback`

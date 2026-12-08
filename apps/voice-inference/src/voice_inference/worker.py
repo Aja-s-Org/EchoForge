@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import soundfile as sf
 
 from .assemble import join_wavs, read_wav, wav_bytes
 from .config import Settings
@@ -37,6 +38,7 @@ from .enhance import (
     ENHANCE_MODES,
     MODEL_SAMPLE_RATE,
     Denoiser,
+    clean_sample_file,
     create_denoiser,
     duration_limit_seconds,
     enhance_file,
@@ -157,6 +159,7 @@ def _report_completed(
     output_file: str,
     duration_ms: int | None = None,
     samples: SampleStorage | None = None,
+    sample_cleanup_duration_ms: int | None = None,
 ) -> None:
     """Publish ``completed``; write it to the store only if the publish fails.
 
@@ -169,7 +172,11 @@ def _report_completed(
     uploaded is deleted, as the API's cleanup may have run before it existed.
     """
     if emitter.emit(
-        "completed", outputFile=output_file, durationMs=duration_ms, terminal=True
+        "completed",
+        outputFile=output_file,
+        durationMs=duration_ms,
+        sampleCleanupDurationMs=sample_cleanup_duration_ms,
+        terminal=True,
     ):
         return
     fields: dict[str, Any] = {
@@ -180,6 +187,8 @@ def _report_completed(
     }
     if duration_ms is not None:
         fields["audioDurationMs"] = duration_ms
+    if sample_cleanup_duration_ms is not None:
+        fields["sampleCleanupDurationMs"] = sample_cleanup_duration_ms
     if store.update(job_id, fields, unless_terminal=True) is not None:
         return
     logger.info("Job %s was already finished; not writing completed", job_id)
@@ -480,10 +489,16 @@ def _execute_claimed_job(
         secrets = [str(current.get("transcription") or ""), text]
         _set_stage(emitter, "running")
 
-        engine = engine_factory()
-        # Loading the model takes minutes; don't start on a job that failed.
-        watch.check(force=True)
+        cleanup = current.get("sampleCleanup")
+        if cleanup is not None and not isinstance(cleanup, Mapping):
+            raise ValueError("Invalid sample cleanup settings")
+        engine: Engine | None = None
+        if cleanup is None:
+            engine = engine_factory()
+            # Loading the model takes minutes; don't start on a job that failed.
+            watch.check(force=True)
 
+        sample_cleanup_duration_ms: int | None = None
         with tempfile.TemporaryDirectory(prefix="voice-job-") as work_dir:
             sample_key = current.get("voiceSampleFile")
             if not sample_key:
@@ -494,6 +509,35 @@ def _execute_claimed_job(
             if len(sample_bytes) > settings.max_sample_bytes:
                 raise ValueError("Voice sample exceeds the configured limit")
             sample_path.write_bytes(sample_bytes)
+            del sample_bytes
+
+            if isinstance(cleanup, Mapping):
+                if cleanup.get("mode") != "denoise":
+                    raise ValueError("Unknown sample cleanup mode")
+                denoiser = (enhancer_factory or (lambda mode: prepare_enhancer(settings, mode)))(
+                    "denoise"
+                )
+                cleaned = clean_sample_file(sample_path, denoiser)
+                sample_cleanup_duration_ms = cleaned.input_duration_ms
+                cleaned_path = Path(work_dir) / "cleaned-sample.wav"
+                sf.write(
+                    str(cleaned_path),
+                    cleaned.audio,
+                    cleaned.sample_rate,
+                    format="WAV",
+                    subtype="PCM_16",
+                )
+                sample_path = cleaned_path
+                del denoiser, cleaned
+
+            if isinstance(cleanup, Mapping):
+                # Loading Chatterbox takes minutes; finish optional cleanup
+                # first so the two model sets are not resident together.
+                watch.check(force=True)
+                engine = engine_factory()
+                watch.check(force=True)
+            if engine is None:
+                raise RuntimeError("The clone engine was not prepared")
 
             progress = ProgressReporter(emitter, progress_interval_seconds)
 
@@ -539,7 +583,13 @@ def _execute_claimed_job(
                     return 0
                 joined_file, joined_ms = joined
                 _report_completed(
-                    emitter, store, job_id, joined_file, joined_ms, samples
+                    emitter,
+                    store,
+                    job_id,
+                    joined_file,
+                    joined_ms,
+                    samples,
+                    sample_cleanup_duration_ms,
                 )
                 return 0
 
@@ -564,6 +614,7 @@ def _execute_claimed_job(
                 output_file,
                 audio_duration_ms(result.audio, result.sample_rate),
                 samples,
+                sample_cleanup_duration_ms,
             )
             exit_code = 0
     except JobCancelledError:

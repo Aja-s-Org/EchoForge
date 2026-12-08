@@ -6,6 +6,7 @@ import io
 import subprocess
 import sys
 import types
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from voice_inference.enhance import (
     ChunkSettings,
     DeepFilterNetDenoiser,
     RecordingTooLongError,
+    clean_sample_file,
     duration_limit_seconds,
     enhance_audio,
     overlap_add,
@@ -153,6 +155,22 @@ class TestEnhanceAudio:
 
     def test_duration_limit_allows_a_little_slack(self) -> None:
         assert duration_limit_seconds(100) == pytest.approx(106)
+
+
+class TestSampleCleanup:
+    def test_cleans_only_the_first_ten_seconds_and_normalises(self, tmp_path: Path) -> None:
+        source = tmp_path / "long.wav"
+        sf.write(source, tone(12.0), RATE, subtype="PCM_16")
+        denoiser = FakeDenoiser()
+        denoiser.load()
+
+        result = clean_sample_file(source, denoiser)
+
+        assert result.input_duration_ms == 10_000
+        assert result.sample_rate == RATE
+        assert denoiser.chunks == [10 * RATE]
+        assert len(result.audio) == 10 * RATE
+        assert float(np.sqrt(np.mean(np.square(result.audio)))) == pytest.approx(0.1, abs=1e-3)
 
 
 class TestDeepFilterNetDenoiser:
@@ -393,6 +411,26 @@ class TestEnhanceEndpoint:
         assert rate == RATE and len(audio) == int(1.5 * RATE)
         assert again.status_code == 200
         assert denoiser.loaded
+
+    def test_runs_the_clone_sample_cleanup_preset(self, settings: Settings) -> None:
+        denoiser = FakeDenoiser()
+        settings = replace(settings, max_sample_bytes=2_000_000)
+        with self.client(settings, denoiser) as client:
+            response = client.post(
+                "/v1/enhance",
+                data={
+                    "mode": "denoise",
+                    "sample_cleanup": "true",
+                },
+                files={"audio": ("sample.wav", wav(tone(14.0)), "audio/wav")},
+            )
+
+        assert response.status_code == 200, response.text
+        assert response.headers["x-input-duration-ms"] == "10000"
+        audio, rate = sf.read(io.BytesIO(response.content), dtype="float32")
+        assert rate == RATE and len(audio) == 10 * RATE
+        assert float(np.sqrt(np.mean(np.square(audio)))) == pytest.approx(0.1, abs=1e-3)
+        assert denoiser.chunks == [10 * RATE]
 
     @pytest.mark.parametrize(
         ("form", "detail"),

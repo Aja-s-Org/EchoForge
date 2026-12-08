@@ -200,6 +200,31 @@ describe('VoiceService web sessions', () => {
       expect(await balances(`session:${SID_A}`, `ip:${IP}:${day()}`)).toEqual([10, 10]);
     });
 
+    it('adds the sample-cleanup quote to the clone reservation (#163)', async () => {
+      const result = await service.cloneVoice(
+        {
+          ...request(SID_A),
+          sampleCleanup: 'denoise',
+          sampleDurationSeconds: 8,
+        },
+        IP,
+        SID_A,
+      );
+      expect((await store.get(result.jobId))?.credits).toEqual({
+        reservedSeconds: 12,
+      });
+      expect((await store.get(result.jobId))?.sampleCleanup).toEqual({
+        mode: 'denoise',
+        durationSeconds: 8,
+        creditRate: 0.25,
+        creditSeconds: 2,
+      });
+      expect(await balances(`session:${SID_A}`, `ip:${IP}:${day()}`)).toEqual([
+        12,
+        12,
+      ]);
+    });
+
     it('reserves a signed-in clone from the account’s day', async () => {
       await service.cloneVoice(request(SID_A), IP, SID_A, 'sub-ada');
 

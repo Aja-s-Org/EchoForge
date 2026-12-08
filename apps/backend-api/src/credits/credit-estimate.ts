@@ -105,3 +105,25 @@ export function estimateCreditSeconds(text: string, speed = 1): number {
   // Round away floating-point noise first (640 * 0.094 is 60.160000000000004).
   return Math.max(1, Math.ceil(Number(seconds.toFixed(6))));
 }
+
+/** Rate for the optional sample denoise add-on (#163), in credits per second. */
+export const SAMPLE_CLEANUP_CREDIT_RATE = 0.25;
+/** Chatterbox uses about the first ten seconds of its reference sample. */
+export const SAMPLE_CLEANUP_MAX_SECONDS = 10;
+
+/** Effective sample duration cleaned and charged for (#163). */
+export function sampleCleanupDurationSeconds(durationSeconds: number): number {
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return 0;
+  return Math.min(durationSeconds, SAMPLE_CLEANUP_MAX_SECONDS);
+}
+
+/** Additional credits reserved for sample cleanup, rounded up to a second. */
+export function sampleCleanupCreditSeconds(
+  durationSeconds: number,
+  rate = SAMPLE_CLEANUP_CREDIT_RATE,
+): number {
+  const seconds = sampleCleanupDurationSeconds(durationSeconds) * rate;
+  return seconds > 0
+    ? Math.max(1, Math.ceil(Number(seconds.toFixed(6))))
+    : 0;
+}

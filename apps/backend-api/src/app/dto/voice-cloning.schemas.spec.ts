@@ -14,6 +14,24 @@ import {
 const clone = { voiceSampleFile: 'uploads/1234567890-audio.wav', transcription: 'Hello' };
 
 describe('CloneVoiceSchema', () => {
+  it('defaults cleanup off and accepts a denoise request with measured sample duration (#163)', () => {
+    expect(CloneVoiceSchema.parse(clone).sampleCleanup).toBe('off');
+    expect(
+      CloneVoiceSchema.parse({
+        ...clone,
+        sampleCleanup: 'denoise',
+        sampleDurationSeconds: 8.5,
+      }),
+    ).toMatchObject({ sampleCleanup: 'denoise', sampleDurationSeconds: 8.5 });
+    expect(
+      CloneVoiceSchema.safeParse({
+        ...clone,
+        sampleCleanup: 'denoise+music',
+        sampleDurationSeconds: 8,
+      }).success,
+    ).toBe(false);
+  });
+
   it('accepts an optional sample transcript', () => {
     expect(CloneVoiceSchema.parse(clone).sampleTranscript).toBeUndefined();
     expect(CloneVoiceSchema.parse({ ...clone, sampleTranscript: 'My voice.' }).sampleTranscript).toBe('My voice.');
@@ -42,6 +60,16 @@ describe('CloneVoiceSchema', () => {
 });
 
 describe('UploadAndCloneSchema', () => {
+  it('coerces cleanup duration from a multipart field (#163)', () => {
+    expect(
+      UploadAndCloneSchema.parse({
+        transcription: 'Hello',
+        sampleCleanup: 'denoise',
+        sampleDurationSeconds: '8.5',
+      }),
+    ).toMatchObject({ sampleCleanup: 'denoise', sampleDurationSeconds: 8.5 });
+  });
+
   it('coerces speed from a multipart string', () => {
     expect(UploadAndCloneSchema.parse({ transcription: 'Hello', speed: '1.5' }).speed).toBe(1.5);
   });

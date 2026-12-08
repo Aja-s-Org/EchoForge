@@ -89,6 +89,7 @@ export function JobDetail({
   const language = LANGUAGES.find((option) => option.code === job.language)?.label ?? job.language;
   const longScript = job.script.length > 600;
   const enhance = isEnhanceJob(job);
+  const sampleCleanup = status?.sampleCleanup ?? job.sampleCleanup;
   const duration = job.durationSeconds ?? status?.enhancement?.durationSeconds;
   const meta = enhance
     ? `Recording: ${job.voice} · noise removed${duration !== undefined ? ` · ${formatClock(duration)}` : ''} · started ${formatTime(job.createdAt)}`
@@ -205,6 +206,11 @@ export function JobDetail({
             The recording was uploaded for this clone only and is deleted from the server within
             about a day.
           </p>
+          {sampleCleanup && (
+            <p className="small subtle">
+              A cleaned copy was used for this clone; the original upload was kept unchanged.
+            </p>
+          )}
         </div>
         <div className="panel stack-8 detail-card">
           <h2 className="card-title">Script</h2>

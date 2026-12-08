@@ -5,7 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
+import soundfile as sf
 
 from voice_inference import worker
 from voice_inference.config import Settings
@@ -92,6 +94,77 @@ def test_lost_claim_publishes_nothing_and_exits_zero(
     assert fake_publisher.events == []
     assert fake_store.updates == []
     assert calls == []
+
+
+def test_clone_cleans_the_sample_before_conditioning_and_keeps_the_upload(
+    fake_publisher: FakePublisher,
+    worker_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Denoiser:
+        sample_rate = 48_000
+
+        def load(self) -> None:
+            return None
+
+        def process(self, audio: np.ndarray) -> np.ndarray:
+            return audio * 0.5
+
+    class CaptureEngine(FakeEngine):
+        cleaned_rms: float | None = None
+        cleaned_samples: int | None = None
+
+        def clone(self, request):
+            audio, _ = sf.read(str(request.sample_path), dtype="float32")
+            self.cleaned_rms = float(np.sqrt(np.mean(np.square(audio))))
+            self.cleaned_samples = len(audio)
+            return super().clone(request)
+
+    store = FakeStore()
+    samples = FakeSampleStorage(wav_bytes(seconds=14.0, sample_rate=16_000))
+    cleaned_durations: list[int] = []
+    clean_sample = worker.clean_sample_file
+
+    def capture_cleaned_duration(*args: Any, **kwargs: Any):
+        result = clean_sample(*args, **kwargs)
+        cleaned_durations.append(result.input_duration_ms)
+        return result
+
+    monkeypatch.setattr(worker, "clean_sample_file", capture_cleaned_duration)
+    job = store.create(
+        {
+            "id": "a" * 32,
+            "voiceSampleFile": "uploads/sample.wav",
+            "transcription": "Hello there.",
+            "status": "queued",
+            "sampleCleanup": {
+                "mode": "denoise",
+                "durationSeconds": 4,
+                "creditRate": 0.25,
+                "creditSeconds": 1,
+            },
+        }
+    )
+    engine = CaptureEngine()
+    original = samples.download(job["voiceSampleFile"])
+
+    result = run(
+        store,
+        fake_publisher,
+        samples,
+        worker_settings,
+        lambda: engine,
+        enhancer_factory=lambda mode: Denoiser(),
+    )
+
+    assert result == 0
+    assert cleaned_durations == [10_000]
+    assert engine.cleaned_rms == pytest.approx(0.1, abs=1e-3)
+    assert engine.cleaned_samples == 10 * 48_000
+    assert samples.download(job["voiceSampleFile"]) == original
+    assert fake_publisher.events[-1]["sampleCleanupDurationMs"] == 10_000
+    for event in fake_publisher.events:
+        validate_event(event)
 
 
 def test_part_index_reads_the_ecs_override() -> None:

@@ -37,8 +37,8 @@ One instance runs one clone at a time, because CPU inference already uses every 
 `python -m voice_inference.worker` does one clone:
 
 1. Claims the `JOB_ID` document, with `VOICE_JOB_EXECUTION_NAME` as the owner. A lost claim publishes nothing and exits 0.
-2. Downloads the sample and checks `VOICE_SAMPLE_MAX_BYTES` again.
-3. Conditions Chatterbox on the sample once (its first 10 seconds for the speech decoder, 6 for the text-to-speech model), with the job's `expressiveness`. Jobs written before #121 have no sliders and get the defaults.
+2. Downloads the sample and checks `VOICE_SAMPLE_MAX_BYTES` again. For a job with `sampleCleanup.mode: "denoise"` (#163), it copies and loads the shared DeepFilterNet3 model, denoises at most the first ten seconds, trims silence, normalises loudness, and writes a temporary WAV. The original upload is untouched. Split clone tasks each prepare their local sample before conditioning.
+3. Conditions Chatterbox on the original or temporary cleaned sample once (its first 10 seconds for the speech decoder, 6 for the text-to-speech model), with the job's `expressiveness`. Jobs written before #121 have no sliders and get the defaults.
 4. Splits the text at sentence ends into pieces of at most `VOICE_CHUNK_MAX_CHARS` (`chunking.py`; CJK characters count 3), because one Chatterbox generation stops at about 40 seconds of speech. A sentence that is still too long is split at commas, then between words.
 5. Generates each piece in turn on `TORCH_NUM_THREADS` threads, with the job's `language` and `pacing`, and joins them with the 0.15-second crossfade in `assemble.py`, the same one that joins the parts of a split clone.
 6. Uploads the WAV to the samples bucket under `voice_results/`.
@@ -46,6 +46,8 @@ One instance runs one clone at a time, because CPU inference already uses every 
 There is no transcription stage any more: Chatterbox doesn't need to know what the sample says.
 
 A job with `kind: "enhance"` (#162) is an enhancement, not a clone. The worker copies only `deepfilternet/` from `MODEL_BUCKET`, loads DeepFilterNet3 on `TORCH_NUM_THREADS` threads, downloads the recording, and checks that it is no more than 5% and a second longer than the job's `enhancement.durationSeconds`, which credits were reserved from. It converts the recording to mono 48 kHz, denoises it in 30-second chunks that each start 3 seconds early so the model settles, joins them with a 0.5-second crossfade (`enhance.py`), and uploads a 16-bit WAV at the job's `sampleRate` under `voice_results/`. Its completed event carries the recording's length, which settles the credits. Chunking keeps memory flat: see [Voice enhancement](/performance/enhancement).
+
+Sample cleanup uses that same `clean_sample_file` implementation and model but is a clone option, off by default. Its quote is 0.25 credit seconds per processed sample second (up to ten), and the completed event reports the actual cleaned duration for settlement. The API adds a provisional six seconds to the CPU clone estimate.
 
 While it runs, the worker writes a heartbeat straight to the job store every 30 seconds and publishes ordered events to the `JOB_EVENTS_QUEUE_URL` FIFO queue with `jobId` as the message group. Events are the source of truth for job state: the API's event handler applies stages and progress. The worker writes only its claim, the heartbeat, and a fallback result when a final event still can't be published after retries.
 

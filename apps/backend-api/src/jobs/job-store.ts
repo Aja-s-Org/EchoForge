@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'crypto';
 import { JobEvent } from './job-event';
 import { settledCreditSeconds } from '../credits/credit-math';
+import { sampleCleanupCreditSeconds } from '../credits/credit-estimate';
 import { enhanceCreditSeconds } from '../config/enhance-estimate';
 import type { VoiceConsentExemption, VoiceConsentRecord } from '../config/voice-consent';
 import type { EnhanceMode } from '../config/voice-constants';
@@ -133,6 +134,16 @@ export interface VoiceJobEnhancement {
   fileName?: string;
 }
 
+/** Optional cleanup applied to a clone's reference sample (#163). */
+export interface VoiceJobSampleCleanup {
+  mode: 'denoise';
+  /** Effective input duration cleaned, capped to Chatterbox's first ten seconds. */
+  durationSeconds: number;
+  /** Credit rate and quote fixed when the job was accepted. */
+  creditRate: number;
+  creditSeconds: number;
+}
+
 /** Longest `VoiceJobEnhancement.fileName` kept (docs/job-schema.json). */
 export const ENHANCEMENT_FILE_NAME_MAX_LENGTH = 100;
 
@@ -158,6 +169,8 @@ export interface VoiceJob {
   kind?: VoiceJobKind;
   /** Only on enhancement jobs (#162). */
   enhancement?: VoiceJobEnhancement;
+  /** Optional denoise pass on the clone reference sample (#163). */
+  sampleCleanup?: VoiceJobSampleCleanup;
   /** The clone's reference sample, or the recording an enhancement job cleans up. */
   voiceSampleFile: string;
   /** Text to speak; clones only. */
@@ -218,6 +231,8 @@ export interface VoiceJob {
   voiceConsentExempt?: VoiceConsentExemption;
   /** Length of the finished audio, reported by the worker on `completed`. */
   audioDurationMs?: number;
+  /** Actual sample seconds denoised before a clone, reported on completion (#163). */
+  sampleCleanupDurationMs?: number;
   outputFile?: string;
   error?: string;
   metadata?: Record<string, unknown>;
@@ -250,6 +265,7 @@ export type NewVoiceJob = Pick<VoiceJob, 'voiceSampleFile'> &
       VoiceJob,
       | 'kind'
       | 'enhancement'
+      | 'sampleCleanup'
       | 'transcription'
       | 'sampleTranscript'
       | 'language'
@@ -850,11 +866,37 @@ export interface JobStore {
  * An enhancement is charged at most its reservation.
  */
 export function creditChargeFor(
-  job: Pick<VoiceJob, 'status' | 'audioDurationMs' | 'kind' | 'enhancement'> | null,
+  job: Pick<
+    VoiceJob,
+    'status' | 'audioDurationMs' | 'kind' | 'enhancement' | 'sampleCleanup' | 'sampleCleanupDurationMs'
+  > | null,
   reservedSeconds: number,
 ): number {
   if (!job || job.status !== 'completed') return 0;
-  if (job.audioDurationMs === undefined) return reservedSeconds;
+  const cleanupSeconds =
+    job.sampleCleanup === undefined
+      ? 0
+      : job.sampleCleanupDurationMs === undefined
+        ? job.sampleCleanup.creditSeconds
+        : Math.min(
+            job.sampleCleanup.creditSeconds,
+            sampleCleanupCreditSeconds(
+              job.sampleCleanupDurationMs / 1000,
+              job.sampleCleanup.creditRate,
+            ),
+          );
+  if (job.audioDurationMs === undefined) {
+    // The local launcher may not report the clone WAV length. Keep its speech
+    // reservation, but settle a measured cleanup fee instead of charging the
+    // full cleanup quote.
+    if (job.sampleCleanup && job.sampleCleanupDurationMs !== undefined) {
+      return (
+        Math.max(0, reservedSeconds - job.sampleCleanup.creditSeconds) +
+        cleanupSeconds
+      );
+    }
+    return reservedSeconds;
+  }
   // An enhancement (#162) is charged per second of the recording, at the
   // rate fixed when it was accepted; the result is as long as the input.
   // The worker accepts a recording a little longer than declared, so the
@@ -865,7 +907,9 @@ export function creditChargeFor(
       reservedSeconds,
     );
   }
-  return settledCreditSeconds(job.audioDurationMs);
+  const speechSeconds = settledCreditSeconds(job.audioDurationMs);
+  if (!job.sampleCleanup) return speechSeconds;
+  return speechSeconds + cleanupSeconds;
 }
 
 /** Whether a job is an enhancement (#162) rather than a clone. */
@@ -1042,6 +1086,9 @@ export function eventTransition(
     patch.outputFile = event.outputFile;
     patch.completedAt = Number.isNaN(at.getTime()) ? now : at;
     if (event.durationMs !== undefined) patch.audioDurationMs = event.durationMs;
+    if (event.sampleCleanupDurationMs !== undefined) {
+      patch.sampleCleanupDurationMs = event.sampleCleanupDurationMs;
+    }
   } else if (event.type === 'failed') {
     patch.error = event.error;
     patch.completedAt = Number.isNaN(at.getTime()) ? now : at;
@@ -1108,6 +1155,9 @@ function partEventTransition(
     if (event.type === 'completed') {
       patch.outputFile = event.outputFile;
       if (event.durationMs !== undefined) patch.audioDurationMs = event.durationMs;
+      if (event.sampleCleanupDurationMs !== undefined) {
+        patch.sampleCleanupDurationMs = event.sampleCleanupDurationMs;
+      }
     } else {
       patch.error = event.error;
     }
@@ -1155,6 +1205,7 @@ export function makeVoiceJob(
   return {
     ...(input.kind ? { kind: input.kind } : {}),
     ...(input.enhancement ? { enhancement: { ...input.enhancement } } : {}),
+    ...(input.sampleCleanup ? { sampleCleanup: { ...input.sampleCleanup } } : {}),
     voiceSampleFile: input.voiceSampleFile,
     transcription: input.transcription,
     sampleTranscript: input.sampleTranscript,
@@ -1200,6 +1251,7 @@ export function cloneJob(job: VoiceJob): VoiceJob {
     partOutputs: job.partOutputs ? { ...job.partOutputs } : undefined,
     metadata: job.metadata ? { ...job.metadata } : undefined,
     ...(job.enhancement ? { enhancement: { ...job.enhancement } } : {}),
+    ...(job.sampleCleanup ? { sampleCleanup: { ...job.sampleCleanup } } : {}),
     ...(job.credits ? { credits: { ...job.credits } } : {}),
     ...(job.voiceConsent ? { voiceConsent: { ...job.voiceConsent } } : {}),
     leaseUntil: job.leaseUntil ? new Date(job.leaseUntil) : undefined,

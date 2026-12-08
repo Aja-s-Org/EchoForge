@@ -75,6 +75,7 @@ Authorization: Bearer <Cognito ID token>
 | `downloadUrl`, `downloadExpiresAt` | Only while the audio exists; the link works for 15 minutes |
 | `audioExpired` | `true` for a completed clone whose audio is past its 24 hours |
 | `minutesCharged` | The [credits](./credits) the clone used, in minutes to two decimals, once it has finished: the real length of the audio, or `0` for a failed clone (refunded). Absent while running, and for clones from before credits |
+| `sampleCleanup` | Present when the clone denoised its reference sample: `mode: "denoise"` and the actual sample duration processed |
 | `voiceConsent` | The [voice-consent attestation](./clone-a-voice#voice-consent) the user ticked for this clone: `version` and `acceptedAt`. The rest of the record (session and IP hash) is only in the [admin tools](./admin). Absent on admin clones, which are exempt, and on clones from before consent was required |
 
 A page can hold fewer than `limit` entries and still have a `nextCursor`; keep going until `nextCursor` is absent.
@@ -107,6 +108,6 @@ Owned jobs carry an `ownerSub` attribute, and the DynamoDB jobs table has a glob
 
 ## In the web app
 
-**History** in the header's account menu (open it from your name when logged in) opens `#/history`. It shows each clone's time, status (with the reason for a failure), first line, length, backend and the voice consent given (for example "Consent consent-v1 given …"), a download button while the audio exists or "Audio expired" after, and a delete button that asks for confirmation. Older clones load with **Show older clones**. Visitors who aren't logged in are sent to `#/log-in`.
+**History** in the header's account menu (open it from your name when logged in) opens `#/history`. It shows each clone's time, status (with the reason for a failure), first line, length, backend, optional sample-cleanup mode, and the voice consent given (for example "Consent consent-v1 given …"), a download button while the audio exists or "Audio expired" after, and a delete button that asks for confirmation. Older clones load with **Show older clones**. Visitors who aren't logged in are sent to `#/log-in`.
 
 `#/history/<jobId>` is the same page with one clone highlighted and scrolled into view: the link in a [clone-finished email](./accounts#clone-finished-emails) (#120). If that clone isn't listed, the page says so. A visitor who isn't logged in logs in first and then lands back on it.

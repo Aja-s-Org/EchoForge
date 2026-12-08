@@ -1,5 +1,8 @@
 import type { CreditSummary } from '../api/types';
-import { estimateCreditSeconds } from '../lib/creditEstimate';
+import {
+  estimateCreditSeconds,
+  sampleCleanupCreditSeconds,
+} from '../lib/creditEstimate';
 import { formatMinutes, formatUntil } from '../lib/format';
 import { accountHref } from '../state/useRoute';
 
@@ -24,18 +27,27 @@ export function CreditBalance({
   credits,
   signedIn,
   script,
+  cleanupDurationSeconds,
   now = Date.now(),
 }: {
   credits?: CreditSummary;
   signedIn: boolean;
   /** The script exactly as it will be submitted. */
   script: string;
+  /** Reference seconds included in the denoise add-on quote (#163). */
+  cleanupDurationSeconds?: number;
   now?: number;
 }) {
   if (credits?.unlimited) return null;
 
   const estimate = estimateSeconds(script);
+  const cleanup = cleanupDurationSeconds
+    ? sampleCleanupCreditSeconds(cleanupDurationSeconds)
+    : 0;
+  const totalEstimate = estimate + cleanup;
   const remaining = credits?.remainingSeconds;
+  const cleanupCost =
+    cleanup >= 60 ? `${formatMinutes(cleanup)} min` : `${cleanup} sec`;
   const anonymous = credits ? credits.scope === 'anonymous' : !signedIn;
   const signUp = (
     <>
@@ -79,15 +91,18 @@ export function CreditBalance({
     );
   }
 
-  const short = remaining !== undefined && estimate > remaining;
+  const short = remaining !== undefined && totalEstimate > remaining;
   return (
     <div className="credit-balance small" aria-live="polite">
       <p className="muted" data-testid="credit-balance">
         {balance}
       </p>
-      {estimate > 0 && (
+      {(estimate > 0 || cleanup > 0) && (
         <p className={short ? 'field-note warn' : 'subtle'}>
           This script makes about {formatMinutes(estimate)} of audio
+          {cleanup > 0
+            ? `, plus ${cleanupCost} for sample cleanup`
+            : ''}
           {short ? ', more than you have left.' : '.'}
         </p>
       )}

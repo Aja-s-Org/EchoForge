@@ -60,6 +60,12 @@
       "type": "integer",
       "minimum": 0
     },
+    "sampleCleanupDurationMs": {
+      "description": "On a completed clone with cleanup: actual reference-sample duration denoised, in milliseconds (#163).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000
+    },
     "error": {
       "type": "string"
     },

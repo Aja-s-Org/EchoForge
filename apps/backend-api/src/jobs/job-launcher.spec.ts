@@ -16,6 +16,10 @@ function fixture() {
   } as unknown as StorageService;
   const inference = {
     clone: vi.fn().mockResolvedValue({ audio: Buffer.from('wav') }),
+    enhance: vi.fn().mockResolvedValue({
+      audio: Buffer.from('cleaned sample'),
+      inputDurationMs: 8_000,
+    }),
   } as unknown as VoiceInferenceService;
   const events = new JobEventsService(store);
   const launcher = new LocalVoiceJobLauncher(store, storage, inference, events);
@@ -56,6 +60,39 @@ describe('LocalVoiceJobLauncher', () => {
       progress: { stage: 'completed' },
       lastEventSeq: 4,
       outputFile: `voice_results/${job.id}.wav`,
+    });
+  });
+
+  it('cleans the original sample before cloning and reports its measured duration (#163)', async () => {
+    const { store, inference, launcher } = fixture();
+    const job = await store.create({
+      ...newJob,
+      sampleCleanup: {
+        mode: 'denoise',
+        durationSeconds: 8,
+        creditRate: 0.25,
+        creditSeconds: 2,
+      },
+    });
+
+    await launcher.launch(job.id);
+
+    expect(inference.enhance).toHaveBeenCalledWith({
+      audio: Buffer.from('voice sample'),
+      audioFileName: '1234567890-sample.wav',
+      mode: 'denoise',
+      sampleCleanup: true,
+    });
+    expect(inference.clone).toHaveBeenCalledWith(
+      expect.objectContaining({
+        voiceSample: Buffer.from('cleaned sample'),
+        voiceSampleFileName: 'cleaned-sample.wav',
+        text: newJob.transcription,
+      }),
+    );
+    expect(await store.get(job.id)).toMatchObject({
+      status: 'completed',
+      sampleCleanupDurationMs: 8_000,
     });
   });
 

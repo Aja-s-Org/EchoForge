@@ -583,6 +583,7 @@ button {
 }
 .consent-check input:disabled,
 .consent-check input:disabled + span { cursor: default; }
+.sample-cleanup-option { display: grid; gap: 6px; margin: 12px 0 16px; }
 .submit-row { gap: 16px; padding-top: 4px; }
 .form-status {
   flex: 1 1 240px;

@@ -58,6 +58,27 @@ const EXPRESSIVENESS_DESCRIPTION =
 const PACING_DESCRIPTION =
   'Chatterbox cfg_weight, 0 to 1.0 (default 0.5). Lower is slower and more deliberate; 0 carries the least accent over from the sample.';
 
+const sampleCleanup = z
+  .enum(['off', 'denoise'])
+  .optional()
+  .default('off')
+  .describe(
+    'Optional DeepFilterNet denoising of the first ten seconds of the reference sample (#163).',
+  );
+
+const sampleDurationSeconds = (coerce = false) =>
+  (coerce ? z.coerce.number() : z.number())
+    .optional()
+    .refine(
+      (value) =>
+        value === undefined ||
+        (Number.isFinite(value) && value > 0 && value <= 24 * 60 * 60),
+      'sampleDurationSeconds must be positive and at most 86400',
+    )
+    .describe(
+      'Reference sample duration measured by the client; required when sampleCleanup is denoise.',
+    );
+
 export const CloneVoiceSchema = z.object({
   voiceSampleFile: z
     .string({ required_error: 'voiceSampleFile is required' })
@@ -74,6 +95,9 @@ export const CloneVoiceSchema = z.object({
     .max(5000, 'transcription must be 5000 characters or fewer'),
 
   sampleTranscript,
+
+  sampleCleanup,
+  sampleDurationSeconds: sampleDurationSeconds(),
 
   language,
 
@@ -157,6 +181,9 @@ export const UploadAndCloneSchema = z.object({
     .max(5000, 'transcription must be 5000 characters or fewer'),
 
   sampleTranscript,
+
+  sampleCleanup,
+  sampleDurationSeconds: sampleDurationSeconds(true),
 
   language,
 

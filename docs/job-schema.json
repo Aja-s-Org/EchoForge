@@ -68,6 +68,31 @@
         }
       }
     },
+    "sampleCleanup": {
+      "description": "Optional denoise pass on a clone's reference sample (#163). Only the first ten seconds are processed. The credit rate and quote are fixed when the job is accepted.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "durationSeconds", "creditRate", "creditSeconds"],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["denoise"]
+        },
+        "durationSeconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 10
+        },
+        "creditRate": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "creditSeconds": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
     "voiceSampleFile": {
       "description": "A clone's reference sample, or the recording an enhancement job cleans up (#162).",
       "type": "string",
@@ -290,6 +315,12 @@
       "description": "Length of the finished audio in milliseconds, reported by the worker on completed (#115).",
       "type": "integer",
       "minimum": 0
+    },
+    "sampleCleanupDurationMs": {
+      "description": "Actual reference-sample duration denoised before a clone, in milliseconds (#163). Written with completed and used to settle the cleanup fee.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000
     },
     "outputFile": {
       "type": "string",

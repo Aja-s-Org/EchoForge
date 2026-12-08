@@ -15,9 +15,9 @@ An anonymous visitor can listen to their clones in the page but can't download t
 
 ## How a clone is charged
 
-1. **Reserve.** `POST /voice/clone` estimates the length of the audio (see [the estimate](#estimate)). If that estimate is more than the balance left, the clone is refused with `402`. Otherwise the estimate is reserved in the same store transaction that creates the job.
-2. **Settle.** When the clone completes, the charge becomes the real length of the audio in whole seconds, rounded up. The worker reports it as `durationMs` on the `completed` event. A completed clone with no reported length keeps the reservation as its charge.
-3. **Refund.** A clone that fails or times out, or that is deleted before it finishes, gives back its whole reservation.
+1. **Reserve.** `POST /voice/clone` estimates the length of the audio (see [the estimate](#estimate)). If `sampleCleanup` is `denoise`, it adds a cleanup quote of `ceil(min(sampleDurationSeconds, 10) × 0.25)` seconds, at least one. If the total exceeds the balance left, the clone is refused with `402`. The total is reserved in the same store transaction that creates the job.
+2. **Settle.** When the clone completes, the speech charge becomes the real output length in whole seconds, rounded up. A cleanup clone also pays for the actual sample duration denoised at 0.25 credits per second, capped at its quote. The worker reports the sample length on the `completed` event. A completed clone without duration reports keeps the reservation as its charge.
+3. **Refund.** A clone that fails or times out, or that is deleted before it finishes, gives back its whole reservation, including the cleanup fee.
 
 Settling and refunding happen exactly once per clone, in the same transaction as the write that ends the job. If the worker had to write its result straight to the store, the every-minute sweep settles that clone.
 
@@ -35,6 +35,8 @@ The API estimates a reservation from the exact `transcription` sent, untrimmed, 
 - **Very short scripts.** A text under 10 UTF-8 bytes uses an effective speed of `0.3` as a small-reservation safety margin, inherited from the earlier estimator.
 
 The web app uses a copy of the same function to show the cost of a script before it's sent, and a test keeps the two identical. The real length can still come out a little longer (a slow speaker in the sample, long pauses). That overrun is charged as described above.
+
+The web form shows the additional cleanup fee before submission. Only the first ten seconds are cleaned, matching the reference portion used by Chatterbox; the source upload remains unchanged.
 
 ### Refused clones {#insufficient-credits}
 

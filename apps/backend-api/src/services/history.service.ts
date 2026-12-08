@@ -35,6 +35,8 @@ export interface HistoryEntry {
   /** An enhancement job's mode and the recording's length in seconds (#162). */
   /** `fileName` is the recording's name when the job kept it. */
   enhancement?: { mode: EnhanceMode; durationSeconds: number; fileName?: string };
+  /** Cleanup applied to a clone's reference sample (#163). */
+  sampleCleanup?: { mode: 'denoise'; durationSeconds: number };
   /** Characters in the text that was cloned; 0 for an enhancement job. */
   textLength: number;
   /** The first non-empty line of that text, shortened to 120 characters. */
@@ -189,6 +191,17 @@ export class HistoryService {
               mode: job.enhancement.mode,
               durationSeconds: job.enhancement.durationSeconds,
               ...(job.enhancement.fileName ? { fileName: job.enhancement.fileName } : {}),
+            },
+          }
+        : {}),
+      ...(job.sampleCleanup
+        ? {
+            sampleCleanup: {
+              mode: job.sampleCleanup.mode,
+              durationSeconds:
+                job.sampleCleanupDurationMs === undefined
+                  ? job.sampleCleanup.durationSeconds
+                  : job.sampleCleanupDurationMs / 1000,
             },
           }
         : {}),

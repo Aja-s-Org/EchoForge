@@ -19,6 +19,20 @@ export const DEFAULT_CLONE_SECONDS_PER_CHAR = 0.45;
  * defaults above already leave headroom for run-to-run variation.
  */
 export const CLONE_DEADLINE_SAFETY = 0.9;
+/** Conservative RTF and load overhead for denoising a short reference sample (#163). */
+export const SAMPLE_CLEANUP_STARTUP_SECONDS = 5;
+export const SAMPLE_CLEANUP_SECONDS_PER_SECOND = 0.1;
+
+/** Extra wall time for the optional denoise pass, over the first ten seconds. */
+export function estimateSampleCleanupSeconds(durationSeconds: number): number {
+  const cleanedSeconds = Math.min(Math.max(0, durationSeconds), 10);
+  return cleanedSeconds > 0
+    ? Math.ceil(
+        SAMPLE_CLEANUP_STARTUP_SECONDS +
+          cleanedSeconds * SAMPLE_CLEANUP_SECONDS_PER_SECOND
+      )
+    : 0;
+}
 
 export interface CloneTimeModel {
   startupSeconds: number;
@@ -183,12 +197,24 @@ export function routeClone(
   chars: number,
   env: NodeJS.ProcessEnv = process.env,
   preferWarmGpu = false,
+  additionalSeconds = 0,
 ): CloneRoute {
-  const cpu = getCloneTimeModel(env);
+  const cleanupSeconds = Math.max(0, additionalSeconds);
+  const cpuBase = getCloneTimeModel(env);
+  const cpu = {
+    ...cpuBase,
+    startupSeconds: cpuBase.startupSeconds + cleanupSeconds,
+  };
   const cpuEstimate = estimateCloneSeconds(chars, cpu);
-  const gpu = getGpuTimeModel(env);
-  if (gpu !== undefined && (preferWarmGpu || cpuEstimate > gpu.thresholdSeconds)) {
-    const model = preferWarmGpu ? { ...gpu, startupSeconds: 0 } : gpu;
+  const gpuBase = getGpuTimeModel(env);
+  if (gpuBase !== undefined && (preferWarmGpu || cpuEstimate > gpuBase.thresholdSeconds)) {
+    const gpu = {
+      ...gpuBase,
+      startupSeconds: gpuBase.startupSeconds + cleanupSeconds,
+    };
+    const model = preferWarmGpu
+      ? { ...gpu, startupSeconds: cleanupSeconds }
+      : gpu;
     return {
       backend: 'gpu',
       model,
