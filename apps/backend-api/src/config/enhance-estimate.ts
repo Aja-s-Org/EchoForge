@@ -3,29 +3,35 @@
  * accepted, and what it costs in credits.
  *
  * Processing time grows linearly with the length of the recording, on top of
- * a fixed cost per job (task start, model copy and load, upload). The
- * defaults come from local CPU measurements of DeepFilterNet3
- * (docs/performance/enhancement.md), scaled up for Graviton Fargate until the
- * AWS benchmark replaces them. Enhancement always runs on the CPU task: at
- * these rates the GPU's start-up time never pays back (see the same page).
+ * a fixed cost per job (task start, model copy and load, the first model
+ * call). The defaults come from DeepFilterNet3 measured on the Fargate
+ * Graviton task (#167, docs/performance/enhancement.md), with the headroom
+ * given below. Enhancement always runs on the CPU task: a cold GPU start takes
+ * longer than the CPU task needs for an hour of audio (see the same page).
  */
 import { CLONE_DEADLINE_SAFETY } from './clone-estimate';
 import type { EnhanceMode } from './voice-constants';
 
-/** Fixed per-job time: task start, model copy (8 MB) and load, upload. */
-export const DEFAULT_ENHANCE_STARTUP_SECONDS = 75;
+/**
+ * Fixed per-job time: task start (44-58 s measured), model copy and load
+ * (about 2 s), and the first model call in a fresh task, which takes 12-17 s
+ * longer than later ones. The slowest job measured spent about 80 s on
+ * these; 90 s leaves 10 s for a slower start.
+ */
+export const DEFAULT_ENHANCE_STARTUP_SECONDS = 90;
 /**
  * Processing seconds per second of recording for `denoise`, on the 4 vCPU
- * Fargate task. Measured locally at 0.016-0.022 with 4 threads; the default
- * allows about five times that for the slower Graviton cores.
+ * Fargate Graviton task: 0.043-0.045 on Graviton3 and 0.062-0.063 on the
+ * Graviton2 hosts Fargate sometimes uses, plus about 0.002 to encode and
+ * upload the result. The default is the slowest of these (0.065) plus 15%.
  */
-export const DEFAULT_ENHANCE_DENOISE_SECONDS_PER_SECOND = 0.1;
+export const DEFAULT_ENHANCE_DENOISE_SECONDS_PER_SECOND = 0.075;
 /**
  * The most processing time one job may be planned for. The longest
  * recording accepted is this divided by the rate: 3,600 s (one hour) with
- * the defaults, which the worker handles in about 3 GB of memory.
+ * the defaults, which the worker handled in 2.5 GB of the task's 16 GiB.
  */
-export const DEFAULT_ENHANCE_MAX_PROCESSING_SECONDS = 360;
+export const DEFAULT_ENHANCE_MAX_PROCESSING_SECONDS = 270;
 /**
  * Credit seconds charged per second of input, per mode (#162): denoising a
  * minute of recording costs 15 credit seconds. Configurable with

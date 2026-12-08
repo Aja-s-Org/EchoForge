@@ -479,7 +479,7 @@ describe('VoiceService web sessions', () => {
       const result = await service.enhanceVoice(request, '203.0.113.9', SID_A, 'sub-ada');
 
       expect(result).toMatchObject({ status: 'queued', creditSeconds: 31 });
-      expect(result.estimatedTime).toBe(Math.ceil(75 + 61.2 * 0.1));
+      expect(result.estimatedTime).toBe(Math.ceil(90 + 61.2 * 0.075));
       const job = (await store.get(result.jobId))!;
       expect(job.kind).toBe('enhance');
       expect(job.transcription).toBeUndefined();
@@ -497,9 +497,9 @@ describe('VoiceService web sessions', () => {
     });
 
     it('refuses a recording longer than the deployment allows, before touching storage', async () => {
-      vi.stubEnv('VOICE_ENHANCE_MAX_PROCESSING_SECONDS', '5');
+      vi.stubEnv('VOICE_ENHANCE_MAX_PROCESSING_SECONDS', '4');
       await expect(service.enhanceVoice(request, undefined, SID_A)).rejects.toThrow(
-        /longest this deployment enhances is 50 s/,
+        /longest this deployment enhances is 53 s/,
       );
       expect(await store.list()).toEqual([]);
     });

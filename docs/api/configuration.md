@@ -124,13 +124,13 @@ AWS Terraform supplies GPU routing/time-model values from `voice_gpu_*` only whe
 
 ## Voice enhancement {#voice-enhancement}
 
-[Enhancement jobs](/api/enhance) (#162) always run on the CPU task. Their estimate is a fixed start-up plus a rate per second of recording, and the longest recording accepted follows from the rate. Settings that differ by mode are named after it (`DENOISE` for `denoise`). The defaults come from [local measurements](/performance/enhancement) and leave a wide margin until [#167](https://github.com/Aja-s-Org/EchoForge/issues/167) measures AWS. Terraform sets each from the `voice_enhance_*` variable of the same name.
+[Enhancement jobs](/api/enhance) (#162) always run on the CPU task. Their estimate is a fixed start-up plus a rate per second of recording, and the longest recording accepted follows from the rate. Settings that differ by mode are named after it (`DENOISE` for `denoise`). The defaults come from [measurements on the Fargate Graviton task](/performance/enhancement) (#167), which also gives their headroom. Terraform sets each from the `voice_enhance_*` variable of the same name.
 
 | Variable                                   | Default | Notes                                                                                                                                                                    |
 | ------------------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `VOICE_ENHANCE_STARTUP_SECONDS`            | `75`    | Fixed seconds per job: task start, model copy (8 MB) and load, upload                                                                                                    |
-| `VOICE_ENHANCE_DENOISE_SECONDS_PER_SECOND` | `0.1`   | Processing seconds per second of recording for `denoise`                                                                                                                 |
-| `VOICE_ENHANCE_MAX_PROCESSING_SECONDS`     | `360`   | Most processing time one job is planned for; the longest recording is this divided by the rate (3,600 s with the defaults), and shorter when `VOICE_JOB_DEADLINE_SECONDS` is set |
+| `VOICE_ENHANCE_STARTUP_SECONDS`            | `90`    | Fixed seconds per job: task start, model copy (8 MB) and load, the slower first model call                                                                               |
+| `VOICE_ENHANCE_DENOISE_SECONDS_PER_SECOND` | `0.075` | Processing seconds per second of recording for `denoise`, including encoding and uploading the result                                                                    |
+| `VOICE_ENHANCE_MAX_PROCESSING_SECONDS`     | `270`   | Most processing time one job is planned for; the longest recording is this divided by the rate (3,600 s with the defaults), and shorter when `VOICE_JOB_DEADLINE_SECONDS` is set |
 | `VOICE_ENHANCE_DENOISE_CREDIT_RATE`        | `0.25`  | Credit seconds charged per second of recording for `denoise`: 15 credit seconds per minute of recording. See [Credits](/api/credits#enhancements)                          |
 
 ## Legacy
