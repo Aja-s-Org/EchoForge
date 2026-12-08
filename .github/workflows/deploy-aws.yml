@@ -490,11 +490,21 @@ jobs:
       # off. The History link needs the site's public URL, which the Lambda
       # can't take from the CloudFront distribution in Terraform (a cycle), so
       # it comes from the NOTIFY_SITE_URL variable or the existing web_url output.
+      # COGNITO_SES_EMAIL=true (a repository variable, #147) also sends
+      # Cognito's sign-up and reset codes through that sender; anything else,
+      # or unset, passes false, Cognito's built-in sender.
       - name: notification settings
         env:
           NOTIFY_SENDER_EMAIL: ${{ secrets.NOTIFY_SENDER_EMAIL || vars.NOTIFY_SENDER_EMAIL }}
           NOTIFY_SITE_URL: ${{ vars.NOTIFY_SITE_URL }}
+          COGNITO_SES_EMAIL: ${{ vars.COGNITO_SES_EMAIL }}
         run: |
+          cognito_ses=false
+          if [ "$COGNITO_SES_EMAIL" = "true" ]; then
+            cognito_ses=true
+          fi
+          echo "TF_VAR_cognito_ses_email=$cognito_ses" >> "$GITHUB_ENV"
+          echo "Cognito emails through SES: $cognito_ses"
           sender="$(printf '%s' "$NOTIFY_SENDER_EMAIL" | tr -d '[:space:]')"
           if [ -n "$sender" ]; then
             echo "::add-mask::$sender"

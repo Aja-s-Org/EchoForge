@@ -560,6 +560,17 @@ variable "notify_site_url" {
   }
 }
 
+variable "cognito_ses_email" {
+  type        = bool
+  default     = false
+  description = "Send Cognito's sign-up codes and password resets through the SES identity of notify_sender_email (#147) instead of Cognito's built-in sender (about 50 emails a day). Off by default. Turn it on only after the sender is verified and the account has SES production access, or the apply fails or emails to unverified addresses are not delivered (docs/deploy/aws/notifications.md). Switching it either way updates the user pool in place"
+
+  validation {
+    condition     = !var.cognito_ses_email || trimspace(var.notify_sender_email) != ""
+    error_message = "cognito_ses_email needs notify_sender_email: Cognito sends as that SES identity."
+  }
+}
+
 variable "notify_min_seconds" {
   type        = number
   default     = 300

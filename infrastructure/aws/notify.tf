@@ -11,12 +11,19 @@
 #   2. Request SES production access. Until then SES delivers only to
 #      verified addresses (the sandbox).
 #
-# Cognito's own emails (sign-up codes, password resets) still use Cognito's
-# built-in sender; moving them onto this identity is a follow-up (#147).
+# Cognito's own emails (sign-up codes, password resets) use Cognito's built-in
+# sender unless cognito_ses_email is on; then they go out through this
+# identity too (#147, cognito.tf).
 locals {
   notify_sender = trimspace(var.notify_sender_email)
   # The address is sensitive; whether there is one is not, and count needs it.
   notify_enabled = nonsensitive(local.notify_sender != "")
+
+  # The variable's validation already requires a sender; the && keeps the
+  # [0] index in cognito.tf safe whatever happens to that check.
+  cognito_ses_email = var.cognito_ses_email && local.notify_enabled
+  # Public in every email sent, like VOICE_NOTIFY_FROM below.
+  cognito_from_address = "EchoForge <${nonsensitive(local.notify_sender)}>"
 
   # The CloudFront domain can't be used here: the distribution depends on the
   # API Function URL, so the Lambda can't depend on the distribution.

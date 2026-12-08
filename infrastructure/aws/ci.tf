@@ -409,11 +409,18 @@ data "aws_iam_policy_document" "deploy_terraform" {
     condition {
       test     = "StringLike"
       variable = "iam:AWSServiceName"
+      # email.cognito-idp: AWSServiceRoleForAmazonCognitoIdpEmailService,
+      # which Cognito creates when cognito_ses_email first points the user
+      # pool at SES (#147). It can only send email (ses:SendEmail and
+      # ses:SendRawEmail). The deploy role's other Cognito and SES calls are
+      # covered by PowerUserAccess, and no role is passed, so nothing else
+      # is needed.
       values = [
         "autoscaling.amazonaws.com",
         "ecs.amazonaws.com",
         "ecs.application-autoscaling.amazonaws.com",
         "elasticloadbalancing.amazonaws.com",
+        "email.cognito-idp.amazonaws.com",
       ]
     }
   }

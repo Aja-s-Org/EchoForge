@@ -3,8 +3,8 @@
 # The Lite tier is free up to 10,000 monthly active users, and the pool is
 # billed per active user only, so it adds no always-on cost. Emails (sign-up
 # codes and password resets) use Cognito's built-in sender, which allows about
-# 50 messages a day. The "clone finished" emails (#120, notify.tf) use SES;
-# moving these onto the same SES identity is a later issue.
+# 50 messages a day, unless cognito_ses_email moves them onto the SES identity
+# the "clone finished" emails use (#120 and #147, notify.tf).
 #
 # The browser never calls Cognito directly. The app client has a secret, so
 # Cognito refuses SignUp, InitiateAuth, ForgotPassword and the other public
@@ -44,8 +44,20 @@ resource "aws_cognito_user_pool" "accounts" {
     }
   }
 
+  # Off (the default): Cognito's built-in sender, exactly as before #147, so
+  # the pool shows no diff. On (cognito_ses_email): the SES identity from
+  # notify.tf. Either way UpdateUserPool changes it in place; no
+  # email_configuration argument forces a new pool. Cognito checks the
+  # identity is verified during that update, so turn it on only after the
+  # sender is verified and SES production access is granted. Cognito sends
+  # through its AWSServiceRoleForAmazonCognitoIdpEmailService service-linked
+  # role, which it creates on the first such update (ci.tf lets the deploy
+  # role do that); a same-account identity needs no sending-authorization
+  # policy.
   email_configuration {
-    email_sending_account = "COGNITO_DEFAULT"
+    email_sending_account = local.cognito_ses_email ? "DEVELOPER" : "COGNITO_DEFAULT"
+    source_arn            = local.cognito_ses_email ? aws_sesv2_email_identity.notify[0].arn : null
+    from_email_address    = local.cognito_ses_email ? local.cognito_from_address : null
   }
 
   verification_message_template {
