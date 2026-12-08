@@ -47,7 +47,7 @@ export const ENHANCE_FAILURE_MESSAGE =
 const ENHANCE_TIMEOUT_MESSAGE =
   'It ran out of time. Try a shorter recording, or split it into several parts.';
 export const RECORDING_TOO_LONG_MESSAGE =
-  'This recording is longer than your browser reported. Convert it to WAV or MP3 and try again.';
+  'This recording is longer than your browser reported. Re-save it (for example as WAV or a constant-bit-rate MP3) and try again.';
 
 export type JobKind = 'clone' | 'enhance';
 
@@ -64,7 +64,8 @@ export function failureReason(error: string | undefined, kind: JobKind = 'clone'
   if (kind === 'enhance') {
     if (
       error &&
-      (error.startsWith('RecordingTooLongError') || error === RECORDING_TOO_LONG_MESSAGE)
+      (error.startsWith('RecordingTooLongError') ||
+        error.startsWith('This recording is longer than your browser reported'))
     ) {
       return RECORDING_TOO_LONG_MESSAGE;
     }

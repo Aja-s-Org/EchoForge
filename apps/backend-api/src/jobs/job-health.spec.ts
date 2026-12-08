@@ -303,6 +303,6 @@ describe('userFacingJobError (#132)', () => {
         'enhance',
       ),
     ).toBe(RECORDING_TOO_LONG_MESSAGE);
-    expect(RECORDING_TOO_LONG_MESSAGE).toMatch(/WAV or MP3/);
+    expect(RECORDING_TOO_LONG_MESSAGE).toMatch(/constant-bit-rate MP3/);
   });
 });
