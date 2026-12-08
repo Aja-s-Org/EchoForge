@@ -30,16 +30,16 @@ Failure refunds the clone and cleanup reservations.
 
 The API currently adds a provisional six seconds to the CPU clone estimate.
 That is based on the standalone denoiser's conservative RTF, not on a
-dedicated Graviton measurement. Replace it with an AWS measurement when
-available.
+dedicated Graviton measurement. Issue [#175](https://github.com/Aja-s-Org/EchoForge/issues/175)
+tracks the AWS timing work that will replace this estimate.
 
 ## Quality evaluation status
 
-**Pending:** no redistributable, consented reference-sample set was available
-for this implementation pass. Do not treat unit tests or synthetic tones as a
-speaker-quality evaluation. Before calling #163 fully complete, compare
-cleaned and original references on consented noisy, music-backed and already
-clean samples:
+**Pending (#175):** no redistributable, consented reference-sample set was
+available for this implementation pass. Do not treat unit tests or synthetic
+tones as a speaker-quality evaluation. Issue [#175](https://github.com/Aja-s-Org/EchoForge/issues/175)
+tracks comparing cleaned and original references on consented noisy,
+music-backed and already clean samples:
 
 - Generate matched clones with and without cleanup.
 - Record ECAPA cosine speaker similarity against the original speaker and

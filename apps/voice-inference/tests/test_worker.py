@@ -121,7 +121,7 @@ def test_clone_cleans_the_sample_before_conditioning_and_keeps_the_upload(
             return super().clone(request)
 
     store = FakeStore()
-    samples = FakeSampleStorage(wav_bytes(seconds=14.0, sample_rate=16_000))
+    samples = FakeSampleStorage(wav_bytes(seconds=14.0, sample_rate=48_000))
     cleaned_durations: list[int] = []
     clean_sample = worker.clean_sample_file
 

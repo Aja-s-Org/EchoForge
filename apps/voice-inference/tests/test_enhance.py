@@ -172,6 +172,20 @@ class TestSampleCleanup:
         assert len(result.audio) == 10 * RATE
         assert float(np.sqrt(np.mean(np.square(result.audio)))) == pytest.approx(0.1, abs=1e-3)
 
+    def test_trims_leading_and_trailing_quiet_frames_with_numpy(self) -> None:
+        audio = np.concatenate(
+            [
+                np.zeros(RATE, dtype=np.float32),
+                tone(2.0),
+                np.zeros(RATE, dtype=np.float32),
+            ]
+        )
+
+        trimmed = enh.trim_and_normalize(audio)
+
+        assert 1.8 * RATE < len(trimmed) < 2.2 * RATE
+        assert float(np.sqrt(np.mean(np.square(trimmed)))) == pytest.approx(0.1, abs=1e-3)
+
 
 class TestDeepFilterNetDenoiser:
     def test_load_needs_the_staged_files(self, tmp_path: Path) -> None:
