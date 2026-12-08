@@ -96,7 +96,7 @@ Queues a clone from an uploaded sample. [Details](./clone-a-voice#_3-queue-the-c
 | `voiceConsent` | object | web token, except admins | `{ "accepted": true, "version": "consent-v1" }`: the [voice-consent attestation](./clone-a-voice#voice-consent). API-key clients and admins are exempt; the key holder is responsible for consent |
 
 With a web token, an optional `X-Account-Token: <Cognito ID token>` header saves the clone to that account's [history](./history) and keeps its record for 30 days. API-key requests ignore the header.
-Cleanup denoises, trims silence and normalises the first ten seconds with DeepFilterNet3. It adds `ceil(min(sampleDurationSeconds, 10) × 0.25)` credit seconds (at least one when enabled) and about six seconds to the CPU clone estimate. The uploaded original is kept unchanged.
+Cleanup denoises, trims silence and normalises the first ten seconds with DeepFilterNet3. It adds `ceil(min(sampleDurationSeconds, 10) × 0.25)` credit seconds (at least one when enabled) and five seconds to the CPU clone estimate ([measured on AWS](/performance/sample-cleanup#time)). The uploaded original is kept unchanged.
 
 | Status | When |
 |---|---|

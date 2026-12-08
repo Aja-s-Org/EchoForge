@@ -12,7 +12,7 @@ How fast DeepFilterNet3 cleans up a recording on AWS, how much memory it needs, 
 
 ## Results
 
-The first recording in each task ran in a fresh container, as every real job does; later ones ran in the same container, in new processes. The first model call in a fresh container takes 12 to 17 seconds longer than later ones, on the T4 as well (most likely the libraries being read from a cold disk), so first runs are shown apart. That extra time is part of the fixed cost below, not of the rate.
+The first recording in each task ran in a fresh container, as every real job does; later ones ran in the same container, in new processes. The first model call in a fresh container takes 12 to 17 seconds longer than later ones, on the T4 as well (most likely the libraries being read from a cold disk; [#175](/performance/sample-cleanup#time) found it is the first resample importing librosa, not the model itself), so first runs are shown apart. That extra time is part of the fixed cost below, not of the rate.
 
 **Fargate Graviton, 4 vCPU**
 
