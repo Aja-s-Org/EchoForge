@@ -1,3 +1,17 @@
+## 0.1.0-alpha.39 (2026-12-08)
+
+### 🚀 Features
+
+- add optional clone sample cleanup ([27ba297](https://github.com/Aja-s-Org/EchoForge/commit/27ba297))
+
+### 🩹 Fixes
+
+- process actual sample duration for cleanup ([2900c1c](https://github.com/Aja-s-Org/EchoForge/commit/2900c1c))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.38 (2026-12-08)
 
 ### 🚀 Features

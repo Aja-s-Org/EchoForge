@@ -1,6 +1,6 @@
 {
   "name": "backend-api",
-  "version": "0.1.0-alpha.38",
+  "version": "0.1.0-alpha.39",
   "private": true,
   "type": "commonjs",
   "dependencies": {
@@ -13,7 +13,7 @@
     "@aws-sdk/client-sqs": "^3.1183.0",
     "@aws-sdk/lib-dynamodb": "^3.1033.0",
     "@codegenie/serverless-express": "^4.17.0",
-    "@echoforge/storage-utils": "0.1.0-alpha.38",
+    "@echoforge/storage-utils": "0.1.0-alpha.39",
     "@nestjs/common": "^11.1.19",
     "@nestjs/core": "^11.1.19",
     "@nestjs/platform-express": "^11.1.19",
