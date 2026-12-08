@@ -872,5 +872,59 @@ describe.skipIf(!endpoint)('DynamoDBJobStore (DynamoDB Local)', () => {
       // Holds and balances are internal items: never listed as jobs.
       expect((await store.list()).map((job) => job.id)).toEqual([result.job.id]);
     });
+
+    it('caps an enhancement the sweep settles at its quote (#162)', async () => {
+      const store = makeStore();
+      const sid = 'a'.repeat(32);
+      const result = await store.createWebSessionJob({
+        voiceSampleFile: `uploads/${sid}/a.wav`,
+        transcription: '',
+        webSessionId: sid,
+        maxActiveJobs: 5,
+        maxClonesPerHour: 5,
+        clonesSince: new Date(0),
+        kind: 'enhance',
+        enhancement: {
+          mode: 'denoise',
+          durationSeconds: 61,
+          creditRate: 0.25,
+          sampleRate: 48000,
+          outputFormat: 'wav',
+        },
+        creditReservation: {
+          seconds: 16,
+          accounts: [
+            {
+              id: 'user:e:d',
+              allowanceSeconds: 900,
+              expiresAt: new Date(Date.now() + 86_400_000),
+            },
+          ],
+        },
+      });
+      if (result.outcome !== 'created') throw new Error(result.outcome);
+      // 64.5 s × 0.25 would be 17, more than the 16 quoted.
+      await client.send(
+        new UpdateItemCommand({
+          TableName: JOBS_TABLE,
+          Key: { id: { S: result.job.id } },
+          UpdateExpression:
+            'SET #status = :completed, outputFile = :file, audioDurationMs = :ms',
+          ExpressionAttributeNames: { '#status': 'status' },
+          ExpressionAttributeValues: {
+            ':completed': { S: 'completed' },
+            ':file': { S: 'voice_results/x.wav' },
+            ':ms': { N: '64500' },
+          },
+        })
+      );
+
+      expect(await store.settleTerminalCredits()).toBe(1);
+      expect((await store.getCreditBalances(['user:e:d']))[0]?.usedSeconds).toBe(16);
+      expect((await store.get(result.job.id))?.credits).toEqual({
+        reservedSeconds: 16,
+        chargedSeconds: 16,
+      });
+    });
   });
 });

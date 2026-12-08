@@ -52,7 +52,7 @@ A web clone by an anonymous or signed-in user carries `voiceConsent` (#119): the
 
 ## Enhancement jobs
 
-An [enhancement](/api/enhance) (#162) is a job with `kind: "enhance"` and an `enhancement` map (`mode`, `durationSeconds`, `creditRate`, `sampleRate`, `outputFormat`) instead of a `transcription`; a job without `kind` is a clone. It goes through the same lifecycle, limits, expiry, history and credit holds. Its reservation is the recording's length times `creditRate`, rounded up, and a completed enhancement settles to the length the worker measured times the same rate. The daily usage record counts those seconds again in `enhanceSeconds`, so the admin usage report can show how much of the day was enhancement.
+An [enhancement](/api/enhance) (#162) is a job with `kind: "enhance"` and an `enhancement` map (`mode`, `durationSeconds`, `creditRate`, `sampleRate`, `outputFormat`) instead of a `transcription`; a job without `kind` is a clone. It goes through the same lifecycle, limits, expiry, history and credit holds. Its reservation is the recording's length times `creditRate`, rounded up, and a completed enhancement settles to the length the worker measured times the same rate, capped at the reservation (`creditChargeFor`, used by every store and the orphan-hold sweep). The daily usage record counts those seconds again in `enhanceSeconds`, so the admin usage report can show how much of the day was enhancement.
 
 ## Tests
 

@@ -847,6 +847,7 @@ export interface JobStore {
  * Seconds to charge for a job's reservation when it settles: the real
  * duration rounded up to whole seconds for a completed job (the reservation
  * when the worker did not report one), and nothing for any other outcome.
+ * An enhancement is charged at most its reservation.
  */
 export function creditChargeFor(
   job: Pick<VoiceJob, 'status' | 'audioDurationMs' | 'kind' | 'enhancement'> | null,
@@ -856,8 +857,13 @@ export function creditChargeFor(
   if (job.audioDurationMs === undefined) return reservedSeconds;
   // An enhancement (#162) is charged per second of the recording, at the
   // rate fixed when it was accepted; the result is as long as the input.
+  // The worker accepts a recording a little longer than declared, so the
+  // charge is capped at the reservation: never more than the quote.
   if (job.kind === 'enhance' && job.enhancement) {
-    return enhanceCreditSeconds(job.audioDurationMs / 1000, job.enhancement.creditRate);
+    return Math.min(
+      enhanceCreditSeconds(job.audioDurationMs / 1000, job.enhancement.creditRate),
+      reservedSeconds,
+    );
   }
   return settledCreditSeconds(job.audioDurationMs);
 }
