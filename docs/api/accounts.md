@@ -45,7 +45,7 @@ Errors use the usual `{ statusCode, message }` body, with a message that can be 
 ## Passwords and email
 
 - At least 8 characters, with an uppercase letter, a lowercase letter and a number.
-- Codes come from Cognito's built-in email sender. It allows about 50 emails a day for the whole pool, which is enough for now; SES is a later change.
+- Codes come from Cognito's built-in email sender by default. It allows about 50 emails a day for the whole account. A deploy can send them through Amazon SES instead ([AWS clone-finished emails › Cognito's own emails](/deploy/aws/notifications#cognito-s-own-emails), #147); the API does not change.
 - Log-in and forgot password answer the same for an unknown email as for a wrong password, so they don't reveal who has an account. Sign-up does say that an email is taken.
 
 ## Settings {#settings}

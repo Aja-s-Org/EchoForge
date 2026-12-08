@@ -74,6 +74,8 @@ See [Clone-finished emails](/api/accounts#clone-finished-emails) (#120). A signe
 | `VOICE_NOTIFY_SITE_URL`    | none    | The site's public URL, e.g. `https://d111111abcdef8.cloudfront.net`; the email links to `<url>/#/history/<jobId>`. Emails are off without it. Terraform: `notify_site_url`, else `https://<web_custom_domain>`, else the deploy workflow's `web_url` |
 | `VOICE_NOTIFY_MIN_SECONDS` | `300`   | Only clones whose estimate (`estimatedTime`) is over this get an email; about 423 Latin characters at the default CPU estimate. Terraform: `notify_min_seconds`                                                                                     |
 
+Cognito's own sign-up and password-reset emails need no API variable: Cognito sends them itself. The Terraform variable `cognito_ses_email` (default `false`) moves them from Cognito's built-in sender, about 50 a day, onto the same SES sender ([AWS › Cognito's own emails](/deploy/aws/notifications#cognito-s-own-emails), #147).
+
 `JOB_FAILURE_CLEANUP` (below) decides how the email is triggered too: `stream` sends it from the jobs table stream, `inline` straight after the API's own write to `completed` or `failed`.
 
 ## Jobs

@@ -40,8 +40,8 @@ On the very first deploy of a new stack none of these exists yet, so the emails 
 - **The jobs table stream mapping** (`aws_lambda_event_source_mapping.job_failures`, #132) gets a second filter: besides moves into `failed`, it passes moves into `completed` on a job with an `ownerSub`. Filter changes are in place; the resource keeps its name, because a renamed mapping would be replaced and could miss records. Anonymous completions and progress writes still never invoke the Lambda.
 - **SES**, only when `notify_sender_email` is set: one email identity and an inline policy `ses-send-clone-emails` on the API role allowing `ses:SendEmail` on that identity's ARN and nothing else.
 - **No new DynamoDB index or table.** The claim that stops a second email is a `notifiedAt` attribute on the job item, set with a conditional `UpdateItem` the API role can already make. The API role also already has `cognito-idp:AdminGetUser` on the pool, for the admin tools.
-- **Variables:** `notify_sender_email` (sensitive, default empty), `notify_site_url` (default empty) and `notify_min_seconds` (default `300`). The API reads them as `VOICE_NOTIFY_FROM`, `VOICE_NOTIFY_SITE_URL` and `VOICE_NOTIFY_MIN_SECONDS`, with `VOICE_NOTIFY_MAILER` set to `ses` or `off` ([configuration](/api/configuration#clone-finished-emails)).
-- The deploy role's PowerUserAccess already covers SES, so `ci.tf` does not change.
+- **Variables:** `notify_sender_email` (sensitive, default empty), `notify_site_url` (default empty) and `notify_min_seconds` (default `300`). The API reads them as `VOICE_NOTIFY_FROM`, `VOICE_NOTIFY_SITE_URL` and `VOICE_NOTIFY_MIN_SECONDS`, with `VOICE_NOTIFY_MAILER` set to `ses` or `off` ([configuration](/api/configuration#clone-finished-emails)). `cognito_ses_email` (default `false`) only changes the user pool ([below](#cognito-s-own-emails)).
+- The deploy role's PowerUserAccess already covers SES. `ci.tf` changes only for [Cognito's own emails](#cognito-s-own-emails), which add one service-linked role name.
 
 ## At most one email
 
@@ -56,7 +56,38 @@ An email problem never holds up failure cleanup: every record in a stream batch 
 
 ## Cognito's own emails
 
-Sign-up codes and password resets still use Cognito's built-in sender, which allows about 50 emails a day. Pointing Cognito at this SES identity would lift that limit, but it is not an in-place change that is safe to make in the same release: Cognito checks the identity is verified when the pool is updated, so the apply would fail until the sender is verified, and it needs a service-linked role the deploy role may not create today. It is left as a follow-up (#147).
+By default, sign-up codes and password resets use Cognito's built-in sender (`COGNITO_DEFAULT`), which allows about 50 emails a day for the whole AWS account; past that, new users get no code until the next day. The `cognito_ses_email` variable (#147, default `false`) sends them through this SES identity instead, which removes that cap. They then cost the same as other SES email, about $0.10 per 1,000.
+
+### Before you turn it on
+
+Both of these must already be true, or the switch fails:
+
+1. **The sender is verified** (step 3 of [Turning it on](#turning-it-on)). Cognito checks the identity while it updates the pool, so with an unverified sender the whole apply fails.
+2. **The account has SES production access** (step 4). In the sandbox SES delivers only to verified addresses, so codes to every other new user bounce and nobody can sign up. Check it with:
+
+   ```bash
+   aws sesv2 get-account --region us-west-2 --query ProductionAccessEnabled
+   ```
+
+   It must print `true`.
+
+### Switching Cognito to SES
+
+1. Set the `COGNITO_SES_EMAIL` repository variable to `true` (**Settings** › **Secrets and variables** › **Actions** › **Variables**). The deploy workflow passes it to Terraform as `cognito_ses_email`, and passes `false` when it is unset or anything else. Locally, set `cognito_ses_email = true` in a gitignored `secrets.auto.tfvars` or `TF_VAR_cognito_ses_email=true`.
+2. Deploy (push a release tag). The plan shows `aws_cognito_user_pool.accounts` as **update in-place**, with `email_configuration` changing to `DEVELOPER`, the identity's ARN as `source_arn` and `EchoForge <sender>` as `from_email_address`. If it ever says `must be replaced`, stop.
+3. Sign up with a new address, or use **Forgot password**. The code now comes from the sender address.
+
+`cognito_ses_email` needs `notify_sender_email`: the plan fails validation if the sender is empty. Turning off the clone-finished emails therefore means turning this off first, or in the same deploy.
+
+### Rolling back
+
+Delete the `COGNITO_SES_EMAIL` variable (or set it to `false`) and deploy. The pool goes back to `COGNITO_DEFAULT` in place, with the 50-a-day limit; accounts, passwords and pending codes are untouched. If SES suspends sending or the sender loses verification, Cognito's emails stop too, so roll back the same way.
+
+### What it changes in AWS
+
+- **Cognito:** only the pool's `email_configuration`, through `UpdateUserPool`. In the AWS provider none of its arguments forces a new pool (only `alias_attributes`, `username_attributes` and `username_configuration` do), so both directions are in place. With the variable off the block is exactly what it was before #147, so a deploy shows no change to the pool.
+- **A service-linked role:** on the first update to `DEVELOPER`, Cognito creates `AWSServiceRoleForAmazonCognitoIdpEmailService`, which can only send email through SES. The deploy role may create it: `ci.tf` allows `iam:CreateServiceLinkedRole` for `email.cognito-idp.amazonaws.com` next to the ECS and autoscaling services. PowerUserAccess already covers the Cognito and SES calls, and no role is passed, so nothing else is added. Cognito keeps the role after a rollback; it is free, and IAM lets you delete it only once no pool uses SES.
+- **No SES identity policy.** Cognito sends through that service-linked role in the same account and Region, so the identity needs no sending-authorization policy. Cognito's docs describe one only for its default sender with a custom From address, or for an identity in another Region.
 
 ## Checking a deploy
 

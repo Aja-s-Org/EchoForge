@@ -39,7 +39,7 @@ The old starter configuration (default VPC, one always-on ECS service, port
 | `aws_lambda_function_url.api`                                              | HTTPS API origin; direct HTTP requests are rejected, use `web_url` (#79)                                                   |
 | `aws_secretsmanager_secret.*`                                              | Web-session signing key, API keys, Turnstile secret (#78)                                                                  |
 | `aws_iam_role.api_lambda`                                                  | API Lambda execution role with least-privilege storage/queue/DynamoDB/ECS/secrets access (#78)                             |
-| `aws_cognito_user_pool.accounts`                                           | Lite-tier user pool for email/password accounts, codes sent by Cognito's built-in email (#114)                             |
+| `aws_cognito_user_pool.accounts`                                           | Lite-tier user pool for email/password accounts, codes sent by Cognito's built-in email or SES (#114, #147)                |
 | `aws_cognito_user_pool_client.web`                                         | App client with a secret only the API Lambda holds, so account calls go through the API (#114)                             |
 | `aws_cognito_user_group.admin`, `aws_lambda_function.admin_bootstrap`      | Admin group and the post-confirmation trigger that adds `admin_emails` to it ([First admin](#first-admin), #117)           |
 | `aws_s3_bucket.web`                                                        | Private bucket for `dist/apps/web`, readable only by CloudFront through OAC ([Web app](#web-app))                          |
@@ -135,6 +135,13 @@ emails come from, and deploy. Then, by hand:
 Empty (the default) creates nothing and sends nothing. The `custom:notify_long`
 attribute it adds to the user pool is added in place. Details:
 [AWS clone-finished emails](../../docs/deploy/aws/notifications.md).
+
+Once the sender is verified and SES production access is granted, the
+`COGNITO_SES_EMAIL=true` repository variable (`cognito_ses_email`, default
+`false`) also sends Cognito's sign-up codes and password resets through it,
+lifting the built-in sender's limit of about 50 a day (#147). Both directions
+update the user pool in place. Details:
+[Cognito's own emails](../../docs/deploy/aws/notifications.md#cognito-s-own-emails).
 
 ## Deploy identity
 
