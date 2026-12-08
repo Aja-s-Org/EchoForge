@@ -113,8 +113,8 @@ export function EnhancePanel({
     }
     setFileError(undefined);
     setChosen({ file });
-    // The worker refuses a recording much longer than this, so MP3s (whose
-    // header length is an estimate) are measured by decoding them.
+    // The worker refuses a recording much longer than this, so an MP3 (whose
+    // header length is an estimate) is measured from its frame headers.
     const seconds = (await recordingDuration(file)) ?? null;
     setChosen((current) => (current?.file === file ? { file, duration: seconds } : current));
   };
