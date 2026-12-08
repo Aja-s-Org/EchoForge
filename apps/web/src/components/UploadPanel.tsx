@@ -9,6 +9,7 @@ import {
 import { ApiError, isLoginRenewalError } from '../api/errors';
 import { TurnstileError } from '../api/turnstile';
 import type { CreditSummary } from '../api/types';
+import { sampleCleanupCreditSeconds } from '../lib/creditEstimate';
 import { CreditBalance } from './CreditBalance';
 import {
   ACCEPT_ATTRIBUTE,
@@ -147,6 +148,7 @@ export function UploadPanel({
     file: useId(),
     status: useId(),
     consent: useId(),
+    cleanup: useId(),
   };
   const fileInput = useRef<HTMLInputElement>(null);
   const [chosen, setChosen] = useState<ChosenFile>();
@@ -162,6 +164,7 @@ export function UploadPanel({
   // Unticked by default, again after each clone starts, and whenever the
   // recording changes, since the wording says "this recording" (#119).
   const [consented, setConsented] = useState(false);
+  const [sampleCleanup, setSampleCleanup] = useState(false);
 
   useEffect(() => {
     if (!draft) return;
@@ -178,6 +181,7 @@ export function UploadPanel({
     const problem = sampleProblem(file);
     setError(undefined);
     setConsented(false);
+    setSampleCleanup(false);
     if (problem) {
       setFileError(problem);
       setChosen(undefined);
@@ -225,6 +229,10 @@ export function UploadPanel({
         language,
         expressiveness,
         pacing,
+        sampleCleanup: sampleCleanup ? 'denoise' : 'off',
+        ...(sampleCleanup && chosen.duration !== undefined
+          ? { sampleDurationSeconds: chosen.duration }
+          : {}),
         ...(needsConsent
           ? { voiceConsent: { accepted: true, version: VOICE_CONSENT_VERSION } }
           : {}),
@@ -237,6 +245,14 @@ export function UploadPanel({
         language,
         createdAt: new Date().toISOString(),
         estimatedTime: accepted.estimatedTime,
+        ...(sampleCleanup && chosen.duration !== undefined
+          ? {
+              sampleCleanup: {
+                mode: 'denoise' as const,
+                durationSeconds: Math.min(chosen.duration, 10),
+              },
+            }
+          : {}),
       });
       setChosen(undefined);
       setScript('');
@@ -393,6 +409,30 @@ export function UploadPanel({
               What should it say?
             </label>
           </div>
+          <div className="sample-cleanup-option">
+            <label htmlFor={ids.cleanup} className="consent-check">
+              <input
+                id={ids.cleanup}
+                type="checkbox"
+                checked={sampleCleanup}
+                disabled={
+                  busy ||
+                  !chosen ||
+                  chosen.duration === undefined ||
+                  chosen.duration <= 0
+                }
+                onChange={(event) => setSampleCleanup(event.target.checked)}
+              />
+              <span>Clean up my sample (remove background noise)</span>
+            </label>
+            <p className="field-note">
+              Optional and off by default. Denoises, trims silence and normalises
+              the first ten seconds. The original upload is kept.{' '}
+              {chosen?.duration !== undefined && chosen.duration > 0
+                ? `Adds ${sampleCleanupCreditSeconds(chosen.duration)} credit seconds.`
+                : 'Choose a sample with a readable duration to see its cost.'}
+            </p>
+          </div>
           <textarea
             id={ids.script}
             className="script-input"
@@ -486,6 +526,9 @@ export function UploadPanel({
             credits={credits}
             signedIn={signedIn}
             script={trimmed}
+            cleanupDurationSeconds={
+              sampleCleanup ? chosen?.duration : undefined
+            }
           />
           {needsConsent && (
             <label htmlFor={ids.consent} className="consent-check">

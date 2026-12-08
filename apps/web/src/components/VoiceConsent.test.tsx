@@ -17,6 +17,11 @@ import {
 } from '../lib/voiceConsent';
 import { UploadPanel } from './UploadPanel';
 
+vi.mock('../lib/audio', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/audio')>();
+  return { ...actual, audioDuration: vi.fn().mockResolvedValue(8) };
+});
+
 const JOB_ID = '414620dcabed6c687c360e54940dd1f4';
 
 function json(status: number, body: unknown) {
@@ -115,6 +120,23 @@ describe('voice consent on the clone form (#119)', () => {
         screen.getByRole('checkbox', { name: VOICE_CONSENT_TEXT }),
       ).toHaveProperty('checked', false),
     );
+  });
+
+  it('sends the optional cleanup choice and measured sample duration (#163)', async () => {
+    const { user, cloneBodies } = setup({ admin: true });
+    await fillForm(user);
+    const cleanup = screen.getByRole('checkbox', {
+      name: 'Clean up my sample (remove background noise)',
+    });
+    await vi.waitFor(() => expect(cleanup).toHaveProperty('disabled', false));
+    await user.click(cleanup);
+    await user.click(screen.getByRole('button', { name: 'Start cloning' }));
+
+    await vi.waitFor(() => expect(cloneBodies).toHaveLength(1));
+    expect(cloneBodies[0]).toMatchObject({
+      sampleCleanup: 'denoise',
+      sampleDurationSeconds: 8,
+    });
   });
 
   it('tells the user to reload when the API has a newer wording', async () => {

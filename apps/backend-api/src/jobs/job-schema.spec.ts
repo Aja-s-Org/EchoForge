@@ -268,6 +268,26 @@ describe('shared job schema', () => {
     }
   });
 
+  it('accepts optional sample cleanup settings on a clone (#163)', async () => {
+    const store = new InMemoryJobStore();
+    const job = await store.create({
+      voiceSampleFile: 'uploads/1234567890-audio.wav',
+      transcription: 'Hello, this is a test.',
+      sampleCleanup: {
+        mode: 'denoise',
+        durationSeconds: 10,
+        creditRate: 0.25,
+        creditSeconds: 3,
+      },
+      sampleCleanupDurationMs: 8_000,
+    });
+    expect(validate(schema, toJsonJob(job))).toEqual([]);
+
+    const invalid = toJsonJob(job);
+    invalid['sampleCleanup'] = { ...job.sampleCleanup, mode: 'restore' };
+    expect(validate(schema, invalid).join()).toMatch(/mode/);
+  });
+
   it('rejects a job without an expiry', async () => {
     const store = new InMemoryJobStore();
     const job = await store.create({

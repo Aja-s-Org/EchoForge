@@ -71,6 +71,8 @@ Only go on to step 3 if the upload succeeded.
   "language": "en",
   "expressiveness": 0.5,
   "pacing": 0.5,
+  "sampleCleanup": "denoise",
+  "sampleDurationSeconds": 8.5,
   "voiceConsent": { "accepted": true, "version": "consent-v1" }
 }
 ```
@@ -84,7 +86,11 @@ Only go on to step 3 if the upload succeeded.
 | `pacing`           | no               | `0` to `1.0`, default `0.5`. Lower is slower and more deliberate, and `0` carries the least accent over from the sample (Chatterbox `cfg_weight`) |
 | `speed`            | no               | `0.5` to `2.0`. Accepted and ignored since #121: Chatterbox has no speed setting, so use `pacing` |
 | `sampleTranscript` | no               | Up to 1000 characters. Accepted and ignored since #121: Chatterbox needs no transcript of the sample |
+| `sampleCleanup` | no | `off` (default) or `denoise`; DeepFilterNet3 denoises, trims and normalises the first ten seconds before cloning |
+| `sampleDurationSeconds` | when cleanup is `denoise` | Client-measured duration; the API caps processing and billing at ten seconds |
 | `voiceConsent`     | with a web token | The [voice-consent attestation](#voice-consent): `{ "accepted": true, "version": "consent-v1" }` |
+
+Cleanup adds `ceil(min(sampleDurationSeconds, 10) × 0.25)` credit seconds (at least one when enabled) to the clone reservation. The original upload is kept unchanged. The additional denoise time is included in the clone's estimate, and cleanup clones run on CPU.
 
 ### Voice consent
 

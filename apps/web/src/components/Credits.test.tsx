@@ -57,6 +57,21 @@ describe('credit balance (#115)', () => {
     expect(estimateSeconds('한'.repeat(1000))).toBe(282);
   });
 
+  it('includes the sample-cleanup quote in the pre-submit estimate (#163)', () => {
+    render(
+      <CreditBalance
+        credits={ANONYMOUS}
+        signedIn={false}
+        script="Hello there, friend"
+        cleanupDurationSeconds={8}
+        now={NOW}
+      />
+    );
+    expect(screen.getByText(/This script makes about/).textContent).toContain(
+      'plus 2 sec for sample cleanup'
+    );
+  });
+
   it('uses the API’s estimate, byte for byte', () => {
     // The API reserves with credit-estimate.ts; the web app has a copy so
     // its cost preview matches. This fails if they drift apart.

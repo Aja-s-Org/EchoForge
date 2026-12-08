@@ -53,6 +53,9 @@ DEEPFILTERNET_FILES = (
 DEFAULT_CHUNK_SECONDS = 30.0
 DEFAULT_WARMUP_SECONDS = 3.0
 DEFAULT_CROSSFADE_SECONDS = 0.5
+SAMPLE_CLEANUP_MAX_SECONDS = 10.0
+SAMPLE_CLEANUP_TARGET_RMS = 10 ** (-20 / 20)  # -20 dBFS
+SAMPLE_CLEANUP_PEAK = 10 ** (-1 / 20)  # -1 dBFS
 
 ProgressCallback = Callable[[int, int], None]
 
@@ -336,6 +339,75 @@ def enhance_file(
         resampler=resample,
         max_duration_seconds=max_duration_seconds,
     )
+
+
+def clean_sample_file(
+    input_path: Path,
+    denoiser: Denoiser,
+) -> EnhanceResult:
+    """Denoise and prepare the reference segment Chatterbox consumes (#163).
+
+    Only the first ten seconds are processed. Leading/trailing silence is
+    trimmed and loudness is normalised; the uploaded file stays intact.
+    """
+    import soundfile as sf
+
+    try:
+        with sf.SoundFile(str(input_path)) as source:
+            rate = int(source.samplerate)
+            if rate <= 0:
+                raise ValueError("The voice sample has an invalid sample rate")
+            frames = max(1, int(round(SAMPLE_CLEANUP_MAX_SECONDS * rate)))
+            audio = source.read(frames=frames, dtype="float32", always_2d=False)
+    except Exception:
+        import librosa
+
+        audio, rate = librosa.load(
+            str(input_path),
+            sr=None,
+            mono=True,
+            duration=SAMPLE_CLEANUP_MAX_SECONDS,
+        )
+        audio = np.asarray(audio, dtype=np.float32)
+        rate = int(rate)
+
+    mono = to_mono(np.asarray(audio, dtype=np.float32))
+    if mono.size == 0:
+        raise ValueError("The voice sample has no audio")
+    duration_ms = int(round(len(mono) * 1000 / rate))
+    result = enhance_audio(
+        mono,
+        rate,
+        denoiser,
+        output_sample_rate=MODEL_SAMPLE_RATE,
+    )
+    cleaned = trim_and_normalize(result.audio)
+    return EnhanceResult(
+        audio=cleaned,
+        sample_rate=result.sample_rate,
+        input_duration_ms=duration_ms,
+    )
+
+
+def trim_and_normalize(audio: np.ndarray) -> np.ndarray:
+    """Trim quiet edges and normalise RMS loudness to -20 dBFS, capped at -1 dBFS peak."""
+    import librosa
+
+    audio = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if audio.size == 0:
+        raise ValueError("The voice sample has no audio")
+    trimmed, _ = librosa.effects.trim(
+        audio, top_db=35, frame_length=2048, hop_length=512
+    )
+    if trimmed.size:
+        audio = trimmed.astype(np.float32, copy=False)
+    peak = float(np.max(np.abs(audio)))
+    rms = float(np.sqrt(np.mean(np.square(audio, dtype=np.float64))))
+    if peak > 0 and rms > 0:
+        gain = min(SAMPLE_CLEANUP_TARGET_RMS / rms, SAMPLE_CLEANUP_PEAK / peak)
+        audio = audio * gain
+    np.clip(audio, -1.0, 1.0, out=audio)
+    return audio.astype(np.float32, copy=False)
 
 
 def init_deepfilternet(model_dir: Path, *, load_checkpoint: bool = True) -> tuple[Any, Any]:

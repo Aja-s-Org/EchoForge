@@ -10,8 +10,24 @@ import {
   SPEECH_SECONDS_PER_CHARACTER,
   SYLLABIC_CHARACTER_WEIGHT,
 } from './credit-math';
+import {
+  SAMPLE_CLEANUP_CREDIT_RATE,
+  sampleCleanupCreditSeconds,
+  sampleCleanupDurationSeconds,
+} from './credit-estimate';
 
 describe('credit math (#115)', () => {
+  it('quotes sample cleanup at the configured small add-on rate (#163)', () => {
+    expect(SAMPLE_CLEANUP_CREDIT_RATE).toBe(0.25);
+    expect(sampleCleanupDurationSeconds(8)).toBe(8);
+    expect(sampleCleanupDurationSeconds(30)).toBe(10);
+    expect(sampleCleanupCreditSeconds(1)).toBe(1);
+    expect(sampleCleanupCreditSeconds(8)).toBe(2);
+    expect(sampleCleanupCreditSeconds(30)).toBe(3);
+    expect(sampleCleanupCreditSeconds(8, 1)).toBe(8);
+    expect(sampleCleanupCreditSeconds(0)).toBe(0);
+  });
+
   describe('estimateCreditSeconds', () => {
     const latin = (n: number) => 'a'.repeat(n);
 

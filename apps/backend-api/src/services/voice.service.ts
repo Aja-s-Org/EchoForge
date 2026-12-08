@@ -23,7 +23,7 @@ import {
   type EnhanceOutputFormat,
   type EnhanceSampleRate,
 } from '../config/voice-constants';
-import { routeClone } from '../config/clone-estimate';
+import { estimateSampleCleanupSeconds, routeClone } from '../config/clone-estimate';
 import { estimateEnhancement } from '../config/enhance-estimate';
 import { splitText } from '../config/text-split';
 import type { VoiceConsentExemption, VoiceConsentRecord } from '../config/voice-consent';
@@ -33,6 +33,11 @@ import {
 } from '../config/web-session.config';
 import { RateLimitException } from '../auth/rate-limit.exception';
 import { estimateCreditSeconds } from '../credits/credit-math';
+import {
+  SAMPLE_CLEANUP_CREDIT_RATE,
+  sampleCleanupCreditSeconds,
+  sampleCleanupDurationSeconds,
+} from '../credits/credit-estimate';
 import {
   creditPlanFor,
   creditsEnabled,
@@ -74,6 +79,10 @@ export interface CloneVoiceRequest {
   expressiveness?: number;
   /** Chatterbox's cfg_weight (#121); PACING.default when omitted. */
   pacing?: number;
+  /** Optional cleanup of the reference sample; defaults to off. */
+  sampleCleanup?: 'off' | 'denoise';
+  /** Client-measured sample duration, needed only when cleanup is enabled. */
+  sampleDurationSeconds?: number;
 }
 
 export interface CloneVoiceResponse {
@@ -113,6 +122,8 @@ export interface JobStatusResponse {
     /** The recording's file name, when the job kept it. */
     fileName?: string;
   };
+  /** Optional denoise pass applied to the clone's reference sample (#163). */
+  sampleCleanup?: { mode: 'denoise'; durationSeconds: number };
   /**
    * An enhancement job's original recording, for the before/after player
    * (#162): a short-lived listen-only link, while the upload is kept. It
@@ -251,15 +262,46 @@ export class VoiceService {
       throw new BadRequestException('transcription must be 5000 characters or fewer');
     }
 
+    const cleanupEnabled = request.sampleCleanup === 'denoise';
+    const declaredSampleDurationSeconds = request.sampleDurationSeconds ?? 0;
+    if (
+      cleanupEnabled &&
+      (!Number.isFinite(declaredSampleDurationSeconds) ||
+        declaredSampleDurationSeconds <= 0)
+    ) {
+      throw new BadRequestException(
+        'sampleDurationSeconds is required and must be positive when sampleCleanup is denoise',
+      );
+    }
+    const cleanupDurationSeconds = cleanupEnabled
+      ? sampleCleanupDurationSeconds(declaredSampleDurationSeconds)
+      : 0;
+    const cleanupCreditSeconds = cleanupEnabled
+      ? sampleCleanupCreditSeconds(cleanupDurationSeconds)
+      : 0;
+    const cleanupTimeSeconds = cleanupEnabled
+      ? estimateSampleCleanupSeconds(cleanupDurationSeconds)
+      : 0;
+
     // Long texts are split across parallel CPU tasks, or go to the GPU when it
     // is switched on (#52). Reject texts the chosen route cannot finish before
     // the deadline instead of queuing them to fail hours later (#35).
-    const coldRoute = routeClone(request.transcription.length);
+    // Sample cleanup uses the CPU denoiser, so keep these jobs on CPU even
+    // when the clone alone would be routed to a GPU.
+    const routeEnv = cleanupEnabled
+      ? { ...process.env, VOICE_GPU_THRESHOLD_SECONDS: '' }
+      : process.env;
+    const coldRoute = routeClone(
+      request.transcription.length,
+      routeEnv,
+      false,
+      cleanupTimeSeconds,
+    );
     let route = coldRoute;
     let warmGpu = false;
     // Length-routed GPU jobs need no capacity probe; checking ECS is only useful
     // when the CPU estimate would otherwise keep a short clone on Fargate.
-    if (coldRoute.backend === 'cpu' && this.launcher?.hasWarmGpuCapacity) {
+    if (!cleanupEnabled && coldRoute.backend === 'cpu' && this.launcher?.hasWarmGpuCapacity) {
       try {
         warmGpu = await this.launcher.hasWarmGpuCapacity();
       } catch (error) {
@@ -302,6 +344,16 @@ export class VoiceService {
     const newJob = {
       voiceSampleFile: request.voiceSampleFile,
       transcription: request.transcription,
+      ...(cleanupEnabled
+        ? {
+            sampleCleanup: {
+              mode: 'denoise' as const,
+              durationSeconds: cleanupDurationSeconds,
+              creditRate: SAMPLE_CLEANUP_CREDIT_RATE,
+              creditSeconds: cleanupCreditSeconds,
+            },
+          }
+        : {}),
       language: request.language || 'en',
       speed: request.speed || 1.0,
       expressiveness: request.expressiveness ?? EXPRESSIVENESS.default,
@@ -340,7 +392,7 @@ export class VoiceService {
             ...(clientIp ? { clientIp } : {}),
             ...(ownerSub && options.admin ? { admin: true } : {}),
           },
-          estimateCreditSeconds(request.transcription),
+          estimateCreditSeconds(request.transcription) + cleanupCreditSeconds,
         )
       : await this.databaseService.createJob(newJob);
 
@@ -629,6 +681,17 @@ export class VoiceService {
               durationSeconds: job.enhancement.durationSeconds,
               sampleRate: job.enhancement.sampleRate,
               ...(job.enhancement.fileName ? { fileName: job.enhancement.fileName } : {}),
+            },
+          }
+        : {}),
+      ...(job.sampleCleanup
+        ? {
+            sampleCleanup: {
+              mode: job.sampleCleanup.mode,
+              durationSeconds:
+                job.sampleCleanupDurationMs === undefined
+                  ? job.sampleCleanup.durationSeconds
+                  : job.sampleCleanupDurationMs / 1000,
             },
           }
         : {}),

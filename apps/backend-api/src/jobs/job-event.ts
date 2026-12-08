@@ -30,6 +30,8 @@ export interface JobEvent {
   outputFile?: string;
   /** On `completed`: length of the finished audio in milliseconds (#115). */
   durationMs?: number;
+  /** On a cleaned clone: actual reference duration processed, in milliseconds (#163). */
+  sampleCleanupDurationMs?: number;
   error?: string;
 }
 
@@ -42,6 +44,7 @@ interface JsonSchema {
   pattern?: string;
   minLength?: number;
   minimum?: number;
+  maximum?: number;
   format?: string;
 }
 
@@ -135,6 +138,9 @@ function validateValue(value: unknown, schema: JsonSchema, path: string): string
     }
     if (schema.minimum !== undefined && value < schema.minimum) {
       errors.push(`${path}: must be at least ${schema.minimum}`);
+    }
+    if (schema.maximum !== undefined && value > schema.maximum) {
+      errors.push(`${path}: must be at most ${schema.maximum}`);
     }
   }
 

@@ -94,7 +94,9 @@ function HistoryRow({
     formatWhen(entry.createdAt),
     enhancement
       ? `Enhance · noise removed · ${formatClock(enhancement.durationSeconds)}`
-      : `${formatCount(entry.textLength)} characters`,
+      : entry.sampleCleanup
+        ? `Sample cleanup · denoised ${formatClock(entry.sampleCleanup.durationSeconds)}`
+        : `${formatCount(entry.textLength)} characters`,
     entry.backend === 'gpu' ? 'GPU' : 'CPU',
     entry.minutesCharged !== undefined
       ? `${formatCount(entry.minutesCharged)} min charged`

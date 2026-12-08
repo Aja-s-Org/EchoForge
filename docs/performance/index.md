@@ -2,6 +2,8 @@
 
 This page describes the **current Chatterbox worker on AWS**. CPU estimates use the Chatterbox measurements from AWS Graviton Fargate (#158); the GPU estimate is an older configuration value, not a Chatterbox GPU benchmark. For the API's credit reservation estimate, see [Credits](/api/credits#estimate).
 
+The optional [clone sample cleanup](/performance/sample-cleanup) reuses the standalone denoiser; its speaker-quality evaluation is pending a consented test set.
+
 ## Chatterbox CPU on AWS Graviton Fargate {#aws-fargate-cpu-with-chatterbox}
 
 Measured on 2026-12-07 (#158) on the deployed worker image (`v0.1.0-alpha.36`), in a one-off 4 vCPU / 16 GiB Graviton Fargate task. Chatterbox loaded once and cloned three English texts in sequence, using the default `exaggeration` and `cfg_weight` (0.5) and a 30-second reference clip.

@@ -43,6 +43,7 @@ from .enhance import (
     OUTPUT_SAMPLE_RATES,
     Denoiser,
     RecordingTooLongError,
+    clean_sample_file,
     create_denoiser,
     enhance_file,
 )
@@ -190,6 +191,7 @@ def create_app(
         mode: str = Form(DEFAULT_MODE),
         sample_rate: int | None = Form(None),
         max_duration_seconds: float | None = Form(None),
+        sample_cleanup: bool = Form(False),
     ) -> Response:
         if mode not in ENHANCE_MODES:
             raise HTTPException(status_code=400, detail=f"mode must be one of: {', '.join(ENHANCE_MODES)}")
@@ -215,11 +217,18 @@ def create_app(
             del data
             try:
                 result = await run_in_threadpool(
-                    lambda: enhance_file(
-                        path,
-                        denoiser,
-                        output_sample_rate=sample_rate,
-                        max_duration_seconds=max_duration_seconds,
+                    lambda: (
+                        clean_sample_file(
+                            path,
+                            denoiser,
+                        )
+                        if sample_cleanup
+                        else enhance_file(
+                            path,
+                            denoiser,
+                            output_sample_rate=sample_rate,
+                            max_duration_seconds=max_duration_seconds,
+                        )
                     )
                 )
             except RecordingTooLongError as error:

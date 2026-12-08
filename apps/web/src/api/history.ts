@@ -27,6 +27,8 @@ export interface HistoryEntry {
    * its file name when the API kept it.
    */
   enhancement?: { mode: string; durationSeconds: number; fileName?: string };
+  /** Cleanup applied to a clone's reference sample (#163). */
+  sampleCleanup?: { mode: 'denoise'; durationSeconds: number };
   /** Characters cloned; 0 for an enhancement. */
   textLength: number;
   firstLine: string;

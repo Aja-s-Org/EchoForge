@@ -89,6 +89,42 @@ describe('VoiceService', () => {
     expect(voiceInference.clone).not.toHaveBeenCalled();
   });
 
+  it('quotes cleanup, keeps it on CPU and requires a measured sample duration (#163)', async () => {
+    vi.stubEnv('VOICE_GPU_THRESHOLD_SECONDS', '1');
+    const launcher = { hasWarmGpuCapacity: vi.fn().mockResolvedValue(true) };
+    const service = new VoiceService(
+      storageService,
+      databaseService,
+      new MetricsService(databaseService),
+      new JobQueueService(queue, store),
+      launcher,
+    );
+
+    try {
+      await expect(
+        service.cloneVoice({ ...request, sampleCleanup: 'denoise' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      const response = await service.cloneVoice({
+        ...request,
+        sampleCleanup: 'denoise',
+        sampleDurationSeconds: 30,
+      });
+      const job = await store.get(response.jobId);
+      expect(job?.backend).toBeUndefined();
+      expect(job?.sampleCleanup).toEqual({
+        mode: 'denoise',
+        durationSeconds: 10,
+        creditRate: 0.25,
+        creditSeconds: 3,
+      });
+      expect(response.estimatedTime).toBe(estimateCloneSeconds(request.transcription.length) + 6);
+      expect(launcher.hasWarmGpuCapacity).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('uses a warm GPU for short clones and stores the CPU fallback estimate', async () => {
     vi.stubEnv('VOICE_GPU_THRESHOLD_SECONDS', '2900');
     vi.stubEnv('VOICE_GPU_STARTUP_SECONDS', '300');

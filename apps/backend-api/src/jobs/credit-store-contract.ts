@@ -32,7 +32,7 @@ export function creditStoreContract(makeStore: () => JobStore): void {
     webSessionId: string,
     seconds: number,
     accounts: CreditAccount[],
-    extra: Partial<Pick<VoiceJob, 'ownerSub' | 'kind' | 'enhancement'>> = {}
+    extra: Partial<Pick<VoiceJob, 'ownerSub' | 'kind' | 'enhancement' | 'sampleCleanup'>> = {}
   ): Promise<CreateWebSessionJobResult> {
     return store.createWebSessionJob({
       voiceSampleFile: `uploads/${webSessionId}/sample.wav`,
@@ -786,6 +786,100 @@ export function creditStoreContract(makeStore: () => JobStore): void {
       const [after] = await store.getDailyUsage([today()]);
       expect((after?.enhanceSeconds ?? 0) - (before?.enhanceSeconds ?? 0)).toBe(0);
       expect(after?.users[sub]).toBeUndefined();
+    });
+
+    it('adds sample-cleanup credits on success and refunds them on failure (#163)', async () => {
+      const store = makeStore();
+      const sub = newSub();
+      const sampleCleanup = {
+        mode: 'denoise' as const,
+        durationSeconds: 8,
+        creditRate: 0.25,
+        creditSeconds: 2,
+      };
+      const completed = await created(
+        reserve(store, newSid(), 62, [account(`user:${sub}:d`, 900)], {
+          ownerSub: sub,
+          sampleCleanup,
+        })
+      );
+      await running(store, completed.id);
+      await store.applyEvent(
+        event(completed.id, 1, 'completed', {
+          durationMs: 30_500,
+          sampleCleanupDurationMs: 4_000,
+        })
+      );
+      expect((await store.get(completed.id))?.credits).toEqual({
+        reservedSeconds: 62,
+        chargedSeconds: 32,
+      });
+
+      const noMeasuredCleanup = await created(
+        reserve(store, newSid(), 62, [account(`user:${sub}:d`, 900)], {
+          ownerSub: sub,
+          sampleCleanup,
+        })
+      );
+      await running(store, noMeasuredCleanup.id);
+      await store.update(noMeasuredCleanup.id, {
+        status: 'completed',
+        outputFile: 'voice_results/x.wav',
+        audioDurationMs: 30_500,
+      });
+      expect((await store.get(noMeasuredCleanup.id))?.credits).toEqual({
+        reservedSeconds: 62,
+        chargedSeconds: 33,
+      });
+
+      const directMeasured = await created(
+        reserve(store, newSid(), 62, [account(`user:${sub}:d`, 900)], {
+          ownerSub: sub,
+          sampleCleanup,
+        })
+      );
+      await running(store, directMeasured.id);
+      await store.update(directMeasured.id, {
+        status: 'completed',
+        outputFile: 'voice_results/x.wav',
+        audioDurationMs: 30_500,
+        sampleCleanupDurationMs: 4_000,
+      });
+      expect((await store.get(directMeasured.id))?.credits).toEqual({
+        reservedSeconds: 62,
+        chargedSeconds: 32,
+      });
+
+      const localWithoutAudioDuration = await created(
+        reserve(store, newSid(), 62, [account(`user:${sub}:d`, 900)], {
+          ownerSub: sub,
+          sampleCleanup,
+        })
+      );
+      await running(store, localWithoutAudioDuration.id);
+      await store.update(localWithoutAudioDuration.id, {
+        status: 'completed',
+        outputFile: 'voice_results/x.wav',
+        sampleCleanupDurationMs: 4_000,
+      });
+      expect((await store.get(localWithoutAudioDuration.id))?.credits).toEqual({
+        reservedSeconds: 62,
+        chargedSeconds: 61,
+      });
+
+      const failed = await created(
+        reserve(store, newSid(), 62, [account(`user:${sub}:d`, 900)], {
+          ownerSub: sub,
+          sampleCleanup,
+        })
+      );
+      await running(store, failed.id);
+      await store.applyEvent(event(failed.id, 1, 'failed', { error: 'denoise failed' }));
+      expect((await store.get(failed.id))?.credits).toEqual({
+        reservedSeconds: 62,
+        chargedSeconds: 0,
+      });
+      expect(await used(store, `user:${sub}:d`)).toEqual([158]);
     });
 
     it('keeps per-user usage for many users across the hash buckets', async () => {

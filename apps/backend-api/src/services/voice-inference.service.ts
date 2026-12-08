@@ -39,6 +39,8 @@ export interface InferenceEnhanceRequest {
   sampleRate?: number;
   /** The app refuses a recording longer than this. */
   maxDurationSeconds?: number;
+  /** Apply the clone-reference cleanup preset: denoise, trim and normalise. */
+  sampleCleanup?: boolean;
 }
 
 export interface InferenceEnhanceResult {
@@ -106,6 +108,9 @@ export class VoiceInferenceService {
       }
       if (request.maxDurationSeconds !== undefined) {
         form.append('max_duration_seconds', String(request.maxDurationSeconds));
+      }
+      if (request.sampleCleanup) {
+        form.append('sample_cleanup', 'true');
       }
       return form;
     });

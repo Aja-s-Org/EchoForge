@@ -57,5 +57,8 @@ describe('job event schema', () => {
     expect(validateJobEvent({ ...completed, durationMs: 42_300 })).toBe(true);
     expect(validateJobEvent({ ...completed, durationMs: 1.5 })).toBe(false);
     expect(validateJobEvent({ ...completed, durationMs: -1 })).toBe(false);
+    expect(validateJobEvent({ ...completed, sampleCleanupDurationMs: 8_000 })).toBe(true);
+    expect(validateJobEvent({ ...completed, sampleCleanupDurationMs: -1 })).toBe(false);
+    expect(validateJobEvent({ ...completed, sampleCleanupDurationMs: 10_001 })).toBe(false);
   });
 });

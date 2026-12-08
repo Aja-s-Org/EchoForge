@@ -78,10 +78,19 @@ export class LocalVoiceJobLauncher implements VoiceJobLauncher {
         return;
       }
       if (!job.transcription) throw new Error('The clone has no text');
+      const sample = job.sampleCleanup
+        ? await this.inference.enhance({
+            audio: voiceSample,
+            audioFileName: job.voiceSampleFile.split('/').pop() || 'sample.wav',
+            mode: job.sampleCleanup.mode,
+            sampleCleanup: true,
+          })
+        : undefined;
       const result = await this.inference.clone({
-        voiceSample,
-        voiceSampleFileName:
-          job.voiceSampleFile.split('/').pop() || 'sample.wav',
+        voiceSample: sample?.audio ?? voiceSample,
+        voiceSampleFileName: sample
+          ? 'cleaned-sample.wav'
+          : job.voiceSampleFile.split('/').pop() || 'sample.wav',
         text: job.transcription,
         language: job.language,
         expressiveness: job.expressiveness,
@@ -91,7 +100,12 @@ export class LocalVoiceJobLauncher implements VoiceJobLauncher {
       const outputFile = await this.storage.generateVoiceResultFileName(jobId);
       await emit('uploading');
       await this.storage.uploadFile(outputFile, result.audio, 'audio/wav');
-      await emit('completed', { outputFile });
+      await emit('completed', {
+        outputFile,
+        ...(sample?.inputDurationMs !== undefined
+          ? { sampleCleanupDurationMs: Math.round(sample.inputDurationMs) }
+          : {}),
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.error(

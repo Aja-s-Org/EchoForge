@@ -19,6 +19,8 @@ export interface StoredJob {
    */
   kind?: 'enhance';
   durationSeconds?: number;
+  /** Cleanup applied to this clone's reference sample (#163). */
+  sampleCleanup?: { mode: 'denoise'; durationSeconds: number };
 }
 
 /** An enhancement job (#162) rather than a clone. */

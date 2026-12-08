@@ -94,6 +94,12 @@ export class VoiceController {
         speed: body.speed,
         expressiveness: body.expressiveness,
         pacing: body.pacing,
+        ...(body.sampleCleanup === 'denoise'
+          ? {
+              sampleCleanup: body.sampleCleanup,
+              sampleDurationSeconds: body.sampleDurationSeconds,
+            }
+          : {}),
       };
 
       // Get client IP for rate limiting
@@ -360,6 +366,12 @@ export class VoiceController {
         speed: body.speed,
         expressiveness: body.expressiveness,
         pacing: body.pacing,
+        ...(body.sampleCleanup === 'denoise'
+          ? {
+              sampleCleanup: body.sampleCleanup,
+              sampleDurationSeconds: body.sampleDurationSeconds,
+            }
+          : {}),
       };
 
       // Get client IP for rate limiting
