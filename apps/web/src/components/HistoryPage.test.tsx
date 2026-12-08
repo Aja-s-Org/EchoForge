@@ -219,7 +219,7 @@ describe('history page (#118)', () => {
                 firstLine: '',
                 status: 'failed',
                 error:
-                  'This recording is longer than your browser reported. Convert it to WAV or MP3 and try again.',
+                  'This recording is longer than your browser reported. Re-save it (for example as WAV or a constant-bit-rate MP3) and try again.',
               }),
             ],
           })

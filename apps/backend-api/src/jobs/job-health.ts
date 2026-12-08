@@ -299,7 +299,7 @@ export const FRIENDLY_ENHANCE_TIMEOUT_MESSAGE =
  * browser declared (#162). Retrying the same file would fail the same way.
  */
 export const RECORDING_TOO_LONG_MESSAGE =
-  'This recording is longer than your browser reported. Convert it to WAV or MP3 and try again.';
+  'This recording is longer than your browser reported. Re-save it (for example as WAV or a constant-bit-rate MP3) and try again.';
 
 /** What a user is told about a failed job, from its raw error (#132). */
 export function userFacingJobError(
