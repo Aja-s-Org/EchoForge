@@ -19,8 +19,10 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends build-essential \
   && rm -rf /var/lib/apt/lists/*
 # The wheel maturin builds carries no licence file, so the sdist's licence
-# texts (MIT or Apache-2.0) are kept for the image as well.
-RUN pip download --no-cache-dir --no-deps --no-binary deepfilterlib --dest /sdist deepfilterlib==0.5.6 \
+# texts (MIT or Apache-2.0) are kept for the image as well. The sdist is
+# pinned by its PyPI sha256; pip fails the build if the download differs.
+RUN echo 'deepfilterlib==0.5.6 --hash=sha256:38fa2334c5b19385ca1f747ca9636f8016119005b3a12046d56ddc054a3807e5' > /tmp/deepfilterlib.txt \
+  && pip download --no-cache-dir --no-deps --no-binary deepfilterlib --require-hashes --dest /sdist -r /tmp/deepfilterlib.txt \
   && pip wheel --no-cache-dir --no-deps --wheel-dir /wheels /sdist/*.tar.gz \
   && mkdir -p /licenses \
   && tar -xzf /sdist/*.tar.gz -C /licenses --strip-components=1 \
