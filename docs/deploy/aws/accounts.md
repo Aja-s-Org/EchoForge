@@ -5,7 +5,7 @@
 ## Cost
 
 - Lite and Essentials are free up to 10,000 monthly active users; Lite costs less per user after that. Nothing runs when nobody signs in.
-- Emails use Cognito's built-in sender (`COGNITO_DEFAULT`): free, about 50 emails a day for the pool. When that becomes too few, switch to SES, which needs production access from AWS. The [clone-finished emails](/deploy/aws/notifications) (#120) already use SES.
+- Emails use Cognito's built-in sender (`COGNITO_DEFAULT`) by default: free, about 50 emails a day for the account. When that becomes too few, set `cognito_ses_email` to send them through the SES sender of the [clone-finished emails](/deploy/aws/notifications#cognito-s-own-emails) instead (#147), at about $0.10 per 1,000 emails. It needs a verified sender and SES production access first.
 - The client secret is a Lambda environment variable (encrypted at rest), like `CLOUDFRONT_ORIGIN_VERIFY`, rather than a Secrets Manager secret with a monthly fee.
 - No WAF: Turnstile is the bot check, and it needs the same Turnstile secret as web sessions (see [AWS web sessions](/deploy/aws/web-sessions#turnstile)). Until that secret is stored, the account routes return `503`, independently of `web_session_require_turnstile`.
 
@@ -16,6 +16,7 @@
 | `cognito_id_token_validity_minutes`   | `15`    | How long an ID token works, including after logout (the API keeps no session store)                      |
 | `cognito_refresh_token_validity_days` | `3`     | How long a login lasts                                                                                   |
 | `cognito_deletion_protection`         | `true`  | Deleting the pool deletes every account. Set `false` and apply before a [teardown](/deploy/aws/teardown) |
+| `cognito_ses_email`                   | `false` | Send codes through the `notify_sender_email` SES identity ([how](/deploy/aws/notifications#cognito-s-own-emails)) |
 
 Outputs: `cognito_user_pool_id` and `cognito_web_client_id`. The client secret is not an output.
 
