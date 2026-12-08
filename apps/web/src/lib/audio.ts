@@ -1,3 +1,5 @@
+import { mp3Duration } from './mp3';
+
 /** Content types the API accepts for a voice sample. */
 export const ALLOWED_AUDIO_TYPES = [
   'audio/wav',
@@ -49,15 +51,22 @@ export function sampleProblem(file: { name: string; type: string; size: number }
 }
 
 /**
+ * The largest file decodeAudioData is used on to measure. Browsers decode at
+ * the file's own rate and channel count whatever the context's rate, so an
+ * hour of 44.1 kHz stereo needs gigabytes; a 5 MB file stays in the hundreds
+ * of megabytes at worst.
+ */
+export const MAX_DECODE_BYTES = 5 * 1024 * 1024;
+
+/**
  * A recording's length from decoding all of it, or undefined if the browser
- * can't. Decoded at 8 kHz, the lowest rate browsers accept, so even an hour
- * of audio needs little memory.
+ * can't or the file is over MAX_DECODE_BYTES.
  */
 export async function decodedDuration(file: Blob): Promise<number | undefined> {
   const Context =
     globalThis.OfflineAudioContext ??
     (globalThis as { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext;
-  if (!Context || typeof file.arrayBuffer !== 'function') return undefined;
+  if (!Context || typeof file.arrayBuffer !== 'function' || file.size > MAX_DECODE_BYTES) return undefined;
   try {
     const context = new Context(1, 1, 8000);
     const buffer = await context.decodeAudioData(await file.arrayBuffer());
@@ -69,12 +78,16 @@ export async function decodedDuration(file: Blob): Promise<number | undefined> {
 
 /**
  * A recording's length for an enhancement job (#162), which the worker holds
- * it to. An MP3's header length is only an estimate (variable bit rate files
- * often have none), so MP3s are decoded; anything else uses the header and is
- * decoded only when the browser can't read one.
+ * it to. The browser's length for an MP3 is only an estimate (variable bit
+ * rate files often lack a header saying how long they are), so an MP3's
+ * length comes from its frame headers, without decoding. A small MP3 whose
+ * frames can't be read is decoded; otherwise the browser's length is used.
+ * Nothing larger than MAX_DECODE_BYTES is ever decoded.
  */
 export async function recordingDuration(file: File): Promise<number | undefined> {
   if (sampleContentType(file) === 'audio/mpeg') {
+    const parsed = await mp3Duration(file).catch(() => undefined);
+    if (parsed !== undefined) return parsed;
     const decoded = await decodedDuration(file);
     if (decoded !== undefined) return decoded;
   }
