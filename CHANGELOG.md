@@ -1,3 +1,14 @@
+## 0.1.0-alpha.43 (2026-12-09)
+
+### 🚀 Features
+
+- **enhance:** harden MossFormer2 strong denoise ([add4b90](https://github.com/Aja-s-Org/EchoForge/commit/add4b90))
+- **voice:** add MossFormer2 strong denoise mode ([#168](https://github.com/Aja-s-Org/EchoForge/issues/168))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.42 (2026-12-09)
 
 ### 🚀 Features
