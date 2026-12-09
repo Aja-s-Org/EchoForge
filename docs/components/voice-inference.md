@@ -57,7 +57,7 @@ Events follow [`docs/job-event-schema.json`](https://github.com/Aja-s-Org/EchoFo
 
 ## Model files
 
-Nothing is downloaded from Hugging Face at runtime (`HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`). At startup the service copies everything under `MODEL_BUCKET` into `MODEL_DIR`, skipping files already there with the same size. With `MODEL_BUCKET` unset it reads whatever is in `MODEL_DIR`, so a read-only mount works too.
+Nothing is downloaded from Hugging Face at runtime (`HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`). At startup the service copies everything under `MODEL_BUCKET` into `MODEL_DIR`, skipping files already there with the same size. A clone job on the AWS worker copies the same, except the enhancement-only model directories (`melbandroformer/`); it keeps `deepfilternet/` for sample cleanup. With `MODEL_BUCKET` unset it reads whatever is in `MODEL_DIR`, so a read-only mount works too.
 
 ```text
 chatterbox/t3_mtl23ls_v3.safetensors             Multilingual V3 text-to-speech model (~2.1 GB)

@@ -47,7 +47,7 @@ from .events import EventEmitter, JobEvent, JobEventPublisher, create_event_publ
 from .heartbeat import Heartbeat
 from .job_watch import JobCancelledError, JobWatch
 from .job_store import TERMINAL_STATUSES, JobStore, create_job_store
-from .model_store import sync_models
+from .model_store import sync_models, sync_models_except
 from .sample_store import SampleStorage, sample_storage_from_env
 
 logger = logging.getLogger(__name__)
@@ -281,11 +281,21 @@ def _exit_process(code: int) -> None:
     os._exit(code)
 
 
+# Clone jobs clean samples with the denoise model (DeepFilterNet3) but never
+# use the other enhancement models, which are hundreds of MB each (#169).
+CLONE_SKIPPED_MODEL_DIRS = frozenset(
+    subdir for subdir in ENHANCE_MODEL_SUBDIRS.values() if subdir != ENHANCE_MODEL_SUBDIRS["denoise"]
+)
+
+
 def prepare_engine(
     settings: Settings,
-    sync: Callable[[str, Path], int] = sync_models,
+    sync: Callable[[str, Path], int] = sync_models_except(CLONE_SKIPPED_MODEL_DIRS),
 ) -> Engine:
-    """Copy models when configured, then load them from the local directory."""
+    """Copy the clone models when configured, then load them from the local directory.
+
+    Everything under MODEL_BUCKET is copied except CLONE_SKIPPED_MODEL_DIRS.
+    """
     if settings.model_bucket:
         count = sync(settings.model_bucket, settings.model_dir)
         logger.info("Synced %d model files from %s", count, settings.model_bucket)

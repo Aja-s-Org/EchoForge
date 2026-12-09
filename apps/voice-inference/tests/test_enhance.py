@@ -30,7 +30,7 @@ from voice_inference.enhance import (
     plan_chunks,
 )
 from voice_inference.job_schema import validate_event, validate_job
-from voice_inference.worker import prepare_enhancer, run_job
+from voice_inference.worker import CLONE_SKIPPED_MODEL_DIRS, prepare_enhancer, run_job
 
 from .conftest import FakeEngine, FakePublisher, FakeSampleStorage, FakeStore
 
@@ -443,6 +443,10 @@ class TestEnhancementJob:
         assert run_enhancement(store, publisher, FakeSampleStorage(wav(tone(1.0))), settings, Missing()) == 1
         assert publisher.events[-1]["type"] == "failed"
         assert "config.ini" in publisher.events[-1]["error"]
+
+    def test_clone_jobs_skip_enhancement_only_models(self) -> None:
+        # Clone jobs still need deepfilternet/ for sample cleanup.
+        assert CLONE_SKIPPED_MODEL_DIRS == {"melbandroformer"}
 
     def test_prepare_enhancer_copies_only_the_enhancement_model(self, tmp_path: Path, monkeypatch) -> None:
         settings = Settings.from_env({"MODEL_DIR": str(tmp_path), "MODEL_BUCKET": "s3://bucket/models/v2/"})

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Callable, Collection
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +39,17 @@ def _local_path(dest: Path, relative: str) -> Path:
     return dest.joinpath(*parts)
 
 
-def sync_from_s3(uri: str, dest: Path, client: Any = None) -> int:
+def sync_from_s3(
+    uri: str,
+    dest: Path,
+    client: Any = None,
+    skip_dirs: Collection[str] = (),
+) -> int:
     """Download every object under the URI's prefix into dest.
 
     Files that already exist locally with the same size are skipped, so a
-    restarted instance with a warm disk doesn't download them again.
+    restarted instance with a warm disk doesn't download them again. Objects
+    whose first path part is in ``skip_dirs`` are not downloaded at all.
     Returns the number of files downloaded.
     """
     bucket_name, prefix = parse_s3_uri(uri)
@@ -60,6 +66,8 @@ def sync_from_s3(uri: str, dest: Path, client: Any = None) -> int:
             relative = key[len(prefix) :]
             if not relative or relative.endswith("/"):
                 continue
+            if PurePosixPath(relative).parts[0] in skip_dirs:
+                continue
             target = _local_path(dest, relative)
             if target.exists() and target.stat().st_size == size:
                 continue
@@ -73,3 +81,12 @@ def sync_from_s3(uri: str, dest: Path, client: Any = None) -> int:
 def sync_models(uri: str, dest: Path) -> int:
     """Copy models from MODEL_BUCKET into dest."""
     return sync_from_s3(uri, dest)
+
+
+def sync_models_except(skip_dirs: Collection[str]) -> Callable[[str, Path], int]:
+    """sync_models, leaving out the top-level directories in ``skip_dirs``."""
+
+    def sync(uri: str, dest: Path) -> int:
+        return sync_from_s3(uri, dest, skip_dirs=skip_dirs)
+
+    return sync
