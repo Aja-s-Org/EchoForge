@@ -16,6 +16,14 @@ locals {
       ? ""
       : tostring(var.voice_gpu_scaleup_timeout_seconds)
     )
+    VOICE_ENHANCE_GPU_STARTUP_SECONDS                       = tostring(var.voice_enhance_gpu_startup_seconds)
+    VOICE_ENHANCE_GPU_THRESHOLD_SECONDS                     = tostring(var.voice_enhance_gpu_threshold_seconds)
+    VOICE_ENHANCE_STRONG_DENOISE_GPU_SECONDS_PER_SECOND     = tostring(var.voice_enhance_strong_denoise_gpu_seconds_per_second)
+    VOICE_ENHANCE_STRONG_DENOISE_GPU_MAX_PROCESSING_SECONDS = tostring(var.voice_enhance_strong_denoise_gpu_max_processing_seconds)
+    VOICE_ENHANCE_REMOVE_MUSIC_GPU_SECONDS_PER_SECOND       = tostring(var.voice_enhance_remove_music_gpu_seconds_per_second)
+    VOICE_ENHANCE_REMOVE_MUSIC_GPU_MAX_PROCESSING_SECONDS   = tostring(var.voice_enhance_remove_music_gpu_max_processing_seconds)
+    VOICE_ENHANCE_RESTORE_GPU_SECONDS_PER_SECOND            = tostring(var.voice_enhance_restore_gpu_seconds_per_second)
+    VOICE_ENHANCE_RESTORE_GPU_MAX_PROCESSING_SECONDS        = tostring(var.voice_enhance_restore_gpu_max_processing_seconds)
   } : {}
 }
 

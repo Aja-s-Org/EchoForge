@@ -91,12 +91,35 @@ export const DEFAULT_ENHANCE_RESTORE_MAX_PROCESSING_SECONDS = 2400;
 /** Credit seconds charged per second of `restore` input. */
 export const DEFAULT_ENHANCE_RESTORE_CREDIT_RATE = 1;
 
+/**
+ * GPU routing for heavy enhancement modes (#186). Routing is on only when the
+ * clone GPU switch is on (VOICE_GPU_THRESHOLD_SECONDS > 0), the same switch as
+ * clones. Denoise never routes to GPU: a cold GPU start is longer than an hour
+ * of denoise on CPU.
+ */
+export const DEFAULT_ENHANCE_GPU_THRESHOLD_SECONDS = 0;
+/** Shared GPU task startup/cold-start allowance, seconds. */
+export const DEFAULT_ENHANCE_GPU_STARTUP_SECONDS = 280;
+
+export const DEFAULT_ENHANCE_STRONG_DENOISE_GPU_SECONDS_PER_SECOND = 0.025;
+export const DEFAULT_ENHANCE_STRONG_DENOISE_GPU_MAX_PROCESSING_SECONDS = 180;
+export const DEFAULT_ENHANCE_REMOVE_MUSIC_GPU_SECONDS_PER_SECOND = 0.12;
+export const DEFAULT_ENHANCE_REMOVE_MUSIC_GPU_MAX_PROCESSING_SECONDS = 864;
+export const DEFAULT_ENHANCE_RESTORE_GPU_SECONDS_PER_SECOND = 0.34;
+export const DEFAULT_ENHANCE_RESTORE_GPU_MAX_PROCESSING_SECONDS = 2450;
+
 type Env = Record<string, string | undefined>;
 
 function positive(raw: string | undefined, fallback: number): number {
   if (raw === undefined || raw.trim() === '') return fallback;
   const value = Number(raw);
   return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function nonNegative(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
 /** `VOICE_ENHANCE_<MODE>_...`: one variable per mode, so new modes add their own. */
@@ -195,6 +218,13 @@ export function enhanceDurationLimitSeconds(durationSeconds: number): number {
   return durationSeconds * 1.05 + 1;
 }
 
+export interface EnhanceRoute {
+  backend: 'cpu' | 'gpu';
+  model: EnhanceTimeModel;
+  estimatedSeconds: number;
+  maxDurationSeconds: number;
+}
+
 export interface EnhanceEstimate {
   mode: EnhanceMode;
   durationSeconds: number;
@@ -206,24 +236,101 @@ export interface EnhanceEstimate {
   creditRate: number;
   /** The longest recording this deployment accepts for the mode. */
   maxDurationSeconds: number;
-  /** Enhancement always runs on the CPU task (#162). */
-  backend: 'cpu';
+  /** Where the job runs. */
+  backend: 'cpu' | 'gpu';
+}
+
+const GPU_SECONDS_PER_SECOND: Partial<Record<EnhanceMode, number>> = {
+  strong_denoise: DEFAULT_ENHANCE_STRONG_DENOISE_GPU_SECONDS_PER_SECOND,
+  remove_music: DEFAULT_ENHANCE_REMOVE_MUSIC_GPU_SECONDS_PER_SECOND,
+  restore: DEFAULT_ENHANCE_RESTORE_GPU_SECONDS_PER_SECOND,
+};
+
+const GPU_MAX_PROCESSING_SECONDS: Partial<Record<EnhanceMode, number>> = {
+  strong_denoise: DEFAULT_ENHANCE_STRONG_DENOISE_GPU_MAX_PROCESSING_SECONDS,
+  remove_music: DEFAULT_ENHANCE_REMOVE_MUSIC_GPU_MAX_PROCESSING_SECONDS,
+  restore: DEFAULT_ENHANCE_RESTORE_GPU_MAX_PROCESSING_SECONDS,
+};
+
+/** Modes that may run on the GPU. Denoise is excluded. */
+function gpuEligible(mode: EnhanceMode): boolean {
+  return mode !== 'denoise';
+}
+
+/**
+ * The GPU time model, or undefined when GPU routing is off (no
+ * VOICE_GPU_THRESHOLD_SECONDS) or the mode is not GPU-eligible.
+ */
+export function getEnhanceGpuTimeModel(
+  mode: EnhanceMode,
+  env: Env = process.env,
+): (EnhanceTimeModel & { thresholdSeconds: number }) | undefined {
+  if (!gpuEligible(mode)) return undefined;
+  const threshold = positive(env['VOICE_GPU_THRESHOLD_SECONDS'], 0);
+  if (threshold <= 0) return undefined;
+  const cpu = getEnhanceTimeModel(mode, env);
+  return {
+    startupSeconds: positive(
+      env['VOICE_ENHANCE_GPU_STARTUP_SECONDS'],
+      nonNegative(env['VOICE_GPU_STARTUP_SECONDS'], DEFAULT_ENHANCE_GPU_STARTUP_SECONDS),
+    ),
+    secondsPerSecond: positive(
+      env[modeVar(mode, 'GPU_SECONDS_PER_SECOND')],
+      GPU_SECONDS_PER_SECOND[mode] ?? 0.1,
+    ),
+    maxProcessingSeconds: positive(
+      env[modeVar(mode, 'GPU_MAX_PROCESSING_SECONDS')],
+      GPU_MAX_PROCESSING_SECONDS[mode] ?? DEFAULT_ENHANCE_MAX_PROCESSING_SECONDS,
+    ),
+    ...(cpu.deadlineSeconds !== undefined ? { deadlineSeconds: cpu.deadlineSeconds } : {}),
+    thresholdSeconds: positive(env['VOICE_ENHANCE_GPU_THRESHOLD_SECONDS'], threshold),
+  };
+}
+
+/**
+ * Where an enhancement runs, from its CPU estimate.
+ */
+export function routeEnhancement(
+  mode: EnhanceMode,
+  durationSeconds: number,
+  env: Env = process.env,
+  preferWarmGpu = false,
+): EnhanceRoute {
+  const cpuModel = getEnhanceTimeModel(mode, env);
+  const cpuEstimate = estimateEnhanceSeconds(durationSeconds, cpuModel);
+  const gpuBase = getEnhanceGpuTimeModel(mode, env);
+  if (gpuBase !== undefined && (preferWarmGpu || cpuEstimate > gpuBase.thresholdSeconds)) {
+    const model = preferWarmGpu ? { ...gpuBase, startupSeconds: 0 } : gpuBase;
+    return {
+      backend: 'gpu',
+      model,
+      estimatedSeconds: estimateEnhanceSeconds(durationSeconds, model),
+      maxDurationSeconds: maxEnhanceSeconds(model),
+    };
+  }
+  return {
+    backend: 'cpu',
+    model: cpuModel,
+    estimatedSeconds: cpuEstimate,
+    maxDurationSeconds: maxEnhanceSeconds(cpuModel),
+  };
 }
 
 export function estimateEnhancement(
   mode: EnhanceMode,
   durationSeconds: number,
   env: Env = process.env,
+  preferWarmGpu = false,
 ): EnhanceEstimate {
-  const model = getEnhanceTimeModel(mode, env);
+  const route = routeEnhancement(mode, durationSeconds, env, preferWarmGpu);
   const creditRate = enhanceCreditRate(mode, env);
   return {
     mode,
     durationSeconds,
-    estimatedSeconds: estimateEnhanceSeconds(durationSeconds, model),
+    estimatedSeconds: route.estimatedSeconds,
     creditSeconds: enhanceCreditSeconds(durationSeconds, creditRate),
     creditRate,
-    maxDurationSeconds: maxEnhanceSeconds(model),
-    backend: 'cpu',
+    maxDurationSeconds: route.maxDurationSeconds,
+    backend: route.backend,
   };
 }

@@ -49,6 +49,7 @@ import { DatabaseService, DatabaseVoiceCloningJob } from './database.service';
 import { MetricsService } from './metrics.service';
 import { JobQueueService } from '../jobs/job-queue.service';
 import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from '../jobs/job-launcher';
+import { GPU_ONLY_FALLBACK } from '../jobs/gpu-fallback';
 import {
   enhancementFileName,
   NewVoiceJob,
@@ -434,15 +435,45 @@ export class VoiceService {
       throw new NotFoundException(`Recording file not found: ${request.audioFile}`);
     }
 
-    const estimate = estimateEnhancement(request.mode, request.durationSeconds);
-    if (request.durationSeconds > estimate.maxDurationSeconds) {
+    const coldRoute = estimateEnhancement(request.mode, request.durationSeconds);
+    let route = coldRoute;
+    let warmGpu = false;
+    if (coldRoute.backend === 'cpu' && this.launcher?.hasWarmGpuCapacity) {
+      try {
+        warmGpu = await this.launcher.hasWarmGpuCapacity();
+      } catch (error) {
+        this.logger.warn(
+          `Could not inspect warm GPU capacity; using the configured length threshold: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+    if (warmGpu) {
+      route = estimateEnhancement(request.mode, request.durationSeconds, process.env, true);
+    }
+    if (request.durationSeconds > route.maxDurationSeconds) {
       throw new BadRequestException(
         `The recording is ${Math.ceil(request.durationSeconds)} s long; the longest this ` +
-          `deployment enhances is ${estimate.maxDurationSeconds} s`,
+          `deployment enhances is ${route.maxDurationSeconds} s`,
       );
     }
 
     await this.checkUploadedAudio(request.audioFile, 'Recording');
+
+    const cpuFallbackCandidate =
+      route.backend === 'gpu'
+        ? estimateEnhancement(request.mode, request.durationSeconds, {
+            ...process.env,
+            VOICE_GPU_THRESHOLD_SECONDS: '',
+          })
+        : undefined;
+    const cpuFallbackRoute =
+      cpuFallbackCandidate &&
+      (cpuFallbackCandidate.backend === 'cpu') &&
+      request.durationSeconds <= cpuFallbackCandidate.maxDurationSeconds
+        ? cpuFallbackCandidate
+        : undefined;
 
     const fileName = enhancementFileName(request.audioFile);
     const newJob: NewVoiceJob = {
@@ -451,13 +482,13 @@ export class VoiceService {
       enhancement: {
         mode: request.mode,
         durationSeconds: request.durationSeconds,
-        creditRate: estimate.creditRate,
+        creditRate: route.creditRate,
         sampleRate: request.sampleRate,
         outputFormat: request.outputFormat,
         ...(fileName ? { fileName } : {}),
       },
       status: 'queued',
-      estimatedTime: estimate.estimatedSeconds,
+      estimatedTime: route.estimatedSeconds,
       ...(webSessionId ? { webSessionId } : {}),
       ...(webSessionId && ownerSub ? { ownerSub } : {}),
       ...(!webSessionId
@@ -465,6 +496,18 @@ export class VoiceService {
         : ownerSub && options.admin
           ? { voiceConsentExempt: 'admin' as const }
           : {}),
+      ...(route.backend === 'gpu'
+        ? {
+            backend: 'gpu' as const,
+            metadata: {
+              // A recording too long for the CPU task can only run on the
+              // GPU (#186): see GPU_ONLY_FALLBACK.
+              gpuFallback: cpuFallbackRoute
+                ? { estimatedTime: cpuFallbackRoute.estimatedSeconds }
+                : GPU_ONLY_FALLBACK,
+            },
+          }
+        : {}),
     };
     const job = webSessionId
       ? await this.createWebSessionJob(
@@ -475,7 +518,7 @@ export class VoiceService {
             ...(clientIp ? { clientIp } : {}),
             ...(ownerSub && options.admin ? { admin: true } : {}),
           },
-          estimate.creditSeconds,
+          route.creditSeconds,
         )
       : await this.databaseService.createJob(newJob);
 
@@ -488,8 +531,8 @@ export class VoiceService {
     return {
       jobId: job.id,
       status: 'queued',
-      estimatedTime: estimate.estimatedSeconds,
-      creditSeconds: estimate.creditSeconds,
+      estimatedTime: route.estimatedSeconds,
+      creditSeconds: route.creditSeconds,
     };
   }
 

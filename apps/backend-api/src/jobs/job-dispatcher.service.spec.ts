@@ -130,4 +130,45 @@ describe('JobDispatcherService', () => {
       metadata: { gpuFallback: { used: true } },
     });
   });
+
+  describe('GPU-only enhancements (#186)', () => {
+    const gpuOnly = {
+      ...newJob,
+      kind: 'enhance' as const,
+      backend: 'gpu' as const,
+      estimatedTime: 600,
+      metadata: { gpuFallback: { gpuOnly: true } },
+    };
+
+    it('waits for a GPU slot instead of rerouting or failing', async () => {
+      process.env['VOICE_GPU_MAX_CONCURRENT'] = '1';
+      launcher = { launch, gpuTaskState: vi.fn() };
+      const activeGpu = await store.create({ ...newJob, backend: 'gpu' });
+      const waiting = await store.create(gpuOnly);
+      await store.reserveDispatch({
+        jobId: activeGpu.id,
+        maxConcurrent: 1,
+        maxConcurrentGpu: 1,
+        leaseUntil: new Date(Date.now() + 60_000),
+      });
+
+      expect(await service().dispatch(waiting.id)).toBe('at-cap');
+      expect(launch).not.toHaveBeenCalled();
+      expect(await store.get(waiting.id)).toMatchObject({
+        status: 'queued',
+        backend: 'gpu',
+        estimatedTime: 600,
+      });
+    });
+
+    it('stays queued on the GPU when ECS cannot launch a task, for a later retry', async () => {
+      launcher = { launch, gpuTaskState: vi.fn() };
+      launch.mockRejectedValueOnce(new Error('no GPU capacity'));
+      const job = await store.create(gpuOnly);
+
+      expect(await service().dispatch(job.id)).toBe('launch-failed');
+      expect(launch).toHaveBeenCalledTimes(1);
+      expect(await store.get(job.id)).toMatchObject({ status: 'queued', backend: 'gpu' });
+    });
+  });
 });

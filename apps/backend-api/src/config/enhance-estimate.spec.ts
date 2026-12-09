@@ -4,8 +4,10 @@ import {
   enhanceCreditSeconds,
   enhanceDurationLimitSeconds,
   estimateEnhancement,
+  getEnhanceGpuTimeModel,
   getEnhanceTimeModel,
   maxEnhanceSeconds,
+  routeEnhancement,
 } from './enhance-estimate';
 
 describe('enhancement estimates (#162)', () => {
@@ -143,5 +145,64 @@ describe('enhancement estimates (#162)', () => {
 
   it('allows a little slack over the declared length', () => {
     expect(enhanceDurationLimitSeconds(100)).toBe(106);
+  });
+});
+
+describe('enhancement GPU routing (#186)', () => {
+  const GPU_ON = { VOICE_GPU_THRESHOLD_SECONDS: '300' };
+
+  it('keeps every mode on the CPU when GPU routing is off', () => {
+    for (const mode of ['denoise', 'strong_denoise', 'remove_music', 'restore'] as const) {
+      expect(routeEnhancement(mode, 120, {}).backend).toBe('cpu');
+      expect(estimateEnhancement(mode, 120, {}).backend).toBe('cpu');
+      expect(getEnhanceGpuTimeModel(mode, {})).toBeUndefined();
+    }
+  });
+
+  it('never routes denoise to the GPU, even when warm', () => {
+    expect(getEnhanceGpuTimeModel('denoise', GPU_ON)).toBeUndefined();
+    expect(routeEnhancement('denoise', 3000, GPU_ON, true).backend).toBe('cpu');
+  });
+
+  it('routes a heavy mode to the GPU once its CPU estimate is over the threshold', () => {
+    // remove_music on CPU: 90 s + 7 s per second. 20 s is 230 s, 60 s is 510 s.
+    expect(routeEnhancement('remove_music', 20, GPU_ON).backend).toBe('cpu');
+    const route = routeEnhancement('remove_music', 60, GPU_ON);
+    expect(route.backend).toBe('gpu');
+    expect(route.estimatedSeconds).toBe(
+      Math.ceil(route.model.startupSeconds + 60 * route.model.secondsPerSecond),
+    );
+    // The GPU accepts far longer recordings than the CPU's five minutes.
+    expect(route.maxDurationSeconds).toBeGreaterThan(estimateEnhancement('remove_music', 60, {}).maxDurationSeconds);
+  });
+
+  it('uses a separate enhancement threshold when one is set', () => {
+    const env = { ...GPU_ON, VOICE_ENHANCE_GPU_THRESHOLD_SECONDS: '1000' };
+    expect(routeEnhancement('remove_music', 60, env).backend).toBe('cpu');
+    expect(routeEnhancement('remove_music', 200, env).backend).toBe('gpu');
+  });
+
+  it('uses a warm GPU for a short job, without the cold start', () => {
+    const route = routeEnhancement('restore', 10, GPU_ON, true);
+    expect(route.backend).toBe('gpu');
+    expect(route.model.startupSeconds).toBe(0);
+  });
+
+  it('reads the per-mode GPU rate and cap from the environment', () => {
+    const model = getEnhanceGpuTimeModel('restore', {
+      ...GPU_ON,
+      VOICE_ENHANCE_GPU_STARTUP_SECONDS: '200',
+      VOICE_ENHANCE_RESTORE_GPU_SECONDS_PER_SECOND: '0.5',
+      VOICE_ENHANCE_RESTORE_GPU_MAX_PROCESSING_SECONDS: '1000',
+    });
+    expect(model).toMatchObject({ startupSeconds: 200, secondsPerSecond: 0.5, maxProcessingSeconds: 1000 });
+  });
+
+  it('keeps the credit rate whichever backend runs the job', () => {
+    const cpu = estimateEnhancement('remove_music', 60, {});
+    const gpu = estimateEnhancement('remove_music', 60, GPU_ON);
+    expect(gpu.backend).toBe('gpu');
+    expect(gpu.creditSeconds).toBe(cpu.creditSeconds);
+    expect(gpu.creditRate).toBe(cpu.creditRate);
   });
 });

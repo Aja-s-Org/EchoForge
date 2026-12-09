@@ -705,6 +705,8 @@ export interface JobStore {
     partTexts?: string[];
     reason: string;
   }): Promise<boolean>;
+  /** Fail a still-queued job early (e.g. GPU-to-CPU fallback that cannot fit on CPU), releasing its credits. */
+  failQueuedJob(input: { jobId: string; error: string }): Promise<boolean>;
   /** Apply one ordered worker event, ignoring stale/foreign/terminal events. */
   applyEvent(event: JobEvent): Promise<EventApplication>;
   findSweepCandidates(cutoffs: SweepCutoffs): Promise<SweepCandidates>;

@@ -150,5 +150,5 @@ export interface EnhanceEstimate {
   creditRate: number;
   /** The longest recording this deployment enhances. */
   maxDurationSeconds: number;
-  backend: 'cpu';
+  backend: 'cpu' | 'gpu';
 }

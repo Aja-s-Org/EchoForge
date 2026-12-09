@@ -149,6 +149,42 @@ describe('JobSweepService', () => {
     });
   });
 
+  it('fails a GPU-only enhancement whose GPU task misses the scale-up timeout (#186)', async () => {
+    vi.stubEnv('VOICE_GPU_SCALEUP_TIMEOUT_SECONDS', '60');
+    const store = new InMemoryJobStore();
+    const queue = new InMemoryCloneJobQueue();
+    const now = new Date();
+    const job = await store.create({
+      ...newJob,
+      kind: 'enhance',
+      backend: 'gpu',
+      estimatedTime: 600,
+      status: 'dispatched',
+      dispatchedAt: new Date(now.getTime() - 120_000),
+      leaseUntil: new Date(now.getTime() - 1_000),
+      metadata: {
+        ecsLaunch: { state: 'ready', taskArns: { '0': 'task-arn' } },
+        gpuFallback: { gpuOnly: true },
+      },
+    });
+    const launcher = {
+      launch: vi.fn(),
+      stopTasks: vi.fn().mockResolvedValue(undefined),
+      gpuTaskState: vi.fn().mockResolvedValue('pending'),
+    };
+    const sweep = new JobSweepService(store, new JobQueueService(queue, store), launcher);
+
+    const summary = await sweep.run();
+
+    expect(summary.gpuFallbacks).toBe(0);
+    expect(launcher.stopTasks).toHaveBeenCalledWith(expect.objectContaining({ id: job.id }));
+    expect(queue.published).not.toContain(job.id);
+    const failed = await store.get(job.id);
+    expect(failed).toMatchObject({ status: 'failed', backend: 'gpu' });
+    expect(failed!.error).toContain('GPU task exceeded the scale-up timeout');
+    expect(failed!.error).toContain('too long for the CPU');
+  });
+
   it('falls back a running GPU task that never claimed the job before the timeout', async () => {
     vi.stubEnv('VOICE_GPU_SCALEUP_TIMEOUT_SECONDS', '60');
     const store = new InMemoryJobStore();

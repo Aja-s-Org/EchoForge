@@ -144,6 +144,19 @@ AWS Terraform supplies GPU routing/time-model values from `voice_gpu_*` only whe
 | `VOICE_ENHANCE_RESTORE_MAX_PROCESSING_SECONDS` | `2400` | Per-mode cap, allowing 150 s (2.5 minutes) of input at the default rate. |
 | `VOICE_ENHANCE_RESTORE_CREDIT_RATE` | `1` | Credit seconds charged per second of `restore` input. |
 
+GPU routing for enhancement (#186) reuses the clone GPU switch: `VOICE_GPU_THRESHOLD_SECONDS` must be set (Terraform sets it when `voice_gpu_enabled = true`). When routing is on, a heavy mode (strong_denoise, remove_music, restore) uses the GPU task when its CPU estimate is over the threshold or a warm GPU has a free slot; `denoise` never routes to the GPU. A GPU job falls back to the CPU task when the GPU slots are full or the GPU cannot start it in time, if the recording fits the CPU limit; a longer one waits for a GPU slot, and fails with its credits refunded if the GPU cannot start it. Per-mode GPU estimates:
+
+| Variable | Default | Notes |
+|---|---|---|
+| `VOICE_ENHANCE_GPU_STARTUP_SECONDS` | `280` | GPU task startup including the cold start; used for every GPU-routed enhancement. |
+| `VOICE_ENHANCE_GPU_THRESHOLD_SECONDS` | `0` (inherit `VOICE_GPU_THRESHOLD_SECONDS`) | CPU estimate above which a mode routes to the GPU. |
+| `VOICE_ENHANCE_STRONG_DENOISE_GPU_SECONDS_PER_SECOND` | `0.025` | GPU processing rate for strong_denoise (T4 measured 0.021). |
+| `VOICE_ENHANCE_STRONG_DENOISE_GPU_MAX_PROCESSING_SECONDS` | `180` | Per-mode GPU cap: two hours of audio at the default rate. |
+| `VOICE_ENHANCE_REMOVE_MUSIC_GPU_SECONDS_PER_SECOND` | `0.12` | GPU processing rate for remove_music (T4 measured 0.08-0.09, #169). |
+| `VOICE_ENHANCE_REMOVE_MUSIC_GPU_MAX_PROCESSING_SECONDS` | `864` | Per-mode GPU cap: two hours of audio at the default rate. |
+| `VOICE_ENHANCE_RESTORE_GPU_SECONDS_PER_SECOND` | `0.34` | GPU processing rate for restore (T4 measured 0.28-0.29). |
+| `VOICE_ENHANCE_RESTORE_GPU_MAX_PROCESSING_SECONDS` | `2450` | Per-mode GPU cap: two hours of audio at the default rate. |
+
 ## Legacy
 
 The API still reads a set of `VOICE_CLONING_*` variables from before the ECS job design. They tune the in-process processor that the [admin routes](./admin) report on. The defaults live in [`config/voice.config.ts`](https://github.com/Aja-s-Org/EchoForge/blob/main/apps/backend-api/src/config/voice.config.ts).
