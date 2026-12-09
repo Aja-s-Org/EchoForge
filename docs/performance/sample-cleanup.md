@@ -107,20 +107,91 @@ This relies on Chatterbox importing librosa. If it stops, a plain clone no longe
 
 The benchmark script, the launcher and the recordings are not in the repository. Upload the samples and a script that calls the worker's functions in the order above under a test prefix of the samples bucket; start it with `aws ecs run-task` on the deployed task definition and a command override that downloads and runs the script; and read the results from the task's log stream. Delete the test objects and log streams afterwards.
 
-## Quality evaluation status
+## Quality
 
-**Pending (#175):** no redistributable, consented reference-sample set was
-available for this implementation pass. Do not treat unit tests or synthetic
-tones as a speaker-quality evaluation. Issue [#175](https://github.com/Aja-s-Org/EchoForge/issues/175)
-tracks comparing cleaned and original references on consented noisy,
-music-backed and already clean samples:
+Does cleanup make better clones from noisy and music-backed samples, and does it make worse clones from samples that are already clean? Measured in #175 with `apps/voice-inference/scripts/sample_cleanup_eval.py`.
 
-- Generate matched clones with and without cleanup.
-- Record ECAPA cosine speaker similarity against the original speaker and
-  DNSMOS for generated audio.
-- Include blinded listening in the #107 study.
-- Check that clean reference samples do not regress. If they do, consider
-  suggesting cleanup rather than applying it automatically.
+**This uses public proxy data, not real uploads.** Users consented to cloning, not to research, so no upload, result or sample object was used. The samples are studio-quality audiobook readings with noise and music mixed in, which is not the same as a phone recording made in a noisy room (see [Limits](#limits)).
 
-Keep evaluation recordings and derived embeddings out of the repository
-unless their licences and consent explicitly allow redistribution.
+### Data
+
+| Use                | Source                                                                                                                                                | Licence                                                                       |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Speech             | [LibriSpeech](https://www.openslr.org/12) test-clean, from the Hugging Face copy `openslr/librispeech_asr` at revision `71cacbf`                      | CC BY 4.0 (Panayotov et al., 2015; the LibriVox recordings are public domain) |
+| Noise              | Wikimedia Commons: "Restaurant ambience", "Shopping mall less crowded", "Group discussion 3" (babble)                                                 | Public domain                                                                 |
+| Music              | Wikimedia Commons: "The Entertainer - Scott Joplin" and "Frederic Chopin - Nocturne Eb major Opus 9, number 2" (piano)                                | Public domain                                                                 |
+| Speaker similarity | SpeechBrain [`spkrec-ecapa-voxceleb`](https://huggingface.co/speechbrain/spkrec-ecapa-voxceleb) at revision `0f99f2d`                                 | Apache-2.0                                                                    |
+| Quality            | DNSMOS P.835 (`sig_bak_ovr.onnx`) and P.808 (`model_v8.onnx`) from [microsoft/DNS-Challenge](https://github.com/microsoft/DNS-Challenge) at `785ab12` | CC BY 4.0 (models); MIT (code)                                                |
+
+The script downloads each file and checks it against a pinned hash or revision. Nothing it downloads or writes is in the repository.
+
+### Method
+
+- **Speakers:** 8 of the 40 test-clean speakers (IDs 61, 260, 1221, 1580, 2961, 4446, 5105, 6829: every third of the 29 speakers with at least two chapters, in ID order).
+- **Samples:** for each speaker, 12 s of consecutive utterances from one chapter at 16 kHz, in six conditions: clean; noise at 10, 5 and 0 dB SNR; and piano music at 5 and 0 dB speech-to-music ratio. The noise type (restaurant, mall, babble) and the piece rotate across speakers. That gives 48 samples.
+- **Held-out reference:** 20 s of the same speaker from the other chapter, never used for cloning.
+- **Cleanup:** the worker's own `prepare_enhancer("denoise")` and `clean_sample_file`, written as a 16-bit WAV as `worker.py` does.
+- **Clones:** the worker's `prepare_engine` (Chatterbox Multilingual V3, CPU, default expressiveness and pacing) clones two fixed English sentences from each sample, once from the original and once from the cleaned copy. The two clones in a pair use the same sentence and random seed. That gives 96 pairs (192 clones, 5 to 8 s each).
+- **Scores:** cosine similarity between the ECAPA embeddings of each clone and of the speaker's held-out recording, and DNSMOS of each clone, computed as the challenge's `dnsmos_local.py` does. SIG is speech quality, BAK background noise and OVRL overall quality (P.835, 1 to 5), and P808 is overall quality on the P.808 scale.
+- **Statistics:** each speaker's two sentences are averaged first, so every condition has 8 paired differences (cleanup minus no cleanup). The interval is a 95% t interval over those 8.
+
+### Results
+
+**Clones.** Differences are cleanup minus no cleanup. Bold intervals exclude zero; the SIG and P808 columns show an interval only where it does.
+
+| Condition    | Similarity, without → with |       Difference (95% CI) | OVRL, without → with |        Difference (95% CI) |    BAK difference (95% CI) | SIG difference |            P808 difference |
+| ------------ | -------------------------: | ------------------------: | -------------------: | -------------------------: | -------------------------: | -------------: | -------------------------: |
+| Clean        |              0.742 → 0.722 | -0.020 (-0.050 to +0.011) |          3.34 → 3.36 |     +0.02 (-0.11 to +0.15) |     +0.02 (-0.10 to +0.14) |          +0.01 |                      +0.06 |
+| Noise, 10 dB |              0.632 → 0.635 | +0.003 (-0.050 to +0.056) |          3.22 → 3.29 |     +0.07 (-0.12 to +0.26) |     +0.15 (-0.08 to +0.39) |          -0.01 | **+0.24 (+0.11 to +0.38)** |
+| Noise, 5 dB  |              0.573 → 0.575 | +0.003 (-0.034 to +0.040) |          3.14 → 3.27 | **+0.13 (+0.00 to +0.26)** | **+0.33 (+0.09 to +0.58)** |          -0.04 | **+0.26 (+0.09 to +0.43)** |
+| Noise, 0 dB  |              0.508 → 0.512 | +0.005 (-0.059 to +0.069) |          3.01 → 3.25 | **+0.24 (+0.04 to +0.44)** | **+0.41 (+0.21 to +0.61)** |          +0.06 |     +0.14 (-0.02 to +0.30) |
+| Music, 5 dB  |              0.637 → 0.638 | +0.001 (-0.024 to +0.027) |          3.18 → 3.28 |     +0.11 (-0.02 to +0.23) | **+0.22 (+0.02 to +0.41)** |          -0.01 |     +0.06 (-0.02 to +0.14) |
+| Music, 0 dB  |              0.578 → 0.602 | +0.024 (-0.018 to +0.065) |          3.12 → 3.31 | **+0.19 (+0.02 to +0.37)** | **+0.30 (+0.03 to +0.57)** |          +0.05 |     +0.14 (-0.06 to +0.34) |
+
+For scale: the same speaker's clean sample and held-out recording score 0.85 against each other.
+
+**The samples themselves** (before cloning), for context:
+
+| Condition    | Similarity to held-out, original → cleaned | OVRL, original → cleaned |
+| ------------ | -----------------------------------------: | -----------------------: |
+| Clean        |                                0.85 → 0.83 |              3.24 → 3.43 |
+| Noise, 10 dB |                                0.80 → 0.75 |              2.07 → 3.32 |
+| Noise, 5 dB  |                                0.76 → 0.70 |              1.44 → 3.10 |
+| Noise, 0 dB  |                                0.69 → 0.61 |              1.18 → 2.77 |
+| Music, 5 dB  |                                0.78 → 0.76 |              1.38 → 3.25 |
+| Music, 0 dB  |                                0.74 → 0.72 |              1.30 → 3.01 |
+
+What this shows:
+
+- **Noisy and music-backed samples: cleanup makes cleaner clones but not more similar ones.** Clones from cleaned samples have less background (BAK +0.15 to +0.41) and better overall quality (OVRL +0.07 to +0.24); the gain grows as the SNR falls and is significant from 5 dB down for noise and at 0 dB for music. Speaker similarity does not change measurably at any level (differences of +0.001 to +0.024, every interval spans zero). Noise lowers similarity a lot (0.74 clean to 0.51 at 0 dB) and cleanup does not win that back.
+- **Chatterbox already suppresses much of the noise by itself.** Even uncleaned, a clone from a 0 dB sample has BAK 3.68, against 1.21 for the sample. Cleanup's effect on the sample is large (OVRL +1.2 to +1.9), its effect on the clone much smaller.
+- **Cleanup takes some identity out of the sample.** ECAPA similarity of the cleaned sample to the held-out recording is lower than the original's in every condition (by 0.02 on clean and music samples, 0.05 to 0.08 on noisy ones), while its DNSMOS is far higher.
+- **Clean samples: cleanup brings nothing and may cost a little similarity.** DNSMOS of the clones is unchanged (OVRL +0.02). Similarity is 0.020 lower on average, lower for 5 of 8 speakers (by up to 0.08) and in 10 of 16 pairs. With 8 speakers that drop is not statistically significant (the interval runs from -0.050 to +0.011), so this does not show harm, but it rules out any benefit, and the point estimate is in the wrong direction.
+
+### Conclusion
+
+Keep cleanup optional, and do not recommend it for samples that are already clean: on clean speech it gives no quality gain and probably a small loss of speaker similarity. On noisy or music-backed samples it is worth offering for a cleaner-sounding clone, but it does not make the clone sound more like the speaker, and the UI should not claim it does.
+
+Rather than offering cleanup to everyone with the same weight, the app could measure the sample's noise when it is uploaded (for example DNSMOS BAK or an SNR estimate of the sample, which takes well under a second on CPU) and suggest cleanup only when the sample is noisy, leaving it off by default for clean samples. That is proposed as follow-up work and not implemented here.
+
+### Limits
+
+- **Proxy data.** Read audiobook speech with synthetic mixing at fixed SNRs. Real uploads add room reverberation, phone and laptop microphones, compression, clipping, music with vocals, and noise that changes over time. DeepFilterNet3 removes stationary noise better than music, and none of the music here has vocals.
+- **Small and English only.** 8 speakers, 2 sentences each, one language. Differences of about 0.03 in similarity or 0.1 in OVRL are within the noise of this set.
+- **Automatic metrics only.** ECAPA and DNSMOS stand in for listeners; DNSMOS rates the clone's cleanliness, not whether it sounds like the speaker. The blind listening test (#107) is closed, so no listening pairs were added.
+
+A check on real uploads, with users' consent for that purpose, would add realistic recording conditions, other languages, and the case cleanup was built for: a phone sample with a television or café behind it. A small listening test of matched pairs would show whether the DNSMOS gains are audible and whether the similarity drop on clean samples is.
+
+### Reproducing
+
+Run locally (WSL, CPU) in a virtualenv with the worker's `requirements.txt`, the pinned Chatterbox wheel, DeepFilterNet as in the Dockerfile, and `speechbrain==1.0.3`, `onnxruntime` and `pyarrow`:
+
+```sh
+python apps/voice-inference/scripts/sample_cleanup_eval.py models --work-dir W   # about 3.3 GB
+python apps/voice-inference/scripts/sample_cleanup_eval.py prepare --work-dir W
+python apps/voice-inference/scripts/sample_cleanup_eval.py clone --work-dir W --shard 0/2 &
+python apps/voice-inference/scripts/sample_cleanup_eval.py clone --work-dir W --shard 1/2
+python apps/voice-inference/scripts/sample_cleanup_eval.py score --work-dir W
+```
+
+Everything, including library caches, stays under `W`; delete it afterwards. On a 14-thread machine two 4-thread clone processes took 65 minutes for the 192 clones (about 41 s per clone each), and scoring took 4 minutes. More PyTorch threads per process were far slower in WSL, not faster.
