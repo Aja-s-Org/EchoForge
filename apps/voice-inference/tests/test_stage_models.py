@@ -113,6 +113,7 @@ def test_only_permissively_licensed_weights_are_staged():
             assert model["license"] == "apache-2.0"
             assert "/eff8c97925c8bec812af707814b3e5d777fd4503/" in model["url"]
             assert model["target"] == "mossformer2_se/last_best_checkpoint.pt"
+            assert model["sha256"] == "03692b9f773bbd6bb43b9c5a41f96b1e28affd66e13796b7bec66ad3d8b227c6"
         elif "/Rikorose/DeepFilterNet/" in model["url"]:
             assert model["license"] == "mit OR apache-2.0"
         else:

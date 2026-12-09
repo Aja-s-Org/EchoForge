@@ -112,6 +112,24 @@ describe('Enhance page (#162)', () => {
     expect(screen.getByText(/keeps the voice\. Singing in the music counts as voice/)).toBeTruthy();
   });
 
+  it('offers stronger noise removal and requests the strong-denoise estimate (#168)', async () => {
+    const { calls, user } = setup(500);
+    await user.upload(
+      screen.getByLabelText('Recording to enhance'),
+      new File(['RIFF'], 'noisy.wav', { type: 'audio/wav' })
+    );
+    await screen.findByTestId('enhance-estimate');
+
+    await user.selectOptions(screen.getByLabelText('What should it fix?'), 'Remove heavy background noise');
+
+    await waitFor(() =>
+      expect(calls.map((call) => call.url)).toContain(
+        '/api/voice/enhance/estimate?mode=strong_denoise&durationSeconds=61.5'
+      )
+    );
+    expect(screen.getByText(/currently limited to about 8 minutes/)).toBeTruthy();
+  });
+
   it('refuses files the API would refuse', () => {
     expect(recordingProblem({ name: 'a.txt', type: 'text/plain', size: 10 })).toMatch(/WAV, MP3/);
     expect(recordingProblem({ name: 'a.wav', type: 'audio/wav', size: 0 })).toMatch(/empty/);
