@@ -15,9 +15,7 @@ jsonschema>=4.21,<5
 loguru==0.7.3
 appdirs==1.4.4
 requests>=2.31,<3
-# Mel-Band RoFormer (#169): what the vendored model code in
-# src/voice_inference/roformer/ imports besides torch, librosa and packaging
-# (which transformers already pulls in). All MIT.
+# Mel-Band RoFormer (#169) and MossFormer2_SE_48K (#168) vendored model code deps.
 einops>=0.8,<1
 rotary-embedding-torch==0.9.2
 beartype==0.23.1

@@ -31,14 +31,27 @@ describe('enhancement estimates (#162)', () => {
     const env = {
       VOICE_ENHANCE_STARTUP_SECONDS: '30',
       VOICE_ENHANCE_DENOISE_SECONDS_PER_SECOND: '0.05',
+      VOICE_ENHANCE_STRONG_DENOISE_SECONDS_PER_SECOND: '2',
       VOICE_ENHANCE_MAX_PROCESSING_SECONDS: '100',
+      VOICE_ENHANCE_STRONG_DENOISE_MAX_PROCESSING_SECONDS: '100',
       VOICE_ENHANCE_DENOISE_CREDIT_RATE: '0.5',
+      VOICE_ENHANCE_STRONG_DENOISE_CREDIT_RATE: '3',
     };
     const estimate = estimateEnhancement('denoise', 61, env);
     expect(estimate.estimatedSeconds).toBe(Math.ceil(30 + 61 * 0.05));
     expect(estimate.maxDurationSeconds).toBe(2000);
     expect(estimate.creditRate).toBe(0.5);
     expect(estimate.creditSeconds).toBe(31);
+
+    const strong = estimateEnhancement('strong_denoise', 10, env);
+    expect(strong.estimatedSeconds).toBe(Math.ceil(30 + 10 * 2));
+    expect(strong.maxDurationSeconds).toBe(50);
+    expect(strong.creditRate).toBe(3);
+    expect(strong.creditSeconds).toBe(30);
+  });
+
+  it('uses the strong-denoise per-mode cap for about eight minutes of audio by default', () => {
+    expect(estimateEnhancement('strong_denoise', 10, {}).maxDurationSeconds).toBe(500);
   });
 
   it('ignores values that are not positive numbers', () => {

@@ -1,6 +1,6 @@
 # Voice enhancement
 
-How fast DeepFilterNet3 cleans up a recording on AWS, how much memory it needs, and where the enhancement defaults come from (#162, measured in #167). [Remove background music](#remove-music) covers the Mel-Band RoFormer mode (#169).
+How the `denoise` (DeepFilterNet3), `strong_denoise` (MossFormer2_SE_48K, #168), and `remove_music` (Mel-Band RoFormer, #169) enhancement modes perform, and where their estimates and limits come from.
 
 ## Setup
 
@@ -91,7 +91,7 @@ The [configuration reference](/api/configuration#voice-enhancement) lists them a
 
 ## CPU or GPU
 
-Enhancement stays on the CPU task. The T4 is about four times faster than Graviton3 (RTF 0.010-0.013), but:
+Enhancement stays on the CPU task for `denoise` (DeepFilterNet3). The T4 is about four times faster than Graviton3 (RTF 0.010-0.013), but:
 
 - A cold GPU start took 261 s from `RunTask` until the container ran (159 s for the instance to launch and join the cluster, 92 s to pull the image), and the scale-in tail keeps the instance running for at least another 15 minutes. The CPU task finishes an hour of audio, start-up included, in 230 to 310 s.
 - A GPU that is already warm would save 2 to 3 minutes on an hour of audio, and seconds on anything short. Using it would mean adding DeepFilterNet to the GPU image and taking the slot from a clone, which gains far more from it.
@@ -152,6 +152,13 @@ A five-minute recording is estimated at 2,190 s (36½ minutes); on Graviton3 it 
 ### CPU or GPU
 
 `remove_music` runs on the CPU task, like `denoise`, because enhancement jobs have no GPU routing yet. Here the GPU would pay for itself: a cold start (about 4 minutes) plus RTF 0.09 beats the CPU task on anything longer than about a minute, and a warm T4 does five minutes of audio in under 30 seconds. The GPU image already has everything the mode needs (unlike DeepFilterNet3). Routing enhancement jobs to the GPU, and then raising the five-minute limit, is left as a follow-up.
+## Strong denoise (`strong_denoise`, MossFormer2_SE_48K, #168)
+
+`strong_denoise` uses MossFormer2_SE_48K (Apache-2.0 code/weights, ClearerVoice-Studio / alibabasglab) for heavier/non-stationary noise. The model runs at 48 kHz and is chunked in 19 s steps with a 1 s crossfade (kept <=20 s per chunk, matching the model's >20 s 4 s/3 s stride decoding) so memory stays bounded on long recordings.
+
+**Local smoke test, not a target-hardware benchmark.** With the real pinned checkpoint on a WSL CPU (PyTorch 2.6.0, four threads), a 30 s synthetic tone-plus-noise sample took 10.208 s to process (RTF 0.3403); load took 2.524 s and peak RSS was 653.2 MiB. This verifies checkpoint compatibility and the inference path but is not representative audio or deployed Fargate performance.
+
+Defaults stay conservative pending a target-hardware benchmark: `VOICE_ENHANCE_STRONG_DENOISE_SECONDS_PER_SECOND=1.2` and `VOICE_ENHANCE_STRONG_DENOISE_CREDIT_RATE=1.0`. The separate `VOICE_ENHANCE_STRONG_DENOISE_MAX_PROCESSING_SECONDS=600` cap allows 500 s (8 min 20 s) of input at the default rate. It keeps this heavy mode separate from the shared 270 s cap while permitting several minutes of audio. Benchmark representative recordings on the deployed Fargate Graviton task before increasing the cap or changing the estimate/credit rate.
 
 ## Reproducing
 

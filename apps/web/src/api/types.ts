@@ -117,8 +117,8 @@ export interface ClaimResult {
   complete?: boolean;
 }
 
-/** Enhancement modes (#162): `denoise`, and `remove_music` (#169). */
-export type EnhanceMode = 'denoise' | 'remove_music';
+/** Enhancement modes (#162): `denoise`, `strong_denoise` (#168), `remove_music` (#169). */
+export type EnhanceMode = 'denoise' | 'strong_denoise' | 'remove_music';
 
 /** POST /voice/enhance (#162). */
 export interface EnhanceRequest {

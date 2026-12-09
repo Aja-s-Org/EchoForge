@@ -1,5 +1,5 @@
 {
-  "$comment": "Model files the inference service loads, pinned to a Hugging Face commit or to a URL and sha256. scripts/stage_models.py copies them into the models bucket in the layout the service expects (see README). Chatterbox Multilingual V3 by Resemble AI, MIT licence (Copyright (c) 2025 Resemble AI); the MIT notice must be kept with the weights. DeepFilterNet3 (#162) by Hendrik Schröter: code and weights dual-licensed MIT or Apache-2.0 (README and LICENSE-MIT/LICENSE-APACHE at the pinned commit); both licence texts are staged next to the weights. Mel-Band RoFormer vocals (#169) by Kimberley Jensen: weights MIT per the model card at the pinned revision (see its entry for the licence history); the code that runs it is ZFTurbo's (MIT), vendored in src/voice_inference/roformer/.",
+  "$comment": "Model files the inference service loads, pinned to a Hugging Face commit or to a URL and sha256. scripts/stage_models.py copies them into the models bucket in the layout the service expects (see README). Chatterbox Multilingual V3 by Resemble AI, MIT licence (Copyright (c) 2025 Resemble AI); the MIT notice must be kept with the weights. DeepFilterNet3 (#162) by Hendrik Schröter: code and weights dual-licensed MIT or Apache-2.0 (README and LICENSE-MIT/LICENSE-APACHE at the pinned commit); both licence texts are staged next to the weights. MossFormer2_SE_48K (#168) code and weights are Apache-2.0; Mel-Band RoFormer (#169) weights are MIT per the pinned model-card metadata, staged alongside the checkpoint.",
   "bucketPrefix": "models/v2",
   "$bucketPrefixComment": "Prefix in the models bucket. Change it (e.g. models/v3) whenever files below change or go away, so the deploy stages them under a new prefix and the running job keeps the old ones until it switches. Adding files (DeepFilterNet3 in #162) can stay in the same prefix: the _STAGED marker holds models.json's sha256, so the next deploy stages the new files there, and workers that do not know them never read them.",
   "models": [
@@ -59,6 +59,13 @@
       "sha256": "5c1b3fd193f37b9dcdd947a12e566189f1c9d2664f4e5e95548e6a4b9fc7adab",
       "license": "mit",
       "target": "melbandroformer/README.md"
+    },
+    {
+      "$comment": "MossFormer2_SE_48K for strong denoise enhancement (#168). Code vendored in-tree (Apache-2.0, ClearerVoice-Studio 6b3774d); weights Apache-2.0 (alibabasglab/MossFormer2_SE_48K).",
+      "url": "https://huggingface.co/alibabasglab/MossFormer2_SE_48K/resolve/eff8c97925c8bec812af707814b3e5d777fd4503/last_best_checkpoint.pt",
+      "sha256": "03692b9f773bbd6bb43b9c5a41f96b1e28affd66e13796b7bec66ad3d8b227c6",
+      "license": "apache-2.0",
+      "target": "mossformer2_se/last_best_checkpoint.pt"
     }
   ]
 }

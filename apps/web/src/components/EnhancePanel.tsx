@@ -8,12 +8,17 @@ import { jobHref, navigate } from '../state/useRoute';
 import { AlertIcon, ClockIcon, CloseIcon, NoteIcon, UploadIcon } from './icons';
 import { submitError } from './UploadPanel';
 
-/** The enhancement modes (#162, #169). More (strong denoise, restore) will follow. */
+/** The enhancement modes (#162, #168, #169). More (restore) will follow. */
 export const ENHANCE_MODES: ReadonlyArray<{ value: EnhanceMode; label: string; help: string }> = [
   {
     value: 'denoise',
     label: 'Remove background noise',
     help: 'Takes out steady and changing noise (traffic, fans, chatter, room hum) and keeps the voice.',
+  },
+  {
+    value: 'strong_denoise',
+    label: 'Remove heavy background noise',
+    help: 'Stronger cleanup for loud or changing noise when the standard option is not enough. Slower and uses more credits; currently limited to about 8 minutes.',
   },
   {
     value: 'remove_music',

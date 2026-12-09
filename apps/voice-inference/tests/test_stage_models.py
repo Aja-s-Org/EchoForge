@@ -100,7 +100,7 @@ def test_layout_matches_what_the_service_loads(tmp_path):
 
 
 def test_only_permissively_licensed_weights_are_staged():
-    """Chatterbox (MIT), DeepFilterNet3 (MIT or Apache-2.0, #162) and Mel-Band RoFormer (MIT, #169)."""
+    """Only permissively licensed, pinned weights are staged."""
     config = json.loads(DEFAULT_MODELS_FILE.read_text())
     assert config["bucketPrefix"] == "models/v2"
     for model in config["models"]:
@@ -109,6 +109,10 @@ def test_only_permissively_licensed_weights_are_staged():
             assert model["license"] == "mit"
         elif "/KimberleyJSN/melbandroformer/" in model["url"]:
             assert model["license"] == "mit"
+        elif "/alibabasglab/MossFormer2_SE_48K/" in model["url"]:
+            assert model["license"] == "apache-2.0"
+            assert "/eff8c97925c8bec812af707814b3e5d777fd4503/" in model["url"]
+            assert model["target"] == "mossformer2_se/last_best_checkpoint.pt"
         else:
             assert "/Rikorose/DeepFilterNet/" in model["url"]
             assert model["license"] == "mit OR apache-2.0"
@@ -157,6 +161,18 @@ def test_melband_roformer_layout_matches_what_the_separator_loads():
     # Its own directory, so denoise jobs (which copy deepfilternet/) never copy it.
     assert ENHANCE_MODEL_SUBDIRS["remove_music"] == "melbandroformer"
     assert ENHANCE_MODEL_SUBDIRS["denoise"] == "deepfilternet"
+
+
+def test_mossformer2_layout_matches_what_the_denoiser_loads():
+    from voice_inference.enhance import ENHANCE_MODEL_SUBDIRS, MOSSFORMER2_DIR, MOSSFORMER2_FILES
+
+    downloads = plan_urls(json.loads(DEFAULT_MODELS_FILE.read_text()))
+    targets = {item.target for item in downloads}
+    for relative in MOSSFORMER2_FILES:
+        assert (MOSSFORMER2_DIR / relative).as_posix() in targets
+    assert ENHANCE_MODEL_SUBDIRS["strong_denoise"] == "mossformer2_se"
+    assert ENHANCE_MODEL_SUBDIRS["denoise"] == "deepfilternet"
+    assert ENHANCE_MODEL_SUBDIRS["remove_music"] == "melbandroformer"
 
 
 def test_deepfilternet_layout_matches_what_the_enhancer_loads():

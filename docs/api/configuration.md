@@ -126,7 +126,7 @@ AWS Terraform supplies GPU routing/time-model values from `voice_gpu_*` only whe
 
 ## Voice enhancement {#voice-enhancement}
 
-[Enhancement jobs](/api/enhance) (#162) always run on the CPU task. Their estimate is a fixed start-up plus a rate per second of recording, and the longest recording accepted follows from the rate. Settings that differ by mode are named after it (`DENOISE` for `denoise`, `REMOVE_MUSIC` for `remove_music`). The defaults come from [measurements on the Fargate Graviton task](/performance/enhancement) (#167), which also gives their headroom. Terraform sets each from the `voice_enhance_*` variable of the same name.
+[Enhancement jobs](/api/enhance) (#162) always run on the CPU task. Their estimate is a fixed start-up plus a rate per second of recording, and the longest recording accepted follows from the rate and per-mode cap. Settings that differ by mode are named after it (`DENOISE`, `STRONG_DENOISE` (#168), `REMOVE_MUSIC` (#169)). The defaults come from measurements documented in [Voice enhancement performance](/performance/enhancement); MossFormer2's rate and cap remain conservative pending target-hardware benchmarks. Terraform sets each from the `voice_enhance_*` variable of the same name.
 
 | Variable                                   | Default | Notes                                                                                                                                                                    |
 | ------------------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -134,6 +134,9 @@ AWS Terraform supplies GPU routing/time-model values from `voice_gpu_*` only whe
 | `VOICE_ENHANCE_DENOISE_SECONDS_PER_SECOND` | `0.075` | Processing seconds per second of recording for `denoise`, including encoding and uploading the result                                                                    |
 | `VOICE_ENHANCE_MAX_PROCESSING_SECONDS`     | `270`   | Most processing time one job is planned for; the longest recording is this divided by the rate (3,600 s with the defaults), and shorter when `VOICE_JOB_DEADLINE_SECONDS` is set |
 | `VOICE_ENHANCE_DENOISE_CREDIT_RATE`        | `0.25`  | Credit seconds charged per second of recording for `denoise`: 15 credit seconds per minute of recording. See [Credits](/api/credits#enhancements)                          |
+| `VOICE_ENHANCE_STRONG_DENOISE_SECONDS_PER_SECOND` | `1.2` | Conservative processing estimate for `strong_denoise` (#168), pending a Fargate benchmark. |
+| `VOICE_ENHANCE_STRONG_DENOISE_MAX_PROCESSING_SECONDS` | `600` | Per-mode cap, overriding the shared cap: 500 s (8 min 20 s) of input at the default rate. |
+| `VOICE_ENHANCE_STRONG_DENOISE_CREDIT_RATE` | `1.0` | Credit seconds charged per second of input for `strong_denoise`. |
 | `VOICE_ENHANCE_REMOVE_MUSIC_SECONDS_PER_SECOND` | `7` | Processing seconds per second of recording for `remove_music` (#169), including encoding and uploading the result |
 | `VOICE_ENHANCE_REMOVE_MUSIC_MAX_PROCESSING_SECONDS` | `2100` | Replaces `VOICE_ENHANCE_MAX_PROCESSING_SECONDS` for `remove_music`: 300 s (five minutes) of recording with the defaults |
 | `VOICE_ENHANCE_REMOVE_MUSIC_CREDIT_RATE` | `1` | Credit seconds charged per second of recording for `remove_music`: a minute of credits per minute of recording |

@@ -1,0 +1,4 @@
+﻿# Vendored from ClearerVoice-Studio (modelscope/ClearerVoice-Studio), commit 6b3774dc79c46ae8bed2a4fa5f706f0ac8c75c61.
+# Copyright (c) Speech Lab, Alibaba Group / ClearerVoice-Studio contributors.
+# Licensed under the Apache License, Version 2.0.
+# See LICENSE in this directory.
