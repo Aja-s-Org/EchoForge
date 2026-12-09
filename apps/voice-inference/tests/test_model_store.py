@@ -98,6 +98,34 @@ def test_s3_sync_refuses_keys_that_escape_the_model_dir(tmp_path):
     assert not (tmp_path / "escape.txt").exists()
 
 
+def test_s3_sync_leaves_out_skipped_top_level_dirs(tmp_path):
+    client = FakeS3(
+        {
+            "v2/deepfilternet/model": b"df",
+            "v2/melbandroformer/model.ckpt": b"big",
+            "v2/chatterbox/melbandroformer/kept": b"nested",
+        }
+    )
+
+    count = sync_from_s3("s3://bucket/v2", tmp_path, client=client, skip_dirs={"melbandroformer"})
+
+    assert count == 2
+    assert "v2/melbandroformer/model.ckpt" not in client.downloaded
+    assert (tmp_path / "chatterbox" / "melbandroformer" / "kept").exists()
+
+
+def test_sync_models_except_passes_the_skipped_dirs(tmp_path, monkeypatch):
+    calls: list[tuple[str, Path, object]] = []
+    monkeypatch.setattr(
+        model_store,
+        "sync_from_s3",
+        lambda uri, dest, skip_dirs=(): calls.append((uri, dest, skip_dirs)) or 1,
+    )
+
+    assert model_store.sync_models_except({"x"})("s3://b/m", tmp_path) == 1
+    assert calls == [("s3://b/m", tmp_path, {"x"})]
+
+
 def test_sync_models_copies_from_s3(tmp_path, monkeypatch):
     calls: list[tuple[str, Path]] = []
     monkeypatch.setattr(model_store, "sync_from_s3", lambda uri, dest: calls.append((uri, dest)) or 2)
