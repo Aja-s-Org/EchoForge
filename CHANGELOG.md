@@ -1,3 +1,17 @@
+## 0.1.0-alpha.44 (2026-12-09)
+
+### 🚀 Features
+
+- **enhance:** add Resemble Enhance restore mode ([dd95846](https://github.com/Aja-s-Org/EchoForge/commit/dd95846))
+
+### 🔥 Performance
+
+- **enhance:** allow for Graviton in the restore estimate ([#169](https://github.com/Aja-s-Org/EchoForge/issues/169))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.43 (2026-12-09)
 
 ### 🚀 Features
