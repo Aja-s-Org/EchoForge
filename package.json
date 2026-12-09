@@ -79,7 +79,7 @@
     "jest-util": "^30.0.2",
     "jiti": "2.6.1",
     "jsdom": "^31.0.1",
-    "jsonc-eslint-parser": "^2.1.0",
+    "jsonc-eslint-parser": "^3.3.2",
     "lint-staged": "^17.6.3",
     "nx": "22.7.12",
     "prettier": "^3.5.3",
