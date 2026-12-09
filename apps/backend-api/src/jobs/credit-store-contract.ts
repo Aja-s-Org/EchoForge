@@ -270,6 +270,40 @@ export function creditStoreContract(makeStore: () => JobStore): void {
     expect(await used(store, 'user:e:d')).toEqual([0]);
   });
 
+  it('refunds a queued GPU-only job the sweep fails, and frees its session slot (#186)', async () => {
+    const store = makeStore();
+    const sid = newSid();
+    const job = await created(
+      reserve(store, sid, 60, [account('user:g:d', 900)])
+    );
+    expect(await used(store, 'user:g:d')).toEqual([60]);
+
+    expect(
+      await store.failQueuedJob({ jobId: job.id, error: 'The GPU could not start this job' })
+    ).toBe(true);
+
+    expect(await store.get(job.id)).toMatchObject({
+      status: 'failed',
+      error: 'The GPU could not start this job',
+    });
+    expect(await used(store, 'user:g:d')).toEqual([0]);
+    expect(await store.countActiveWebSessionJobs(sid)).toBe(0);
+    // Only a still-queued job is failed, and only once.
+    expect(await store.failQueuedJob({ jobId: job.id, error: 'again' })).toBe(false);
+    expect(await used(store, 'user:g:d')).toEqual([0]);
+  });
+
+  it('does not fail a job that is no longer queued (#186)', async () => {
+    const store = makeStore();
+    const job = await created(
+      reserve(store, newSid(), 60, [account('user:h:d', 900)])
+    );
+    await running(store, job.id);
+
+    expect(await store.failQueuedJob({ jobId: job.id, error: 'nope' })).toBe(false);
+    expect((await store.get(job.id))?.status).toBe('running');
+  });
+
   it('refunds a clone the sweep fails for a stale part or its hard limit (#132)', async () => {
     const store = makeStore();
     const sid = newSid();

@@ -1246,6 +1246,47 @@ export class DynamoDBJobStore implements JobStore {
     return false;
   }
 
+  async failQueuedJob(input: { jobId: string; error: string }): Promise<boolean> {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+      const record = await this.getJobRecord(input.jobId);
+      if (!record || record.job.status !== 'queued') return false;
+      const now = new Date();
+      const patch: Partial<VoiceJob> = {
+        status: 'failed',
+        error: input.error,
+        completedAt: now,
+        updatedAt: now,
+      };
+      const settlement = await this.creditSettlement(input.jobId, this.applyPatch(record.job, patch));
+      const update = this.jobUpdate(record, settlement ? { ...patch, ...settlement.patch } : patch);
+      const transactItems: NonNullable<TransactWriteCommandInput['TransactItems']> = [
+        {
+          Update: {
+            TableName: this.tableName,
+            Key: { id: input.jobId },
+            UpdateExpression: update.expression,
+            ConditionExpression: this.jobCondition(record, '#status = :queued'),
+            ExpressionAttributeNames: { ...update.names, '#status': 'status' },
+            ExpressionAttributeValues: { ...update.values, ':queued': 'queued' },
+          },
+        },
+      ];
+      if (record.job.webSessionId) {
+        const releaseLimit = await this.releaseJobLimit(record.job.webSessionId, input.jobId);
+        if (releaseLimit) transactItems.push(releaseLimit);
+      }
+      if (settlement) transactItems.push(...settlement.items);
+      try {
+        await this.client.send(new TransactWriteCommand({ TransactItems: transactItems }));
+        return true;
+      } catch (error) {
+        if (this.isConflict(error)) continue;
+        throw error;
+      }
+    }
+    return false;
+  }
+
   async applyEvent(event: JobEvent): Promise<EventApplication> {
     for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
       const record = await this.getJobRecord(event.jobId);

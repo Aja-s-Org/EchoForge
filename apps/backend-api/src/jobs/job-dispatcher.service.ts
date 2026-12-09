@@ -7,6 +7,7 @@ import {
   VoiceJob,
   jobTaskCount,
 } from './job-store';
+import { isGpuOnly } from './gpu-fallback';
 import { JOB_STORE } from './job-store.factory';
 import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from './job-launcher';
 
@@ -81,6 +82,9 @@ export class JobDispatcherService {
   }
 
   private async fallbackGpuJob(job: VoiceJob, reason: string): Promise<boolean> {
+    // A GPU-only enhancement (#186) has no CPU fallback: it waits for a GPU
+    // slot, and the sweep fails it if the GPU can't start a task in time.
+    if (isGpuOnly(job)) return false;
     const config = job.metadata?.['gpuFallback'];
     if (
       typeof config !== 'object' ||

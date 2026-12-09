@@ -151,14 +151,14 @@ A five-minute recording is estimated at 2,190 s (36½ minutes); on Graviton3 it 
 
 ### CPU or GPU
 
-`remove_music` runs on the CPU task, like `denoise`, because enhancement jobs have no GPU routing yet. Here the GPU would pay for itself: a cold start (about 4 minutes) plus RTF 0.09 beats the CPU task on anything longer than about a minute, and a warm T4 does five minutes of audio in under 30 seconds. The GPU image already has everything the mode needs (unlike DeepFilterNet3). Routing enhancement jobs to the GPU, and then raising the five-minute limit, is left as a follow-up.
+`remove_music` can run on the GPU since [#186](#gpu-routing), which pays for itself here: a cold start (about 4 minutes) plus RTF 0.09 beats the CPU task on anything longer than about a minute, and a warm T4 does five minutes of audio in under 30 seconds. The GPU image already has everything the mode needs (unlike DeepFilterNet3). On the GPU it accepts up to two hours; the five-minute limit applies to the CPU task only.
 ## Strong denoise (`strong_denoise`, MossFormer2_SE_48K, #168)
 
 `strong_denoise` uses MossFormer2_SE_48K (Apache-2.0 code/weights, ClearerVoice-Studio / alibabasglab) for heavier/non-stationary noise. The model runs at 48 kHz and is chunked in 19 s steps with a 1 s crossfade (kept <=20 s per chunk, matching the model's >20 s 4 s/3 s stride decoding) so memory stays bounded on long recordings.
 
 **Local smoke test, not a target-hardware benchmark.** With the real pinned checkpoint on a WSL CPU (PyTorch 2.6.0, four threads), a 30 s synthetic tone-plus-noise sample took 10.208 s to process (RTF 0.3403); load took 2.524 s and peak RSS was 653.2 MiB. This verifies checkpoint compatibility and the inference path but is not representative audio or deployed Fargate performance.
 
-Defaults stay conservative pending a target-hardware benchmark: `VOICE_ENHANCE_STRONG_DENOISE_SECONDS_PER_SECOND=1.2` and `VOICE_ENHANCE_STRONG_DENOISE_CREDIT_RATE=1.0`. The separate `VOICE_ENHANCE_STRONG_DENOISE_MAX_PROCESSING_SECONDS=600` cap allows 500 s (8 min 20 s) of input at the default rate. It keeps this heavy mode separate from the shared 270 s cap while permitting several minutes of audio. Benchmark representative recordings on the deployed Fargate Graviton task before increasing the cap or changing the estimate/credit rate.
+Defaults stay conservative pending a target-hardware benchmark: `VOICE_ENHANCE_STRONG_DENOISE_SECONDS_PER_SECOND=1.2` and `VOICE_ENHANCE_STRONG_DENOISE_CREDIT_RATE=1.0`. The separate `VOICE_ENHANCE_STRONG_DENOISE_MAX_PROCESSING_SECONDS=600` cap allows 500 s (8 min 20 s) of input at the default rate. It keeps this heavy mode separate from the shared 270 s cap while permitting several minutes of audio. Benchmark representative recordings on the deployed Fargate Graviton task before increasing the CPU cap or changing the estimate/credit rate. On the T4 it runs at RTF 0.021 ([GPU routing](#gpu-routing)), so with GPU routing on, longer recordings go to the GPU.
 
 ## Restore (`restore`, Resemble Enhance, #170)
 
@@ -168,7 +168,39 @@ The worker applies the existing overlap-add in 29 s steps with a 1 s crossfade; 
 
 **Local smoke measurement (not a target benchmark).** On WSL CPU, PyTorch 2.6.0 with four threads processed 30 s of synthetic speech-like harmonics plus noise in 288.361 s (RTF 9.612); model load was 38.598 s and peak RSS was 9,343 MiB. The output was finite and had the expected length/rate. This verifies the pinned checkpoint and inference path, but the synthetic input and Intel WSL host do not represent deployed Graviton or T4 performance.
 
-The initial CPU estimate is `VOICE_ENHANCE_RESTORE_SECONDS_PER_SECOND=16`: the local smoke RTF times 1.45, the slowdown Graviton showed against a local CPU for `remove_music`, plus about 15%, with `VOICE_ENHANCE_RESTORE_CREDIT_RATE=1` and a per-mode `VOICE_ENHANCE_RESTORE_MAX_PROCESSING_SECONDS=2400` cap (150 s, 2.5 minutes, of input). AWS credentials and a local GPU were unavailable for this run, so Fargate/T4 measurements and GPU break-even remain outstanding; the mode stays on CPU until those benchmarks justify routing.
+The initial CPU estimate is `VOICE_ENHANCE_RESTORE_SECONDS_PER_SECOND=16`: the local smoke RTF times 1.45, the slowdown Graviton showed against a local CPU for `remove_music`, plus about 15%, with `VOICE_ENHANCE_RESTORE_CREDIT_RATE=1` and a per-mode `VOICE_ENHANCE_RESTORE_MAX_PROCESSING_SECONDS=2400` cap (150 s, 2.5 minutes, of input). A Fargate measurement is still outstanding. On the T4 it runs at RTF 0.29 ([GPU routing](#gpu-routing)), about 50 times faster than the CPU estimate, so with GPU routing on, all but the shortest recordings go to the GPU.
+
+## GPU routing (#186) {#gpu-routing}
+
+With `voice_gpu_enabled = true`, heavy modes (strong_denoise, remove_music, restore)
+route to the g4dn.xlarge T4 when the CPU estimate exceeds the configured threshold
+or a warm GPU has a free slot, as clone jobs do. Denoise never routes to the GPU:
+a cold GPU start (~250 s) is longer than an hour of denoise on CPU. GPU-routed
+jobs use their own seconds-per-second and startup estimates (including the cold
+start) and their own (larger) processing caps, so longer recordings are accepted
+on the GPU. Credit rates are unchanged.
+
+A GPU job whose recording also fits the CPU limit falls back to the CPU task, as a clone does, when the GPU slots are full or the GPU cannot start a task within the scale-up timeout. A longer one has nowhere else to go: it waits in the queue for a GPU slot, and if the GPU cannot start its task in time the sweep fails it and refunds its credits.
+
+### T4 measurements
+
+- **Task:** the deployed GPU task definition (`echoforge-voice-inference-gpu:20`) on a `g4dn.xlarge` (Tesla T4, PyTorch 2.6.0, CUDA 12.6, `TORCH_NUM_THREADS=2`), one `aws ecs run-task` with a command override that unpacked this branch's `voice_inference` package into `/tmp`. Each mode copied its model directory from the models bucket with the worker's `sync_models`, ran `create_denoiser(...).load()`, then `enhance_file` with the worker's chunking and a 48 kHz result on each recording, in one process.
+- **Recordings:** the LibriVox reading used above, with low-level Gaussian noise added, at 30 s, 2 min and 10 min (44.1 kHz WAV). The "first" row is the first call after loading.
+
+| Mode             | Recording | Run   | Processing |   RTF | GPU memory (peak reserved) |
+| ---------------- | --------- | ----- | ---------: | ----: | -------------------------: |
+| `strong_denoise` | 30 s      | first |      2.1 s | 0.071 |                   0.39 GiB |
+| `strong_denoise` | 30 s      | later |      0.6 s | 0.021 |                   0.39 GiB |
+| `strong_denoise` | 2 min     | later |      2.6 s | 0.022 |                   0.39 GiB |
+| `strong_denoise` | 10 min    | later |     12.8 s | 0.021 |                   0.39 GiB |
+| `restore`        | 30 s      | first |      8.9 s | 0.297 |                  11.95 GiB |
+| `restore`        | 30 s      | later |      8.4 s | 0.278 |                  11.95 GiB |
+| `restore`        | 2 min     | later |     35.0 s | 0.292 |                  11.95 GiB |
+| `restore`        | 10 min    | later |    175.5 s | 0.293 |                  11.95 GiB |
+
+Copying the models took 1.2 s (`mossformer2_se`) and 3.2 s (`resemble_enhance`); loading them took 1.4 s and 4.5 s. The task started 248 s after `RunTask` on a cold GPU group, inside the 280 s startup allowance. Memory does not grow with the recording, because `enhance.py` still processes 30-second chunks, but `restore` reserves about 12 of the T4's 15 GiB, so the GPU task can run only one restore at a time.
+
+The defaults are the measured rates plus about 15%, with `remove_music` from [the #169 run above](#remove-music): `0.025` for `strong_denoise`, `0.12` for `remove_music` and `0.34` for `restore`. Each mode's GPU cap allows two hours of recording at its rate (180, 864 and 2,450 s). In practice the 50 MB upload limit allows somewhat less. An hour of `restore` is estimated at 280 + 1,224 s, about 25 minutes, against about 18 measured.
 
 ## Reproducing
 

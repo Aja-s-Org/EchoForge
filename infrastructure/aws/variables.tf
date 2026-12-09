@@ -367,6 +367,94 @@ variable "voice_enhance_restore_credit_rate" {
   }
 }
 
+variable "voice_enhance_gpu_startup_seconds" {
+  type        = number
+  default     = 280
+  description = "Voice enhancement (#186): GPU task startup estimate including the cold start, in seconds. Used for GPU-routed enhancement jobs."
+
+  validation {
+    condition     = var.voice_enhance_gpu_startup_seconds > 0
+    error_message = "voice_enhance_gpu_startup_seconds must be positive"
+  }
+}
+
+variable "voice_enhance_gpu_threshold_seconds" {
+  type        = number
+  default     = 0
+  description = "Voice enhancement (#186): CPU estimate above which a heavy mode routes to the GPU. 0 uses voice_gpu_threshold_seconds. Routing is on only when voice_gpu_enabled is."
+
+  validation {
+    condition     = var.voice_enhance_gpu_threshold_seconds >= 0
+    error_message = "voice_enhance_gpu_threshold_seconds must be non-negative"
+  }
+}
+
+variable "voice_enhance_strong_denoise_gpu_seconds_per_second" {
+  type        = number
+  default     = 0.025
+  description = "Voice enhancement (#186): GPU processing seconds per second for strong_denoise."
+
+  validation {
+    condition     = var.voice_enhance_strong_denoise_gpu_seconds_per_second > 0
+    error_message = "voice_enhance_strong_denoise_gpu_seconds_per_second must be positive"
+  }
+}
+
+variable "voice_enhance_strong_denoise_gpu_max_processing_seconds" {
+  type        = number
+  default     = 180
+  description = "Voice enhancement (#186): per-mode GPU processing cap for strong_denoise."
+
+  validation {
+    condition     = var.voice_enhance_strong_denoise_gpu_max_processing_seconds > 0
+    error_message = "voice_enhance_strong_denoise_gpu_max_processing_seconds must be positive"
+  }
+}
+
+variable "voice_enhance_remove_music_gpu_seconds_per_second" {
+  type        = number
+  default     = 0.12
+  description = "Voice enhancement (#186): GPU processing seconds per second for remove_music."
+
+  validation {
+    condition     = var.voice_enhance_remove_music_gpu_seconds_per_second > 0
+    error_message = "voice_enhance_remove_music_gpu_seconds_per_second must be positive"
+  }
+}
+
+variable "voice_enhance_remove_music_gpu_max_processing_seconds" {
+  type        = number
+  default     = 864
+  description = "Voice enhancement (#186): per-mode GPU processing cap for remove_music."
+
+  validation {
+    condition     = var.voice_enhance_remove_music_gpu_max_processing_seconds > 0
+    error_message = "voice_enhance_remove_music_gpu_max_processing_seconds must be positive"
+  }
+}
+
+variable "voice_enhance_restore_gpu_seconds_per_second" {
+  type        = number
+  default     = 0.34
+  description = "Voice enhancement (#186): GPU processing seconds per second for restore."
+
+  validation {
+    condition     = var.voice_enhance_restore_gpu_seconds_per_second > 0
+    error_message = "voice_enhance_restore_gpu_seconds_per_second must be positive"
+  }
+}
+
+variable "voice_enhance_restore_gpu_max_processing_seconds" {
+  type        = number
+  default     = 2450
+  description = "Voice enhancement (#186): per-mode GPU processing cap for restore."
+
+  validation {
+    condition     = var.voice_enhance_restore_gpu_max_processing_seconds > 0
+    error_message = "voice_enhance_restore_gpu_max_processing_seconds must be positive"
+  }
+}
+
 variable "backend_api_image_tag" {
   type        = string
   description = "Tag of the backend-api image in ECR. The release workflow sets the image's inputs-<hash> tag (#143); repositories are immutable so :latest cannot be updated."

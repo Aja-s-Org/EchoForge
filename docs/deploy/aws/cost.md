@@ -26,6 +26,8 @@ The Fargate CPU task is sized for the current worker path (4 vCPU / 16 GiB, 30 G
 
 [Enhancement](/api/enhance) jobs currently run on the CPU task and copy only their selected model directory: 8 MB for `denoise`, 221 MB for `strong_denoise`, 913 MB for `remove_music`, and about 713 MB for `restore`. `denoise` has measured AWS timings; `strong_denoise` has a local smoke measurement but no target timing, and `restore` still needs target CPU/T4 measurements. `remove_music` is about four times the recording length on CPU with a five-minute input cap. The [Voice enhancement performance](/performance/enhancement) page records measurements and pending benchmarks.
 
+Heavy modes (strong_denoise, remove_music, restore) can route to the GPU capacity provider (#186) when `voice_gpu_enabled` is true. The GPU task runs on a g4dn.xlarge (NVIDIA T4, ~$0.53/h). At measured T4 rates (RTF about 0.02 for strong_denoise, 0.09 for remove_music and 0.29 for restore) a GPU job costs a few cents even for long recordings: an hour of restore takes about 18 minutes, about $0.16, so the per-mode credit rates (1 credit second per input second) are unchanged; the GPU only changes wall-clock time and the accepted recording length, not the price. Denoise stays on the CPU task because a cold GPU start (~250 s) exceeds an hour of denoise.
+
 ## Optional GPU clones
 
 GPU costs depend on instance type, cold starts, model copy/startup, generation speed, and the ECS scale-in idle tail. The Terraform defaults prefer `g4dn.xlarge`, then `g6.xlarge`, then `g5.xlarge`, but defaults and provisional estimates are not a substitute for measured AWS benchmarks.

@@ -57,4 +57,10 @@ ENV PYTHONPATH=/app/src \
   VOICE_DEVICE=cuda
 USER app
 
+# The enhancement models that can run on the GPU (#186) must import with the
+# installed dependencies, as the CPU image checks.
+RUN python -W ignore -c "from voice_inference.roformer.mel_band_roformer import MelBandRoformer"
+RUN python -W ignore -c "from voice_inference.mossformer2_se.mossformer2_se_wrapper import TestNet"
+RUN python -W ignore -c "from voice_inference.resemble_enhance.enhancer.enhancer import Enhancer; from voice_inference.resemble_enhance.enhancer.hparams import HParams; assert Enhancer and HParams"
+
 CMD ["python", "-m", "voice_inference.worker"]

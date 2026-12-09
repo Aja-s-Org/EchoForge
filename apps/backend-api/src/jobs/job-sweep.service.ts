@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { JobQueueService } from './job-queue.service';
 import { JOB_STORE } from './job-store.factory';
+import { isGpuOnly } from './gpu-fallback';
 import { JobStore, VoiceJob } from './job-store';
 import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from './job-launcher';
 import { JobFailureCleanup, JobFailureHook } from './job-failure-cleanup';
@@ -153,6 +154,10 @@ export class JobSweepService {
               : gpuState === 'stopped'
                 ? 'GPU task stopped before it could claim the job'
                 : 'GPU task was not found before the claim';
+          if (current && isGpuOnly(current)) {
+            await this.failGpuOnlyJob(current, reason);
+            continue;
+          }
           if (current && (await this.fallbackGpuJob(current, reason))) {
             gpuFallbacks += 1;
           }
@@ -193,6 +198,24 @@ export class JobSweepService {
 
   private get gpuScaleupTimeoutMs(): number {
     return positiveEnv('VOICE_GPU_SCALEUP_TIMEOUT_SECONDS', 600) * 1000;
+  }
+
+  /**
+   * No CPU task accepts this recording (#186), so the GPU is its only route.
+   * Fail it and release its credits rather than requeue it for another
+   * scale-up that may also time out.
+   */
+  private async failGpuOnlyJob(job: VoiceJob, reason: string): Promise<void> {
+    if (
+      await this.store.failQueuedJob({
+        jobId: job.id,
+        error: `The GPU could not start this job (${reason}), and the recording is too long for the CPU`,
+      })
+    ) {
+      this.logger.warn(`Failed GPU-only job ${job.id}: ${reason}`);
+      await this.failureHook.jobFailed(job);
+      await this.jobFinished(job);
+    }
   }
 
   private async fallbackGpuJob(job: VoiceJob, reason: string): Promise<boolean> {

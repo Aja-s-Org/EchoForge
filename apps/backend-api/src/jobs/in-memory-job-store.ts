@@ -656,6 +656,27 @@ export class InMemoryJobStore implements JobStore {
     return true;
   }
 
+  async failQueuedJob(input: { jobId: string; error: string }): Promise<boolean> {
+    const job = this.jobs.get(input.jobId);
+    if (!job || job.status !== 'queued') return false;
+    const now = new Date();
+    this.jobs.set(
+      input.jobId,
+      this.settleHold(
+        input.jobId,
+        applyPatch(job, {
+          status: 'failed',
+          error: input.error,
+          completedAt: now,
+          updatedAt: now,
+        }),
+      ),
+    );
+    // A web session's job limit counts active jobs, so failing it releases
+    // the limit too.
+    return true;
+  }
+
   async applyEvent(event: JobEvent): Promise<EventApplication> {
     const job = this.jobs.get(event.jobId);
     if (!job) return { outcome: 'not-found' };
