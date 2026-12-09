@@ -49,7 +49,7 @@ Content-Type: application/json
 | `audioFile`       | string | yes      | `fileName` from `request-upload`                                                                     |
 | `durationSeconds` | number | yes      | The recording's length in seconds. Credits are reserved from it                                      |
 | `mode`            | string | no       | `denoise` (the default) or `remove_music`                                                            |
-| `sampleRate`      | number | no       | Rate of the result: `16000`, `22050`, `24000`, `44100` or `48000` (the default, the model's own rate) |
+| `sampleRate`      | number | no       | Rate of the result: `16000`, `22050`, `24000`, `44100` or `48000` (the default). The result is resampled from the mode's model rate: 48 kHz for `denoise`, 44.1 kHz for `remove_music` |
 | `outputFormat`    | string | no       | `wav` (the default and only format)                                                                  |
 
 The answer is `202` with `{ jobId, status: "queued", estimatedTime, creditSeconds }`.
