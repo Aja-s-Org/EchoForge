@@ -43,6 +43,7 @@ from .enhance import (
     OUTPUT_SAMPLE_RATES,
     Denoiser,
     RecordingTooLongError,
+    chunking_for_mode,
     clean_sample_file,
     create_denoiser,
     enhance_file,
@@ -227,6 +228,7 @@ def create_app(
                             path,
                             denoiser,
                             output_sample_rate=sample_rate,
+                            chunking=chunking_for_mode(mode),
                             max_duration_seconds=max_duration_seconds,
                         )
                     )

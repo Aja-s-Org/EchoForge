@@ -41,7 +41,7 @@
       "properties": {
         "mode": {
           "type": "string",
-          "enum": ["denoise", "remove_music"]
+          "enum": ["denoise", "strong_denoise", "remove_music"]
         },
         "durationSeconds": {
           "type": "number",

@@ -2,18 +2,19 @@
 
 Voice enhancement (#162) cleans up a recording without cloning anything: upload it, start an enhancement job, poll it, and download the result. It uses the same upload, job, result and credit endpoints as a [clone](./clone-a-voice); only the start differs.
 
-Two modes so far:
+Three modes:
 
 - `denoise`: [DeepFilterNet3](https://github.com/Rikorose/DeepFilterNet) (MIT or Apache-2.0) removes background noise and keeps the voice.
+- `strong_denoise` (#168): MossFormer2_SE_48K (Apache-2.0) for heavier or changing noise. Its conservative default allows recordings up to 8 minutes; the actual CPU time has not yet been measured on the deployed Fargate task. See [Voice enhancement performance](/performance/enhancement#strong-denoise-strong_denoise-mossformer2_se_48k-168).
 - `remove_music` (#169): Kimberley Jensen's [Mel-Band RoFormer](https://huggingface.co/KimberleyJSN/melbandroformer) vocal model (MIT) removes background music and keeps the voice. Singing counts as voice, so sung vocals in the music stay. It is much slower than `denoise` on the CPU task (about four times the recording's length), so by default it accepts recordings of up to five minutes and costs a credit second per second; see [Voice enhancement](/performance/enhancement#remove-music).
 
-The result is a 16-bit WAV file, 48 kHz unless you ask for another rate, the same length as the recording. More modes are planned (#168, #170).
+The result is a 16-bit WAV file, 48 kHz unless you ask for another rate, the same length as the recording. More modes are planned (#170).
 
 ## 1. Upload the recording
 
 Ask for an upload with [`POST /voice/request-upload`](./reference#post-voice-request-upload) and post the file to the returned URL, exactly as for a clone's sample. The same formats (WAV, MP3, FLAC, OGG) and the same size limit (`VOICE_SAMPLE_MAX_BYTES`, 50 MB by default) apply. Uploads are deleted after about a day.
 
-A recording has two limits: its file size (50 MB by default) and its length (`maxDurationSeconds` from the estimate, one hour by default). Uncompressed WAV reaches 50 MB long before an hour: a 48 kHz stereo 16-bit WAV after about 4½ minutes, a 16 kHz mono one after about 27. Send long recordings in a compressed format such as MP3: an hour of speech as a 64 kbps MP3 is about 29 MB. The web app checks the size before it uploads anything.
+A recording has two limits: its file size (50 MB by default) and its length (`maxDurationSeconds` from the estimate). The default limits are one hour for `denoise`, about 8 minutes for `strong_denoise`, and five minutes for `remove_music`; the estimate reports the deployment's actual limit. Uncompressed WAV reaches 50 MB long before an hour: a 48 kHz stereo 16-bit WAV after about 4½ minutes, a 16 kHz mono one after about 27. Send long recordings in a compressed format such as MP3: an hour of speech as a 64 kbps MP3 is about 29 MB. The web app checks the size before it uploads anything.
 
 ## 2. Check the estimate (optional)
 
@@ -48,8 +49,8 @@ Content-Type: application/json
 | ----------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------- |
 | `audioFile`       | string | yes      | `fileName` from `request-upload`                                                                     |
 | `durationSeconds` | number | yes      | The recording's length in seconds. Credits are reserved from it                                      |
-| `mode`            | string | no       | `denoise` (the default) or `remove_music`                                                            |
-| `sampleRate`      | number | no       | Rate of the result: `16000`, `22050`, `24000`, `44100` or `48000` (the default). The result is resampled from the mode's model rate: 48 kHz for `denoise`, 44.1 kHz for `remove_music` |
+| `mode`            | string | no       | `denoise` (the default), `strong_denoise` or `remove_music`                                           |
+| `sampleRate`      | number | no       | Rate of the result: `16000`, `22050`, `24000`, `44100` or `48000` (the default). The result is resampled from the model rate: 48 kHz for `denoise`/`strong_denoise`, 44.1 kHz for `remove_music` |
 | `outputFormat`    | string | no       | `wav` (the default and only format)                                                                  |
 
 The answer is `202` with `{ jobId, status: "queued", estimatedTime, creditSeconds }`.

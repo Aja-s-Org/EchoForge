@@ -33,6 +33,17 @@ export const DEFAULT_ENHANCE_DENOISE_SECONDS_PER_SECOND = 0.075;
  */
 export const DEFAULT_ENHANCE_MAX_PROCESSING_SECONDS = 270;
 /**
+ * Processing seconds per second of recording for `strong_denoise` (MossFormer2_SE_48K, #168).
+ * Much heavier than DeepFilterNet3; conservative default until measured on the target CPU task.
+ * Override with VOICE_ENHANCE_STRONG_DENOISE_SECONDS_PER_SECOND after a measurement.
+ */
+export const DEFAULT_ENHANCE_STRONG_DENOISE_SECONDS_PER_SECOND = 1.2;
+/**
+ * Per-mode processing budget for strong_denoise: 600 s permits 500 s
+ * (8 min 20 s) of input at the conservative 1.2 rate, plus shared startup.
+ */
+export const DEFAULT_ENHANCE_STRONG_DENOISE_MAX_PROCESSING_SECONDS = 600;
+/**
  * Credit seconds charged per second of input, per mode (#162): denoising a
  * minute of recording costs 15 credit seconds. Configurable with
  * VOICE_ENHANCE_DENOISE_CREDIT_RATE.
@@ -59,6 +70,13 @@ export const DEFAULT_ENHANCE_REMOVE_MUSIC_MAX_PROCESSING_SECONDS = 2100;
  */
 export const DEFAULT_ENHANCE_REMOVE_MUSIC_CREDIT_RATE = 1;
 
+/**
+ * Credit seconds per second of input for `strong_denoise` (#168). Higher than
+ * denoise because the model is much heavier. Override with
+ * VOICE_ENHANCE_STRONG_DENOISE_CREDIT_RATE after cost/RTF measurement.
+ */
+export const DEFAULT_ENHANCE_STRONG_DENOISE_CREDIT_RATE = 1.0;
+
 type Env = Record<string, string | undefined>;
 
 function positive(raw: string | undefined, fallback: number): number {
@@ -74,6 +92,7 @@ function modeVar(mode: EnhanceMode, suffix: string): string {
 
 const SECONDS_PER_SECOND: Record<EnhanceMode, number> = {
   denoise: DEFAULT_ENHANCE_DENOISE_SECONDS_PER_SECOND,
+  strong_denoise: DEFAULT_ENHANCE_STRONG_DENOISE_SECONDS_PER_SECOND,
   remove_music: DEFAULT_ENHANCE_REMOVE_MUSIC_SECONDS_PER_SECOND,
 };
 
@@ -82,11 +101,13 @@ const SECONDS_PER_SECOND: Record<EnhanceMode, number> = {
  * can be set with `VOICE_ENHANCE_<MODE>_MAX_PROCESSING_SECONDS`.
  */
 const MAX_PROCESSING_SECONDS: Partial<Record<EnhanceMode, number>> = {
+  strong_denoise: DEFAULT_ENHANCE_STRONG_DENOISE_MAX_PROCESSING_SECONDS,
   remove_music: DEFAULT_ENHANCE_REMOVE_MUSIC_MAX_PROCESSING_SECONDS,
 };
 
 const CREDIT_RATES: Record<EnhanceMode, number> = {
   denoise: DEFAULT_ENHANCE_DENOISE_CREDIT_RATE,
+  strong_denoise: DEFAULT_ENHANCE_STRONG_DENOISE_CREDIT_RATE,
   remove_music: DEFAULT_ENHANCE_REMOVE_MUSIC_CREDIT_RATE,
 };
 

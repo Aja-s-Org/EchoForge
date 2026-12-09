@@ -246,6 +246,28 @@ variable "voice_enhance_denoise_seconds_per_second" {
   }
 }
 
+variable "voice_enhance_strong_denoise_seconds_per_second" {
+  type        = number
+  default     = 1.2
+  description = "Voice enhancement estimate (#168): processing seconds per second of recording for mode strong_denoise (MossFormer2_SE_48K) on the 4 vCPU Fargate Graviton task. Conservative default until benchmarked on Graviton/T4 (docs/performance/enhancement.md)."
+
+  validation {
+    condition     = var.voice_enhance_strong_denoise_seconds_per_second > 0
+    error_message = "voice_enhance_strong_denoise_seconds_per_second must be positive"
+  }
+}
+
+variable "voice_enhance_strong_denoise_max_processing_seconds" {
+  type        = number
+  default     = 600
+  description = "Voice enhancement estimate (#168): per-mode processing cap for strong_denoise. At the conservative 1.2 seconds per second default, this allows 500 seconds (8 min 20 s) of input, plus shared startup. Tune after target-hardware benchmarking."
+
+  validation {
+    condition     = var.voice_enhance_strong_denoise_max_processing_seconds > 0
+    error_message = "voice_enhance_strong_denoise_max_processing_seconds must be positive"
+  }
+}
+
 variable "voice_enhance_max_processing_seconds" {
   type        = number
   default     = 270
@@ -298,6 +320,17 @@ variable "voice_enhance_remove_music_credit_rate" {
   validation {
     condition     = var.voice_enhance_remove_music_credit_rate > 0
     error_message = "voice_enhance_remove_music_credit_rate must be positive"
+  }
+}
+
+variable "voice_enhance_strong_denoise_credit_rate" {
+  type        = number
+  default     = 1.0
+  description = "Voice enhancement (#168): credit seconds charged per second of recording for mode strong_denoise (MossFormer2_SE_48K). Higher than denoise because the model is much heavier; tune after RTF/cost measurement."
+
+  validation {
+    condition     = var.voice_enhance_strong_denoise_credit_rate > 0
+    error_message = "voice_enhance_strong_denoise_credit_rate must be positive"
   }
 }
 

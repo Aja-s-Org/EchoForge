@@ -446,12 +446,12 @@ class TestEnhancementJob:
 
     def test_clone_jobs_skip_enhancement_only_models(self) -> None:
         # Clone jobs still need deepfilternet/ for sample cleanup.
-        assert CLONE_SKIPPED_MODEL_DIRS == {"melbandroformer"}
+        assert CLONE_SKIPPED_MODEL_DIRS == {"melbandroformer", "mossformer2_se"}
 
     def test_prepare_enhancer_copies_only_the_enhancement_model(self, tmp_path: Path, monkeypatch) -> None:
         settings = Settings.from_env({"MODEL_DIR": str(tmp_path), "MODEL_BUCKET": "s3://bucket/models/v2/"})
         calls: list[tuple[str, Path]] = []
-        created: list[FakeDenoiser] = []
+        created: list[tuple[str, FakeDenoiser]] = []
 
         modes: list[str] = []
 
@@ -460,14 +460,23 @@ class TestEnhancementJob:
         ) -> FakeDenoiser:
             assert model_dir == tmp_path and device == "cpu" and threads
             modes.append(mode)
-            created.append(FakeDenoiser())
-            return created[-1]
+            denoiser = FakeDenoiser()
+            created.append((mode, denoiser))
+            return denoiser
 
         monkeypatch.setattr("voice_inference.worker.create_denoiser", fake_create)
         denoiser = prepare_enhancer(settings, "denoise", sync=lambda uri, dest: calls.append((uri, dest)) or 1)
 
         assert calls == [("s3://bucket/models/v2/deepfilternet", tmp_path / "deepfilternet")]
-        assert denoiser is created[0] and created[0].loaded
+        assert denoiser is created[0][1] and created[0][0] == "denoise" and created[0][1].loaded
+
+        calls.clear()
+        created.clear()
+        denoiser2 = prepare_enhancer(settings, "strong_denoise", sync=lambda uri, dest: calls.append((uri, dest)) or 1)
+        assert calls == [("s3://bucket/models/v2/mossformer2_se", tmp_path / "mossformer2_se")]
+        assert denoiser2 is created[0][1] and created[0][0] == "strong_denoise" and created[0][1].loaded
+        assert modes == ["denoise", "strong_denoise"]
+
         with pytest.raises(ValueError, match="Unknown enhancement mode"):
             prepare_enhancer(settings, "restore", sync=lambda *_: 0)
 
@@ -475,7 +484,7 @@ class TestEnhancementJob:
         calls.clear()
         prepare_enhancer(settings, "remove_music", sync=lambda uri, dest: calls.append((uri, dest)) or 1)
         assert calls == [("s3://bucket/models/v2/melbandroformer", tmp_path / "melbandroformer")]
-        assert modes == ["denoise", "remove_music"]
+        assert modes == ["denoise", "strong_denoise", "remove_music"]
 
     def test_runs_a_remove_music_job(self, job_settings: Settings) -> None:
         store, publisher = FakeStore(), FakePublisher()

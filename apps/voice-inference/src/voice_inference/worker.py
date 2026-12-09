@@ -38,6 +38,7 @@ from .enhance import (
     ENHANCE_MODES,
     MODEL_SAMPLE_RATE,
     Denoiser,
+    chunking_for_mode,
     clean_sample_file,
     create_denoiser,
     duration_limit_seconds,
@@ -309,11 +310,10 @@ def prepare_enhancer(
     mode: str,
     sync: Callable[[str, Path], int] = sync_models,
 ) -> Denoiser:
-    """Copy and load only the enhancement model (#162), never Chatterbox.
+    """Copy and load only the selected enhancement model (#162/#168/#169), never Chatterbox.
 
     Only the mode's own directory of the models prefix is copied
-    (``ENHANCE_MODEL_SUBDIRS``): 8 MB for denoise and 913 MB for
-    remove_music (#169), instead of the 3 GB the clone worker needs.
+    (``ENHANCE_MODEL_SUBDIRS``), instead of the 3 GB the clone worker needs.
     """
     if mode not in ENHANCE_MODES:
         raise ValueError(f"Unknown enhancement mode: {mode}")
@@ -382,6 +382,7 @@ def _run_enhancement(
             path,
             denoiser,
             output_sample_rate=output_rate,
+            chunking=chunking_for_mode(mode),
             progress=on_chunk,
             max_duration_seconds=duration_limit_seconds(declared),
         )
