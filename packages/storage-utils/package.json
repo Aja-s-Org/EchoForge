@@ -1,6 +1,6 @@
 {
   "name": "@echoforge/storage-utils",
-  "version": "0.1.0-alpha.45",
+  "version": "0.1.0-alpha.46",
   "private": true,
   "type": "commonjs",
   "main": "src/index.js",

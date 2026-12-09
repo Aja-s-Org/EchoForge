@@ -1,3 +1,17 @@
+## 0.1.0-alpha.46 (2026-12-09)
+
+### 🚀 Features
+
+- **web:** suggest sample cleanup only for noisy samples ([#175](https://github.com/Aja-s-Org/EchoForge/issues/175), [#189](https://github.com/Aja-s-Org/EchoForge/issues/189))
+
+### 🩹 Fixes
+
+- **web:** recommend sample cleanup instead of ticking it ([2981ebf](https://github.com/Aja-s-Org/EchoForge/commit/2981ebf))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.45 (2026-12-09)
 
 ### 🔥 Performance
