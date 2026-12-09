@@ -1,4 +1,4 @@
-﻿"""
+"""
 This source code is modified by Shengkui Zhao based on https://github.com/lucidrains/FLASH-pytorch
 """
 
@@ -10,7 +10,6 @@ from einops import rearrange
 from rotary_embedding_torch import RotaryEmbedding
 from .conv_module import ConvModule, GLU, FFConvM_Dilated
 from .fsmn import UniDeepFsmn, UniDeepFsmn_dilated
-from torchinfo import summary
 from .layer_norm import CLayerNorm, GLayerNorm, GlobLayerNorm, ILayerNorm
 
 # Helper functions

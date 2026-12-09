@@ -588,6 +588,18 @@ class TestEnhanceEndpoint:
             )
         assert response.status_code == 413
 
+    def test_accepts_strong_denoise_mode(self, settings: Settings) -> None:
+        denoiser = FakeDenoiser()
+        with self.client(settings, denoiser) as client:
+            response = client.post(
+                "/v1/enhance",
+                data={"mode": "strong_denoise", "sample_rate": "48000"},
+                files={"audio": ("noisy.wav", wav(tone(0.5)), "audio/wav")},
+            )
+        assert response.status_code == 200, response.text
+        assert response.headers["x-sample-rate"] == "48000"
+        assert denoiser.loaded
+
     def test_reports_a_model_that_cannot_load(self, settings: Settings) -> None:
         class Broken(FakeDenoiser):
             def load(self) -> None:

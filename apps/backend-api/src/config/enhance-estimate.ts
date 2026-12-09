@@ -6,8 +6,10 @@
  * a fixed cost per job (task start, model copy and load, the first model
  * call). The defaults come from DeepFilterNet3 measured on the Fargate
  * Graviton task (#167, docs/performance/enhancement.md), with the headroom
- * given below. Enhancement always runs on the CPU task: a cold GPU start takes
- * longer than the CPU task needs for an hour of audio (see the same page).
+ * given below. Strong denoise is not benchmarked on the target task yet, so
+ * it uses a conservative per-mode rate and processing cap. Enhancement always
+ * runs on the CPU task: a cold GPU start takes longer than the CPU task needs
+ * for an hour of audio (see the same page).
  */
 import { CLONE_DEADLINE_SAFETY } from './clone-estimate';
 import type { EnhanceMode } from './voice-constants';
@@ -28,8 +30,9 @@ export const DEFAULT_ENHANCE_STARTUP_SECONDS = 90;
 export const DEFAULT_ENHANCE_DENOISE_SECONDS_PER_SECOND = 0.075;
 /**
  * The most processing time one job may be planned for. The longest
- * recording accepted is this divided by the rate: 3,600 s (one hour) with
- * the defaults, which the worker handled in 2.5 GB of the task's 16 GiB.
+ * `denoise` recording accepted is this divided by its rate: 3,600 s (one
+ * hour) with the defaults, which the worker handled in 2.5 GB of the task's
+ * 16 GiB. `strong_denoise` and `remove_music` use their per-mode caps instead.
  */
 export const DEFAULT_ENHANCE_MAX_PROCESSING_SECONDS = 270;
 /**
@@ -140,8 +143,8 @@ export function estimateEnhanceSeconds(durationSeconds: number, model: EnhanceTi
 }
 
 /**
- * The longest recording accepted, from the rate: whatever fits in
- * `maxProcessingSeconds`, and before the worker's deadline when one is set.
+ * The longest recording accepted, from the rate: whatever fits in the mode's
+ * processing budget, and before the worker's deadline when one is set.
  */
 export function maxEnhanceSeconds(model: EnhanceTimeModel): number {
   let limit = model.maxProcessingSeconds / model.secondsPerSecond;
