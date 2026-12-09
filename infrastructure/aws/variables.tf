@@ -336,8 +336,8 @@ variable "voice_enhance_strong_denoise_credit_rate" {
 
 variable "voice_enhance_restore_seconds_per_second" {
   type        = number
-  default     = 12
-  description = "Voice enhancement estimate (#170): processing seconds per second for restore (Resemble Enhance). Local 4-thread WSL RTF was 9.612; 12 allows about 25% headroom. Deployed Graviton and T4 remain unmeasured."
+  default     = 16
+  description = "Voice enhancement estimate (#170): processing seconds per second for restore (Resemble Enhance). Local 4-thread WSL RTF was 9.612; 16 allows for Graviton running about 1.45 times slower (as #169 measured) plus 15%. Deployed Graviton and T4 remain unmeasured."
 
   validation {
     condition     = var.voice_enhance_restore_seconds_per_second > 0
@@ -347,8 +347,8 @@ variable "voice_enhance_restore_seconds_per_second" {
 
 variable "voice_enhance_restore_max_processing_seconds" {
   type        = number
-  default     = 1800
-  description = "Voice enhancement estimate (#170): per-mode processing cap for restore. At the conservative 12 seconds per second default, 1,800 s permits 150 s of input, plus shared startup."
+  default     = 2400
+  description = "Voice enhancement estimate (#170): per-mode processing cap for restore. At the conservative 16 seconds per second default, 2,400 s permits 150 s of input, plus shared startup."
 
   validation {
     condition     = var.voice_enhance_restore_max_processing_seconds > 0

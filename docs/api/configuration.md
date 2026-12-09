@@ -140,8 +140,8 @@ AWS Terraform supplies GPU routing/time-model values from `voice_gpu_*` only whe
 | `VOICE_ENHANCE_REMOVE_MUSIC_SECONDS_PER_SECOND` | `7` | Processing seconds per second of recording for `remove_music` (#169), including encoding and uploading the result |
 | `VOICE_ENHANCE_REMOVE_MUSIC_MAX_PROCESSING_SECONDS` | `2100` | Replaces `VOICE_ENHANCE_MAX_PROCESSING_SECONDS` for `remove_music`: 300 s (five minutes) of recording with the defaults |
 | `VOICE_ENHANCE_REMOVE_MUSIC_CREDIT_RATE` | `1` | Credit seconds charged per second of recording for `remove_music`: a minute of credits per minute of recording |
-| `VOICE_ENHANCE_RESTORE_SECONDS_PER_SECOND` | `12` | Conservative estimate for `restore` (#170): local 4-thread WSL RTF was 9.612; deployed Fargate CPU and T4 remain unmeasured. |
-| `VOICE_ENHANCE_RESTORE_MAX_PROCESSING_SECONDS` | `1800` | Per-mode cap, allowing 150 s (2.5 minutes) of input at the default rate. |
+| `VOICE_ENHANCE_RESTORE_SECONDS_PER_SECOND` | `16` | Conservative estimate for `restore` (#170): local 4-thread WSL RTF was 9.612, and Graviton ran #169's model about 1.45 times slower than a local CPU; deployed Fargate CPU and T4 remain unmeasured. |
+| `VOICE_ENHANCE_RESTORE_MAX_PROCESSING_SECONDS` | `2400` | Per-mode cap, allowing 150 s (2.5 minutes) of input at the default rate. |
 | `VOICE_ENHANCE_RESTORE_CREDIT_RATE` | `1` | Credit seconds charged per second of `restore` input. |
 
 ## Legacy

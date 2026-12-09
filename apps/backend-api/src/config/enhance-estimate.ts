@@ -81,11 +81,13 @@ export const DEFAULT_ENHANCE_REMOVE_MUSIC_CREDIT_RATE = 1;
 export const DEFAULT_ENHANCE_STRONG_DENOISE_CREDIT_RATE = 1.0;
 /**
  * Processing seconds per second for `restore` (#170): local 4-thread WSL
- * measured RTF 9.612; add about 25% headroom. Fargate/T4 remain unmeasured.
+ * measured RTF 9.612. Graviton ran #169's model about 1.45 times slower than a
+ * local CPU, so the default allows about 14 plus 15%. Fargate/T4 remain
+ * unmeasured.
  */
-export const DEFAULT_ENHANCE_RESTORE_SECONDS_PER_SECOND = 12;
-/** A 1,800 s budget allows 150 s of audio at the conservative 12 s/s rate. */
-export const DEFAULT_ENHANCE_RESTORE_MAX_PROCESSING_SECONDS = 1800;
+export const DEFAULT_ENHANCE_RESTORE_SECONDS_PER_SECOND = 16;
+/** A 2,400 s budget allows 150 s of audio at the conservative 16 s/s rate. */
+export const DEFAULT_ENHANCE_RESTORE_MAX_PROCESSING_SECONDS = 2400;
 /** Credit seconds charged per second of `restore` input. */
 export const DEFAULT_ENHANCE_RESTORE_CREDIT_RATE = 1;
 

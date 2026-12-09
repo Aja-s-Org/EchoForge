@@ -102,7 +102,7 @@ describe('enhancement estimates (#162)', () => {
     expect(estimateEnhancement('restore', 60, {})).toEqual({
       mode: 'restore',
       durationSeconds: 60,
-      estimatedSeconds: 810,
+      estimatedSeconds: 1050,
       creditSeconds: 60,
       creditRate: 1,
       maxDurationSeconds: 150,
