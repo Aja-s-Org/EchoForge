@@ -172,7 +172,7 @@ What this shows:
 
 Keep cleanup optional, and do not recommend it for samples that are already clean: on clean speech it gives no quality gain and probably a small loss of speaker similarity. On noisy or music-backed samples it is worth offering for a cleaner-sounding clone, but it does not make the clone sound more like the speaker, and the UI should not claim it does.
 
-Rather than offering cleanup to everyone with the same weight, the app could measure the sample's noise when it is uploaded (for example DNSMOS BAK or an SNR estimate of the sample, which takes well under a second on CPU) and suggest cleanup only when the sample is noisy, leaving it off by default for clean samples. That is proposed as follow-up work and not implemented here.
+Rather than offering cleanup to everyone with the same weight, the app now measures the sample's noise when it is picked and suggests cleanup only when the sample is noisy, leaving it off for clean samples (#189, [below](#choosing-when-to-suggest-cleanup)).
 
 ### Limits
 
@@ -195,3 +195,55 @@ python apps/voice-inference/scripts/sample_cleanup_eval.py score --work-dir W
 ```
 
 Everything, including library caches, stays under `W`; delete it afterwards. On a 14-thread machine two 4-thread clone processes took 65 minutes for the 192 clones (about 41 s per clone each), and scoring took 4 minutes. More PyTorch threads per process were far slower in WSL, not faster.
+
+## Choosing when to suggest cleanup
+
+The clone form ticks cleanup for noisy samples and leaves it off for clean ones (#189), following the [conclusion](#conclusion) above. The user can always change it.
+
+### Measurement
+
+The browser measures the sample when it is picked, alongside reading its duration and before anything is uploaded (`apps/web/src/lib/sampleNoise.ts`):
+
+1. Decode it with `OfflineAudioContext` at 16 kHz and average the channels. WAVs up to 16 MB and other formats up to 5 MB are decoded; larger files are not measured.
+2. Take the first ten seconds, the part cleanup processes.
+3. Split it into 32 ms frames (512 samples, Hann window, half overlapping) and sum each frame's FFT power in six bands: 100-300, 300-600, 600-1200, 1200-2400, 2400-4800 and 4800-8000 Hz. Levels are floored at -100 dB, so digital silence stays finite.
+4. In each band, take the 95th percentile of the frame levels (speech) minus the 10th (background). In a clean recording the quiet frames of every band are near silent; noise or music fills them.
+5. The estimate is the median of the six bands' gaps. Below **31 dB** the sample is noisy.
+
+It needs no model or server, and took 7.7 ms per ten-second sample in Node on the calibration set, on top of the browser's decode. If a recording is silent, shorter than about 0.4 s, too large or can't be decoded, there is no estimate, and the form behaves as before: cleanup unticked, no message.
+
+A broadband version (the 90th minus the 10th percentile of 20 ms frame energies, after a 60 Hz high-pass) was tried first and barely separated the classes: on the 29 speakers below, the lowest clean sample scored 23.0 dB and the highest 0 dB music sample 23.6 dB. Measuring per band and taking the median widened that gap to 5 dB.
+
+### Calibration
+
+The calibration runs the browser's own `estimateSnrDb`, through `sampleNoise.calibration.test.ts`, on the samples that `sample_cleanup_eval.py prepare` builds from public data (see [Data](#data)): the evaluation's 8 speakers, and, to check that the threshold holds beyond them, all 29 test-clean speakers with two chapters (`--speakers 29`, which includes the 8). Each speaker has a clean sample, noise at 10, 5 and 0 dB SNR, and music at 5 and 0 dB.
+
+The requirement, from the evaluation: flag noise at 5 and 0 dB and music at 0 dB as noisy, where cleanup's gain was significant, and leave clean samples unflagged, where it gave none.
+
+**Estimate in dB** (min / mean / max) and samples flagged noisy at 31 dB
+
+| Condition    | 8 speakers (#175)  | Flagged | 29 speakers        | Flagged |
+| ------------ | ------------------ | ------: | ------------------ | ------: |
+| Clean        | 33.8 / 46.9 / 91.1 |     0/8 | 33.8 / 50.4 / 91.4 |    0/29 |
+| Noise, 10 dB | 20.3 / 24.1 / 29.0 |     8/8 | 17.5 / 23.3 / 31.3 |   28/29 |
+| Noise, 5 dB  | 16.6 / 20.1 / 24.6 |     8/8 | 13.8 / 19.4 / 27.8 |   29/29 |
+| Noise, 0 dB  | 12.5 / 17.0 / 22.2 |     8/8 | 10.3 / 16.2 / 23.7 |   29/29 |
+| Music, 5 dB  | 20.6 / 25.9 / 29.3 |     8/8 | 18.0 / 24.9 / 45.0 |   28/29 |
+| Music, 0 dB  | 15.4 / 22.4 / 28.2 |     8/8 | 15.4 / 22.7 / 28.8 |   29/29 |
+
+On the 29 speakers the lowest clean sample scores 33.8 dB and the highest required one (0 dB music) 28.8 dB; 31 dB sits between them, about 2.5 dB from each. The 10 dB noise and 5 dB music samples, where cleanup's gain was smaller and mostly not significant, are flagged too (all but one each). That is intended: cleanup still made their clones cleaner (BAK +0.15 and +0.22), and the evaluation found no cost in similarity for any noisy condition.
+
+### Limits of the calibration
+
+The evaluation's caveats apply ([Limits](#limits)). In particular, the clean samples are studio audiobook readings with digital silence between utterances, so real clean phone or laptop recordings, with a room noise floor, will score lower than these, and quiet but steady background noise may be flagged. The margins are a few dB, so a sample near the threshold could go either way; the user can override the suggestion in both directions.
+
+### Reproducing the calibration
+
+```sh
+python apps/voice-inference/scripts/sample_cleanup_eval.py prepare --work-dir W                 # the 8 speakers
+python apps/voice-inference/scripts/sample_cleanup_eval.py prepare --work-dir W29 --speakers 29
+cd apps/web
+SAMPLE_NOISE_CALIBRATION_DIR=W/samples npx vitest run src/lib/sampleNoise.calibration.test.ts
+```
+
+`prepare` needs only `numpy`, `scipy`, `librosa`, `soundfile` and `pyarrow`, and downloads LibriSpeech test-clean (350 MB) and the Commons recordings. The test is skipped unless `SAMPLE_NOISE_CALIBRATION_DIR` is set (an absolute path); it prints the figures per condition, and `SAMPLE_NOISE_CALIBRATION_OUT=file.json` also writes each sample's estimate. Delete `W` and `W29` afterwards.
