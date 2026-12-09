@@ -1,3 +1,13 @@
+## 0.1.0-alpha.47 (2026-12-09)
+
+### 🚀 Features
+
+- **enhance:** route heavy enhancement modes to the GPU ([#186](https://github.com/Aja-s-Org/EchoForge/issues/186))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.46 (2026-12-09)
 
 ### 🚀 Features
