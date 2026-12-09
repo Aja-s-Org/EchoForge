@@ -198,7 +198,7 @@ Everything, including library caches, stays under `W`; delete it afterwards. On 
 
 ## Choosing when to suggest cleanup
 
-The clone form ticks cleanup for noisy samples and leaves it off for clean ones (#189), following the [conclusion](#conclusion) above. The user can always change it.
+The clone form recommends cleanup for noisy samples and says it isn't needed for clean ones (#189), following the [conclusion](#conclusion) above. It never ticks the box itself, because cleanup costs credits: the user opts in.
 
 ### Measurement
 
@@ -210,7 +210,7 @@ The browser measures the sample when it is picked, alongside reading its duratio
 4. In each band, take the 95th percentile of the frame levels (speech) minus the 10th (background). In a clean recording the quiet frames of every band are near silent; noise or music fills them.
 5. The estimate is the median of the six bands' gaps. Below **31 dB** the sample is noisy.
 
-It needs no model or server, and took 7.7 ms per ten-second sample in Node on the calibration set, on top of the browser's decode. If a recording is silent, shorter than about 0.4 s, too large or can't be decoded, there is no estimate, and the form behaves as before: cleanup unticked, no message.
+It needs no model or server, and took 7.7 ms per ten-second sample in Node on the calibration set, on top of the browser's decode. If a recording is silent, shorter than about 0.4 s, too large or can't be decoded, there is no estimate, and the form shows no recommendation.
 
 A broadband version (the 90th minus the 10th percentile of 20 ms frame energies, after a 60 Hz high-pass) was tried first and barely separated the classes: on the 29 speakers below, the lowest clean sample scored 23.0 dB and the highest 0 dB music sample 23.6 dB. Measuring per band and taking the median widened that gap to 5 dB.
 
