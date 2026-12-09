@@ -168,7 +168,7 @@ The worker applies the existing overlap-add in 29 s steps with a 1 s crossfade; 
 
 **Local smoke measurement (not a target benchmark).** On WSL CPU, PyTorch 2.6.0 with four threads processed 30 s of synthetic speech-like harmonics plus noise in 288.361 s (RTF 9.612); model load was 38.598 s and peak RSS was 9,343 MiB. The output was finite and had the expected length/rate. This verifies the pinned checkpoint and inference path, but the synthetic input and Intel WSL host do not represent deployed Graviton or T4 performance.
 
-The initial CPU estimate is `VOICE_ENHANCE_RESTORE_SECONDS_PER_SECOND=12` (about 25% headroom over the local smoke RTF), with `VOICE_ENHANCE_RESTORE_CREDIT_RATE=1` and a per-mode `VOICE_ENHANCE_RESTORE_MAX_PROCESSING_SECONDS=1800` cap (150 s, 2.5 minutes, of input). AWS credentials and a local GPU were unavailable for this run, so Fargate/T4 measurements and GPU break-even remain outstanding; the mode stays on CPU until those benchmarks justify routing.
+The initial CPU estimate is `VOICE_ENHANCE_RESTORE_SECONDS_PER_SECOND=16`: the local smoke RTF times 1.45, the slowdown Graviton showed against a local CPU for `remove_music`, plus about 15%, with `VOICE_ENHANCE_RESTORE_CREDIT_RATE=1` and a per-mode `VOICE_ENHANCE_RESTORE_MAX_PROCESSING_SECONDS=2400` cap (150 s, 2.5 minutes, of input). AWS credentials and a local GPU were unavailable for this run, so Fargate/T4 measurements and GPU break-even remain outstanding; the mode stays on CPU until those benchmarks justify routing.
 
 ## Reproducing
 
