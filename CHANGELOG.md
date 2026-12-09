@@ -1,3 +1,13 @@
+## 0.1.0-alpha.41 (2026-12-09)
+
+### 🔥 Performance
+
+- **clone:** set the sample cleanup estimate from the AWS benchmark ([9079bd8](https://github.com/Aja-s-Org/EchoForge/commit/9079bd8))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.40 (2026-12-08)
 
 ### 🚀 Features
