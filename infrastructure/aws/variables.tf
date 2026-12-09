@@ -271,7 +271,7 @@ variable "voice_enhance_strong_denoise_max_processing_seconds" {
 variable "voice_enhance_max_processing_seconds" {
   type        = number
   default     = 270
-  description = "Voice enhancement (#162): the most processing time one job is planned for. The longest recording accepted is this divided by the mode's seconds per second: one hour with the defaults. Two hours measured at 4.4 GB of the 16 GiB task (#167), so 540 allows two hours where uploads that long are expected."
+  description = "Voice enhancement (#162): the processing budget per job. Denoise uses the full budget; the unbenchmarked strong_denoise mode reserves the shared 90 s startup, so the 270 s default permits about 150 s of audio at its 1.2 rate (#168). Two hours of denoise measured at 4.4 GB of the 16 GiB task (#167), so 540 allows two hours where uploads that long are expected."
 
   validation {
     condition     = var.voice_enhance_max_processing_seconds > 0

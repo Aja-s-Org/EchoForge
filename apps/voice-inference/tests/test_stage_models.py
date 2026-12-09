@@ -113,9 +113,10 @@ def test_only_permissively_licensed_weights_are_staged():
             assert model["license"] == "apache-2.0"
             assert "/eff8c97925c8bec812af707814b3e5d777fd4503/" in model["url"]
             assert model["target"] == "mossformer2_se/last_best_checkpoint.pt"
-        else:
-            assert "/Rikorose/DeepFilterNet/" in model["url"]
+        elif "/Rikorose/DeepFilterNet/" in model["url"]:
             assert model["license"] == "mit OR apache-2.0"
+        else:
+            raise AssertionError(f"unexpected model source: {model}")
 
 
 def test_deepfilternet_is_pinned_to_a_commit_with_its_licences():
@@ -125,8 +126,10 @@ def test_deepfilternet_is_pinned_to_a_commit_with_its_licences():
         if "/Rikorose/DeepFilterNet/" in item.url
     ]
     commit = "7b14b895fe7fc42cab72b4a4c1e49c982bd6404b"
-    assert all(f"/{commit}/" in item.url for item in downloads)
-    targets = {t for item in downloads for t in (item.files.values() if item.files else [item.target])}
+    deepfilter = [item for item in downloads if "/Rikorose/DeepFilterNet/" in item.url]
+    assert deepfilter
+    assert all(f"/{commit}/" in item.url for item in deepfilter)
+    targets = {t for item in deepfilter for t in (item.files.values() if item.files else [item.target])}
     assert targets == {
         "deepfilternet/DeepFilterNet3/config.ini",
         "deepfilternet/DeepFilterNet3/checkpoints/model_120.ckpt.best",
