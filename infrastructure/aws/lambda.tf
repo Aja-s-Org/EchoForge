@@ -36,6 +36,10 @@ locals {
     VOICE_ENHANCE_DENOISE_SECONDS_PER_SECOND = tostring(var.voice_enhance_denoise_seconds_per_second)
     VOICE_ENHANCE_MAX_PROCESSING_SECONDS     = tostring(var.voice_enhance_max_processing_seconds)
     VOICE_ENHANCE_DENOISE_CREDIT_RATE        = tostring(var.voice_enhance_denoise_credit_rate)
+    # remove_music (#169).
+    VOICE_ENHANCE_REMOVE_MUSIC_SECONDS_PER_SECOND     = tostring(var.voice_enhance_remove_music_seconds_per_second)
+    VOICE_ENHANCE_REMOVE_MUSIC_MAX_PROCESSING_SECONDS = tostring(var.voice_enhance_remove_music_max_processing_seconds)
+    VOICE_ENHANCE_REMOVE_MUSIC_CREDIT_RATE            = tostring(var.voice_enhance_remove_music_credit_rate)
     # #132: the jobs table stream (job_failures mapping below) triggers
     # failure cleanup, and the "clone finished" emails (#120, notify.tf), so
     # the API's own terminal writes don't run either inline.

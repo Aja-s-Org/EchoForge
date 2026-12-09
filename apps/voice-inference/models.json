@@ -1,5 +1,5 @@
 {
-  "$comment": "Model files the inference service loads, pinned to a Hugging Face commit or to a URL and sha256. scripts/stage_models.py copies them into the models bucket in the layout the service expects (see README). Chatterbox Multilingual V3 by Resemble AI, MIT licence (Copyright (c) 2025 Resemble AI); the MIT notice must be kept with the weights. DeepFilterNet3 (#162) by Hendrik Schröter: code and weights dual-licensed MIT or Apache-2.0 (README and LICENSE-MIT/LICENSE-APACHE at the pinned commit); both licence texts are staged next to the weights.",
+  "$comment": "Model files the inference service loads, pinned to a Hugging Face commit or to a URL and sha256. scripts/stage_models.py copies them into the models bucket in the layout the service expects (see README). Chatterbox Multilingual V3 by Resemble AI, MIT licence (Copyright (c) 2025 Resemble AI); the MIT notice must be kept with the weights. DeepFilterNet3 (#162) by Hendrik Schröter: code and weights dual-licensed MIT or Apache-2.0 (README and LICENSE-MIT/LICENSE-APACHE at the pinned commit); both licence texts are staged next to the weights. Mel-Band RoFormer vocals (#169) by Kimberley Jensen: weights MIT per the model card at the pinned revision (see its entry for the licence history); the code that runs it is ZFTurbo's (MIT), vendored in src/voice_inference/roformer/.",
   "bucketPrefix": "models/v2",
   "$bucketPrefixComment": "Prefix in the models bucket. Change it (e.g. models/v3) whenever files below change or go away, so the deploy stages them under a new prefix and the running job keeps the old ones until it switches. Adding files (DeepFilterNet3 in #162) can stay in the same prefix: the _STAGED marker holds models.json's sha256, so the next deploy stages the new files there, and workers that do not know them never read them.",
   "models": [
@@ -46,6 +46,19 @@
       "sha256": "1eaee808c5fb6b4e895ba30425285a5cdc5dd25bba2cd230f264c2200c331aec",
       "license": "mit OR apache-2.0",
       "target": "deepfilternet/LICENSE-APACHE"
+    },
+    {
+      "$comment": "Mel-Band RoFormer vocal model by Kimberley Jensen for voice enhancement, mode remove_music (#169): MelBandRoformer.ckpt from Hugging Face KimberleyJSN/melbandroformer at revision ac9b061 (913,106,900 bytes; the sha256 is the repository's LFS oid and matches python-audio-separator's vocals_mel_band_roformer.ckpt). Licence history: the model card's front matter said unknown (2024-08), then gpl-3.0 (f45f9e3, 2025-06-17), then mit (ac9b061, 2026-04-22); the weight file itself is unchanged since 94a0e5d (2024-08-06). Pin ac9b061, not main: older revisions and re-uploads carry the older labels. The MIT label is front-matter metadata only (no LICENSE file or copyright line), so the model card at the same revision is staged next to the weights as the licence record. The training data is not disclosed. Only remove_music jobs read melbandroformer/.",
+      "url": "https://huggingface.co/KimberleyJSN/melbandroformer/resolve/ac9b0614ab3cd7f77219e18ba494dfd93956c348/MelBandRoformer.ckpt",
+      "sha256": "87201f4d31afb5bc79993230fc49446918425574db48c01c405e44f365c7559e",
+      "license": "mit",
+      "target": "melbandroformer/MelBandRoformer.ckpt"
+    },
+    {
+      "url": "https://huggingface.co/KimberleyJSN/melbandroformer/resolve/ac9b0614ab3cd7f77219e18ba494dfd93956c348/README.md",
+      "sha256": "5c1b3fd193f37b9dcdd947a12e566189f1c9d2664f4e5e95548e6a4b9fc7adab",
+      "license": "mit",
+      "target": "melbandroformer/README.md"
     }
   ]
 }

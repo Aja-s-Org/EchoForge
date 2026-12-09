@@ -100,6 +100,9 @@ USER app
 # logger calls git at most log levels) fails the build, not every enhance job.
 RUN env PATH=/nonexistent /usr/local/bin/python -W ignore -c \
   "from voice_inference.enhance import check_deepfilternet_init; check_deepfilternet_init()"
+# The remove_music model's code (#169) must import with the installed
+# einops, rotary-embedding-torch and beartype.
+RUN python -W ignore -c "from voice_inference.roformer.mel_band_roformer import MelBandRoformer"
 
 EXPOSE 8080
 CMD ["python", "-m", "voice_inference"]

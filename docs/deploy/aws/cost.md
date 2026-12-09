@@ -24,7 +24,7 @@ The Fargate CPU task is sized for the current worker path (4 vCPU / 16 GiB, 30 G
 
 ## Enhancement jobs
 
-[Enhancement](/api/enhance) jobs (#162) run on the same CPU task, never the GPU, and copy only the 8 MB DeepFilterNet3 model. A job runs for about a minute of start-up plus 2½ to 4 minutes per hour of audio, so even an hour-long recording takes only minutes of task time; [Voice enhancement](/performance/enhancement) has the measurements (#167) and why the GPU is not used.
+[Enhancement](/api/enhance) jobs (#162) run on the same CPU task, never the GPU, and copy only the 8 MB DeepFilterNet3 model. A job runs for about a minute of start-up plus 2½ to 4 minutes per hour of audio, so even an hour-long recording takes only minutes of task time; [Voice enhancement](/performance/enhancement) has the measurements (#167) and why the GPU is not used. `remove_music` (#169) copies the 913 MB Mel-Band RoFormer checkpoint instead and runs at about four times the recording's length, so its five-minute limit means at most about 25 minutes of task time per job, a few US cents of Fargate.
 
 ## Optional GPU clones
 

@@ -2,7 +2,12 @@
 
 Voice enhancement (#162) cleans up a recording without cloning anything: upload it, start an enhancement job, poll it, and download the result. It uses the same upload, job, result and credit endpoints as a [clone](./clone-a-voice); only the start differs.
 
-The only mode so far is `denoise`: [DeepFilterNet3](https://github.com/Rikorose/DeepFilterNet) (MIT or Apache-2.0) removes background noise and keeps the voice. The result is a 16-bit WAV file, 48 kHz unless you ask for another rate, the same length as the recording. More modes are planned (#168, #169, #170).
+Two modes so far:
+
+- `denoise`: [DeepFilterNet3](https://github.com/Rikorose/DeepFilterNet) (MIT or Apache-2.0) removes background noise and keeps the voice.
+- `remove_music` (#169): Kimberley Jensen's [Mel-Band RoFormer](https://huggingface.co/KimberleyJSN/melbandroformer) vocal model (MIT) removes background music and keeps the voice. Singing counts as voice, so sung vocals in the music stay. It is much slower than `denoise` on the CPU task (about four times the recording's length), so by default it accepts recordings of up to five minutes and costs a credit second per second; see [Voice enhancement](/performance/enhancement#remove-music).
+
+The result is a 16-bit WAV file, 48 kHz unless you ask for another rate, the same length as the recording. More modes are planned (#168, #170).
 
 ## 1. Upload the recording
 
@@ -43,7 +48,7 @@ Content-Type: application/json
 | ----------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------- |
 | `audioFile`       | string | yes      | `fileName` from `request-upload`                                                                     |
 | `durationSeconds` | number | yes      | The recording's length in seconds. Credits are reserved from it                                      |
-| `mode`            | string | no       | `denoise` (the default)                                                                              |
+| `mode`            | string | no       | `denoise` (the default) or `remove_music`                                                            |
 | `sampleRate`      | number | no       | Rate of the result: `16000`, `22050`, `24000`, `44100` or `48000` (the default, the model's own rate) |
 | `outputFormat`    | string | no       | `wav` (the default and only format)                                                                  |
 

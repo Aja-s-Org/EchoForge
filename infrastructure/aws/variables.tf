@@ -268,6 +268,39 @@ variable "voice_enhance_denoise_credit_rate" {
   }
 }
 
+variable "voice_enhance_remove_music_seconds_per_second" {
+  type        = number
+  default     = 7
+  description = "Voice enhancement estimate (#169): processing seconds per second of recording for mode remove_music (Mel-Band RoFormer) on the 4 vCPU Fargate Graviton task, including encoding and uploading the result. Measured at 4.2-4.8 on Graviton3 (docs/performance/enhancement.md); Graviton2 was not measured, so the default allows 1.4 times the Graviton3 rate plus 15%."
+
+  validation {
+    condition     = var.voice_enhance_remove_music_seconds_per_second > 0
+    error_message = "voice_enhance_remove_music_seconds_per_second must be positive"
+  }
+}
+
+variable "voice_enhance_remove_music_max_processing_seconds" {
+  type        = number
+  default     = 2100
+  description = "Voice enhancement (#169): the most processing time one remove_music job is planned for, in place of voice_enhance_max_processing_seconds. The longest recording accepted is this divided by voice_enhance_remove_music_seconds_per_second: five minutes with the defaults. Memory stays at about 2.5 GB however long the recording is."
+
+  validation {
+    condition     = var.voice_enhance_remove_music_max_processing_seconds > 0
+    error_message = "voice_enhance_remove_music_max_processing_seconds must be positive"
+  }
+}
+
+variable "voice_enhance_remove_music_credit_rate" {
+  type        = number
+  default     = 1
+  description = "Voice enhancement (#169): credit seconds charged per second of recording for mode remove_music. 1 charges a minute of credits per minute of recording."
+
+  validation {
+    condition     = var.voice_enhance_remove_music_credit_rate > 0
+    error_message = "voice_enhance_remove_music_credit_rate must be positive"
+  }
+}
+
 variable "backend_api_image_tag" {
   type        = string
   description = "Tag of the backend-api image in ECR. The release workflow sets the image's inputs-<hash> tag (#143); repositories are immutable so :latest cannot be updated."

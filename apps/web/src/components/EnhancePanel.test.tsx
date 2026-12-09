@@ -94,6 +94,24 @@ describe('Enhance page (#162)', () => {
     expect(parseRoute('#/enhance')).toEqual({ name: 'enhance' });
   });
 
+  it('offers background music removal and asks for its own estimate (#169)', async () => {
+    const { calls, user } = setup();
+    await user.upload(
+      screen.getByLabelText('Recording to enhance'),
+      new File(['RIFF'], 'podcast.wav', { type: 'audio/wav' })
+    );
+    await screen.findByTestId('enhance-estimate');
+
+    await user.selectOptions(screen.getByLabelText('What should it fix?'), 'Remove background music');
+
+    await waitFor(() =>
+      expect(calls.map((call) => call.url)).toContain(
+        '/api/voice/enhance/estimate?mode=remove_music&durationSeconds=61.5'
+      )
+    );
+    expect(screen.getByText(/keeps the voice\. Singing in the music counts as voice/)).toBeTruthy();
+  });
+
   it('refuses files the API would refuse', () => {
     expect(recordingProblem({ name: 'a.txt', type: 'text/plain', size: 10 })).toMatch(/WAV, MP3/);
     expect(recordingProblem({ name: 'a.wav', type: 'audio/wav', size: 0 })).toMatch(/empty/);

@@ -30,7 +30,7 @@ Errors: `400` invalid input, `413` oversized sample, `422` missing fields, `503`
 
 One instance runs one clone at a time, because CPU inference already uses every core.
 
-`POST /v1/enhance` (#162) enhances a recording instead: form fields `audio` (the file, at most `VOICE_SAMPLE_MAX_BYTES`), `mode` (`denoise`, the default), `sample_rate` (`16000`, `22050`, `24000`, `44100` or `48000`, the default) and `max_duration_seconds` (optional; a longer recording gets `400`). It returns a 16-bit WAV with `X-Sample-Rate` and `X-Input-Duration-Ms`, the recording's length, which the API charges credits from. DeepFilterNet3 loads on the first enhancement, not at startup, so a service that only clones never loads it. Errors: `400` invalid input, `413` oversized file, `500` if the model can't load or enhancement fails.
+`POST /v1/enhance` (#162) enhances a recording instead: form fields `audio` (the file, at most `VOICE_SAMPLE_MAX_BYTES`), `mode` (`denoise`, the default, or `remove_music`, #169), `sample_rate` (`16000`, `22050`, `24000`, `44100` or `48000`, the default) and `max_duration_seconds` (optional; a longer recording gets `400`). It returns a 16-bit WAV with `X-Sample-Rate` and `X-Input-Duration-Ms`, the recording's length, which the API charges credits from. Each mode's model loads on its first enhancement, not at startup, so a service that only clones never loads one. Errors: `400` invalid input, `413` oversized file, `500` if the model can't load or enhancement fails.
 
 ## Worker
 
@@ -45,7 +45,7 @@ One instance runs one clone at a time, because CPU inference already uses every 
 
 There is no transcription stage any more: Chatterbox doesn't need to know what the sample says.
 
-A job with `kind: "enhance"` (#162) is an enhancement, not a clone. The worker copies only `deepfilternet/` from `MODEL_BUCKET`, loads DeepFilterNet3 on `TORCH_NUM_THREADS` threads, downloads the recording, and checks that it is no more than 5% and a second longer than the job's `enhancement.durationSeconds`, which credits were reserved from. It converts the recording to mono 48 kHz, denoises it in 30-second chunks that each start 3 seconds early so the model settles, joins them with a 0.5-second crossfade (`enhance.py`), and uploads a 16-bit WAV at the job's `sampleRate` under `voice_results/`. Its completed event carries the recording's length, which settles the credits. Chunking keeps memory flat: see [Voice enhancement](/performance/enhancement).
+A job with `kind: "enhance"` (#162) is an enhancement, not a clone. The worker copies only the mode's own directory from `MODEL_BUCKET` (`deepfilternet/` for `denoise`, `melbandroformer/` for `remove_music`), loads its model on `TORCH_NUM_THREADS` threads, downloads the recording, and checks that it is no more than 5% and a second longer than the job's `enhancement.durationSeconds`, which credits were reserved from. It converts the recording to mono 48 kHz, denoises it in 30-second chunks that each start 3 seconds early so the model settles, joins them with a 0.5-second crossfade (`enhance.py`), and uploads a 16-bit WAV at the job's `sampleRate` under `voice_results/`. Its completed event carries the recording's length, which settles the credits. `remove_music` (#169) works the same way at 44.1 kHz, with Kimberley Jensen's Mel-Band RoFormer vocal model: within each chunk the model runs on its own 8-second segments, each crossfaded into the next over 0.8 s, and only the voice is kept. Chunking keeps memory flat: see [Voice enhancement](/performance/enhancement).
 
 Sample cleanup uses that same `clean_sample_file` implementation and model but is a clone option, off by default. Its quote is 0.25 credit seconds per processed sample second (up to ten), and the completed event reports the actual cleaned duration for settlement. The API adds five seconds to the CPU clone estimate, from the [AWS measurement](/performance/sample-cleanup#time) (#175).
 
@@ -69,15 +69,18 @@ chatterbox/models--ResembleAI--chatterbox/       Hugging Face cache holding Cang
 deepfilternet/DeepFilterNet3/                    DeepFilterNet3 config.ini and checkpoint
                                                  for enhancement (~8 MB, #162)
 deepfilternet/LICENSE-MIT, LICENSE-APACHE        its licence texts
+melbandroformer/MelBandRoformer.ckpt             Mel-Band RoFormer vocals for remove_music
+                                                 (~913 MB, #169)
+melbandroformer/README.md                        its model card, the MIT licence record
 ```
 
-`models.json` pins each Chatterbox file to one commit of [`ResembleAI/chatterbox`](https://huggingface.co/ResembleAI/chatterbox) and names the bucket prefix, `models/v2` since #121 (`models/v1` holds legacy model files for pre-Chatterbox releases and is kept only for rollback). The DeepFilterNet3 entries are pinned by URL and sha256 instead: the release zip from [`Rikorose/DeepFilterNet`](https://github.com/Rikorose/DeepFilterNet) at one commit, unpacked into the layout above, with the licence files from the same commit. To fill a bucket:
+`models.json` pins each Chatterbox file to one commit of [`ResembleAI/chatterbox`](https://huggingface.co/ResembleAI/chatterbox) and names the bucket prefix, `models/v2` since #121 (`models/v1` holds legacy model files for pre-Chatterbox releases and is kept only for rollback). The DeepFilterNet3 entries are pinned by URL and sha256 instead: the release zip from [`Rikorose/DeepFilterNet`](https://github.com/Rikorose/DeepFilterNet) at one commit, unpacked into the layout above, with the licence files from the same commit. So is the Mel-Band RoFormer checkpoint, from [`KimberleyJSN/melbandroformer`](https://huggingface.co/KimberleyJSN/melbandroformer) at revision `ac9b061`, the first whose model card says MIT. To fill a bucket:
 
 ```bash
 MODEL_BUCKET=s3://BUCKET/models/v2 npx nx run voice-inference:stage-models
 ```
 
-This downloads about 3.2 GB into `dist/models-staging`, arranges it in the layout above, and uploads whatever the bucket doesn't already have. It needs write access to the bucket through an AWS profile (`AWS_PROFILE`). In `infrastructure/aws`, `terraform output -raw model_bucket_uri` gives the bucket URI. A release deploy stages the prefix itself, before it rolls out the images (`stage-models-aws.yml`).
+This downloads about 4.1 GB into `dist/models-staging`, arranges it in the layout above, and uploads whatever the bucket doesn't already have. It needs write access to the bucket through an AWS profile (`AWS_PROFILE`). In `infrastructure/aws`, `terraform output -raw model_bucket_uri` gives the bucket URI. A release deploy stages the prefix itself, before it rolls out the images (`stage-models-aws.yml`).
 
 The worker copies the model files at task startup; the startup tradeoff is in [AWS cost › Model startup tradeoff](/deploy/aws/cost#model-startup-tradeoff).
 
@@ -85,6 +88,8 @@ The worker copies the model files at task startup; the startup tradeoff is in [A
 Chatterbox's code and the `ResembleAI/chatterbox` weights are MIT (© 2025 Resemble AI), so commercial use is allowed. EchoForge's own code is ISC. Japanese is not offered: its kanji reading needs `pykakasi`, which is GPL-3.0, so the images leave it out. Hebrew is read without added diacritics (niqqud) and Russian without stress marks: Chatterbox adds them only when the optional `dicta_onnx` and `russian_text_stresser` packages are installed, and the images leave both out, so the model guesses vowels and stress from plain text.
 
 DeepFilterNet3's code and weights are MIT or Apache-2.0, at the user's choice; both licence texts are staged with the weights. The CPU image builds its DeepFilterLib wheel from source, since PyPI has no Python 3.12 wheel of DeepFilterLib 0.5.6; the GPU image leaves it out, because enhancement runs only on the CPU task.
+
+The Mel-Band RoFormer vocal checkpoint (#169) is by Kimberley Jensen and is MIT according to its model card at the pinned revision; earlier revisions said `unknown` and then `gpl-3.0`, and the card names no copyright holder or training data. The code that runs it is ZFTurbo's [Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training) (MIT), vendored at one commit in `src/voice_inference/roformer/` with its licence. HTDemucs was not used: its weights' licence is unclear.
 
 Every clone carries Resemble AI's [Perth](https://github.com/resemble-ai/Perth) watermark, an imperceptible mark that identifies the audio as AI-generated. It stays on: the worker refuses to start if the watermarker is missing.
 :::
