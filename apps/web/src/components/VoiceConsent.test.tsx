@@ -149,36 +149,35 @@ describe('voice consent on the clone form (#119)', () => {
 
   describe('cleanup suggestion (#189)', () => {
     const CLEANUP = 'Clean up my sample (remove background noise)';
-    const NOISY = 'This sample has background noise; cleaning it usually gives a cleaner clone.';
+    const NOISY = 'This sample has background noise. We recommend cleanup: it usually gives a cleaner clone.';
     const CLEAN = 'This sample sounds clean, so cleanup isn’t needed.';
 
-    it('pre-selects cleanup for a noisy sample and says why', async () => {
+    it('recommends cleanup for a noisy sample without ticking it, since it costs credits', async () => {
       vi.mocked(measureSampleNoise).mockResolvedValueOnce({ snrDb: 12, noisy: true });
       const { user, cloneBodies } = setup({ admin: true });
       await fillForm(user);
-      const cleanup = screen.getByRole('checkbox', { name: CLEANUP });
-      await vi.waitFor(() => expect(cleanup).toHaveProperty('checked', true));
-      expect(screen.getByText(NOISY)).toBeTruthy();
+      expect(await screen.findByText(NOISY)).toBeTruthy();
       expect(screen.queryByText(CLEAN)).toBeNull();
-
-      await user.click(screen.getByRole('button', { name: 'Start cloning' }));
-      await vi.waitFor(() => expect(cloneBodies).toHaveLength(1));
-      expect(cloneBodies[0]).toMatchObject({ sampleCleanup: 'denoise', sampleDurationSeconds: 8 });
-    });
-
-    it('lets the user turn the suggestion off', async () => {
-      vi.mocked(measureSampleNoise).mockResolvedValueOnce({ snrDb: 12, noisy: true });
-      const { user, cloneBodies } = setup({ admin: true });
-      await fillForm(user);
       const cleanup = screen.getByRole('checkbox', { name: CLEANUP });
-      await vi.waitFor(() => expect(cleanup).toHaveProperty('checked', true));
-      await user.click(cleanup);
       expect(cleanup).toHaveProperty('checked', false);
 
       await user.click(screen.getByRole('button', { name: 'Start cloning' }));
       await vi.waitFor(() => expect(cloneBodies).toHaveLength(1));
       expect(cloneBodies[0]).toMatchObject({ sampleCleanup: 'off' });
-      expect(cloneBodies[0]).not.toHaveProperty('sampleDurationSeconds');
+    });
+
+    it('sends cleanup when the user follows the recommendation', async () => {
+      vi.mocked(measureSampleNoise).mockResolvedValueOnce({ snrDb: 12, noisy: true });
+      const { user, cloneBodies } = setup({ admin: true });
+      await fillForm(user);
+      expect(await screen.findByText(NOISY)).toBeTruthy();
+      const cleanup = screen.getByRole('checkbox', { name: CLEANUP });
+      await user.click(cleanup);
+      expect(cleanup).toHaveProperty('checked', true);
+
+      await user.click(screen.getByRole('button', { name: 'Start cloning' }));
+      await vi.waitFor(() => expect(cloneBodies).toHaveLength(1));
+      expect(cloneBodies[0]).toMatchObject({ sampleCleanup: 'denoise', sampleDurationSeconds: 8 });
     });
 
     it('leaves cleanup off for a clean sample, says it is not needed, and still allows it', async () => {
@@ -203,7 +202,7 @@ describe('voice consent on the clone form (#119)', () => {
       expect(screen.queryByText(CLEAN)).toBeNull();
     });
 
-    it('does not override a choice made before the measurement arrives', async () => {
+    it('keeps a choice made before the measurement arrives', async () => {
       let finish: (value: { snrDb: number; noisy: boolean }) => void = () => undefined;
       vi.mocked(measureSampleNoise).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
       const { user } = setup({ admin: true });
@@ -222,8 +221,10 @@ describe('voice consent on the clone form (#119)', () => {
         .mockResolvedValueOnce({ snrDb: 50, noisy: false });
       const { user } = setup({ admin: true });
       await fillForm(user);
+      expect(await screen.findByText(NOISY)).toBeTruthy();
       const cleanup = screen.getByRole('checkbox', { name: CLEANUP });
-      await vi.waitFor(() => expect(cleanup).toHaveProperty('checked', true));
+      await user.click(cleanup);
+      expect(cleanup).toHaveProperty('checked', true);
       await user.upload(
         screen.getByLabelText('Reference recording'),
         new File(['RIFF....WAVE'], 'other.wav', { type: 'audio/wav' }),

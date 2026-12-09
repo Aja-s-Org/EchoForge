@@ -168,11 +168,6 @@ export function UploadPanel({
   // recording changes, since the wording says "this recording" (#119).
   const [consented, setConsented] = useState(false);
   const [sampleCleanup, setSampleCleanup] = useState(false);
-  // Set once the user ticks or unticks cleanup themselves, so a noise
-  // measurement that arrives later doesn't override their choice (#189).
-  const cleanupChosen = useRef(false);
-  // The file being measured, so a slow result for an older pick is dropped.
-  const latestPick = useRef<File>(undefined);
 
   useEffect(() => {
     if (!draft) return;
@@ -190,8 +185,6 @@ export function UploadPanel({
     setError(undefined);
     setConsented(false);
     setSampleCleanup(false);
-    cleanupChosen.current = false;
-    latestPick.current = file;
     if (problem) {
       setFileError(problem);
       setChosen(undefined);
@@ -199,8 +192,9 @@ export function UploadPanel({
     }
     setFileError(undefined);
     setChosen({ file });
-    // Cleanup is suggested only for noisy samples (#189). If the browser
-    // can't measure the sample, it stays off with no suggestion, as before.
+    // Cleanup is recommended for noisy samples (#189) but never ticked for
+    // the user, since it costs credits. If the browser can't measure the
+    // sample, there is no recommendation, as before.
     const measuring = measureSampleNoise(file).catch(() => undefined);
     const duration = await audioDuration(file);
     setChosen((current) =>
@@ -210,9 +204,6 @@ export function UploadPanel({
     setChosen((current) =>
       current?.file === file ? { ...current, noise } : current
     );
-    if (latestPick.current === file && noise && !cleanupChosen.current) {
-      setSampleCleanup(noise.noisy);
-    }
   };
 
   const onDrop = (event: DragEvent) => {
@@ -382,7 +373,6 @@ export function UploadPanel({
                     aria-label="Remove recording"
                     disabled={busy}
                     onClick={() => {
-                      latestPick.current = undefined;
                       setChosen(undefined);
                       setConsented(false);
                       if (fileInput.current) fileInput.current.value = '';
@@ -442,23 +432,20 @@ export function UploadPanel({
                   chosen.duration === undefined ||
                   chosen.duration <= 0
                 }
-                onChange={(event) => {
-                  cleanupChosen.current = true;
-                  setSampleCleanup(event.target.checked);
-                }}
+                onChange={(event) => setSampleCleanup(event.target.checked)}
               />
               <span>Clean up my sample (remove background noise)</span>
             </label>
             {chosen?.noise && (
               <p className="field-note">
                 {chosen.noise.noisy
-                  ? 'This sample has background noise; cleaning it usually gives a cleaner clone.'
+                  ? 'This sample has background noise. We recommend cleanup: it usually gives a cleaner clone.'
                   : 'This sample sounds clean, so cleanup isn’t needed.'}
               </p>
             )}
             <p className="field-note">
-              Optional. Denoises, trims silence and normalises the first ten
-              seconds. The original upload is kept.{' '}
+              Optional and off by default. Denoises, trims silence and normalises
+              the first ten seconds. The original upload is kept.{' '}
               {chosen?.duration !== undefined && chosen.duration > 0
                 ? `Adds ${sampleCleanupCreditSeconds(chosen.duration)} credit seconds.`
                 : 'Choose a sample with a readable duration to see its cost.'}
