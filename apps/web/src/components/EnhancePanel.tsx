@@ -8,7 +8,7 @@ import { jobHref, navigate } from '../state/useRoute';
 import { AlertIcon, ClockIcon, CloseIcon, NoteIcon, UploadIcon } from './icons';
 import { submitError } from './UploadPanel';
 
-/** The enhancement modes (#162, #168, #169). More (restore) will follow. */
+/** The enhancement modes (#162, #168, #169, #170). */
 export const ENHANCE_MODES: ReadonlyArray<{ value: EnhanceMode; label: string; help: string }> = [
   {
     value: 'denoise',
@@ -25,6 +25,11 @@ export const ENHANCE_MODES: ReadonlyArray<{ value: EnhanceMode; label: string; h
     label: 'Remove background music',
     help: 'Takes out music playing behind the speaker and keeps the voice. Singing in the music counts as voice and stays. Slower than removing noise.',
   },
+  {
+    value: 'restore',
+    label: 'Restore degraded speech',
+    help: 'Regenerates speech detail instead of only filtering noise. For muffled, band-limited, clipped or reverberant recordings; generated details may differ from the original. Slower, with a 2.5-minute default limit.',
+  },
 ];
 
 type Phase = 'idle' | 'uploading' | 'queuing';
@@ -39,10 +44,10 @@ interface ChosenFile {
 const MAX_MB = Math.round(MAX_SAMPLE_BYTES / 1024 / 1024);
 
 /**
- * The longest recording a default deployment enhances (#162); the estimate
- * gives this deployment's own figure once a file is chosen.
+ * The selected mode's maximum duration; the estimate supplies the deployment's
+ * exact figure once a file is chosen.
  */
-const DEFAULT_MAX_DURATION = 'an hour';
+const DEFAULT_MAX_DURATION = "the selected mode's limit";
 
 /**
  * Why a file can't be enhanced, or undefined if it can. Checked before

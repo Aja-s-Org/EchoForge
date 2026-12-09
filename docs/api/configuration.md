@@ -126,7 +126,7 @@ AWS Terraform supplies GPU routing/time-model values from `voice_gpu_*` only whe
 
 ## Voice enhancement {#voice-enhancement}
 
-[Enhancement jobs](/api/enhance) (#162) always run on the CPU task. Their estimate is a fixed start-up plus a rate per second of recording, and the longest recording accepted follows from the rate and per-mode cap. Settings that differ by mode are named after it (`DENOISE`, `STRONG_DENOISE` (#168), `REMOVE_MUSIC` (#169)). The defaults come from measurements documented in [Voice enhancement performance](/performance/enhancement); MossFormer2's rate and cap remain conservative pending target-hardware benchmarks. Terraform sets each from the `voice_enhance_*` variable of the same name.
+[Enhancement jobs](/api/enhance) (#162) run on the CPU task unless a mode is explicitly routed to the GPU. Their estimate is a fixed start-up plus a rate per second of recording, and the longest recording accepted follows from the rate and per-mode cap. Settings that differ by mode are named after it (`DENOISE`, `STRONG_DENOISE` (#168), `REMOVE_MUSIC` (#169), `RESTORE` (#170)). The defaults and measurements are documented in [Voice enhancement performance](/performance/enhancement). Terraform sets each from the `voice_enhance_*` variable of the same name.
 
 | Variable                                   | Default | Notes                                                                                                                                                                    |
 | ------------------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -140,6 +140,9 @@ AWS Terraform supplies GPU routing/time-model values from `voice_gpu_*` only whe
 | `VOICE_ENHANCE_REMOVE_MUSIC_SECONDS_PER_SECOND` | `7` | Processing seconds per second of recording for `remove_music` (#169), including encoding and uploading the result |
 | `VOICE_ENHANCE_REMOVE_MUSIC_MAX_PROCESSING_SECONDS` | `2100` | Replaces `VOICE_ENHANCE_MAX_PROCESSING_SECONDS` for `remove_music`: 300 s (five minutes) of recording with the defaults |
 | `VOICE_ENHANCE_REMOVE_MUSIC_CREDIT_RATE` | `1` | Credit seconds charged per second of recording for `remove_music`: a minute of credits per minute of recording |
+| `VOICE_ENHANCE_RESTORE_SECONDS_PER_SECOND` | `12` | Conservative estimate for `restore` (#170): local 4-thread WSL RTF was 9.612; deployed Fargate CPU and T4 remain unmeasured. |
+| `VOICE_ENHANCE_RESTORE_MAX_PROCESSING_SECONDS` | `1800` | Per-mode cap, allowing 150 s (2.5 minutes) of input at the default rate. |
+| `VOICE_ENHANCE_RESTORE_CREDIT_RATE` | `1` | Credit seconds charged per second of `restore` input. |
 
 ## Legacy
 

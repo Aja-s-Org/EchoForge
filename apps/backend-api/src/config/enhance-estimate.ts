@@ -79,6 +79,15 @@ export const DEFAULT_ENHANCE_REMOVE_MUSIC_CREDIT_RATE = 1;
  * VOICE_ENHANCE_STRONG_DENOISE_CREDIT_RATE after cost/RTF measurement.
  */
 export const DEFAULT_ENHANCE_STRONG_DENOISE_CREDIT_RATE = 1.0;
+/**
+ * Processing seconds per second for `restore` (#170): local 4-thread WSL
+ * measured RTF 9.612; add about 25% headroom. Fargate/T4 remain unmeasured.
+ */
+export const DEFAULT_ENHANCE_RESTORE_SECONDS_PER_SECOND = 12;
+/** A 1,800 s budget allows 150 s of audio at the conservative 12 s/s rate. */
+export const DEFAULT_ENHANCE_RESTORE_MAX_PROCESSING_SECONDS = 1800;
+/** Credit seconds charged per second of `restore` input. */
+export const DEFAULT_ENHANCE_RESTORE_CREDIT_RATE = 1;
 
 type Env = Record<string, string | undefined>;
 
@@ -97,6 +106,7 @@ const SECONDS_PER_SECOND: Record<EnhanceMode, number> = {
   denoise: DEFAULT_ENHANCE_DENOISE_SECONDS_PER_SECOND,
   strong_denoise: DEFAULT_ENHANCE_STRONG_DENOISE_SECONDS_PER_SECOND,
   remove_music: DEFAULT_ENHANCE_REMOVE_MUSIC_SECONDS_PER_SECOND,
+  restore: DEFAULT_ENHANCE_RESTORE_SECONDS_PER_SECOND,
 };
 
 /**
@@ -106,12 +116,14 @@ const SECONDS_PER_SECOND: Record<EnhanceMode, number> = {
 const MAX_PROCESSING_SECONDS: Partial<Record<EnhanceMode, number>> = {
   strong_denoise: DEFAULT_ENHANCE_STRONG_DENOISE_MAX_PROCESSING_SECONDS,
   remove_music: DEFAULT_ENHANCE_REMOVE_MUSIC_MAX_PROCESSING_SECONDS,
+  restore: DEFAULT_ENHANCE_RESTORE_MAX_PROCESSING_SECONDS,
 };
 
 const CREDIT_RATES: Record<EnhanceMode, number> = {
   denoise: DEFAULT_ENHANCE_DENOISE_CREDIT_RATE,
   strong_denoise: DEFAULT_ENHANCE_STRONG_DENOISE_CREDIT_RATE,
   remove_music: DEFAULT_ENHANCE_REMOVE_MUSIC_CREDIT_RATE,
+  restore: DEFAULT_ENHANCE_RESTORE_CREDIT_RATE,
 };
 
 export interface EnhanceTimeModel {

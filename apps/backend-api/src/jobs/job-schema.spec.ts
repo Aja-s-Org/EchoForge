@@ -245,8 +245,12 @@ describe('shared job schema', () => {
 
     expect(validate(schema, toJsonJob(job))).toEqual([]);
 
+    const restoreMode = toJsonJob(job);
+    restoreMode['enhancement'] = { ...job.enhancement, mode: 'restore' };
+    expect(validate(schema, restoreMode)).toEqual([]);
+
     const unknownMode = toJsonJob(job);
-    unknownMode['enhancement'] = { ...job.enhancement, mode: 'restore' };
+    unknownMode['enhancement'] = { ...job.enhancement, mode: 'invalid' };
     expect(validate(schema, unknownMode).join()).toMatch(/mode/);
 
     const missing = toJsonJob(job);

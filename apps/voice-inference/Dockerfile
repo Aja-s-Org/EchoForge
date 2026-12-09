@@ -103,6 +103,9 @@ RUN env PATH=/nonexistent /usr/local/bin/python -W ignore -c \
 # The remove_music model's code (#169) must import with the installed
 # einops, rotary-embedding-torch and beartype.
 RUN python -W ignore -c "from voice_inference.roformer.mel_band_roformer import MelBandRoformer"
+# Resemble Enhance is vendored with the training-only DeepSpeed imports removed.
+RUN python -W ignore -c \
+  "from voice_inference.resemble_enhance.enhancer.enhancer import Enhancer; from voice_inference.resemble_enhance.enhancer.hparams import HParams; assert Enhancer and HParams"
 
 EXPOSE 8080
 CMD ["python", "-m", "voice_inference"]

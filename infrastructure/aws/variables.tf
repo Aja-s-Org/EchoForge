@@ -271,7 +271,7 @@ variable "voice_enhance_strong_denoise_max_processing_seconds" {
 variable "voice_enhance_max_processing_seconds" {
   type        = number
   default     = 270
-  description = "Voice enhancement (#162): the processing budget per job. Denoise uses the full budget; the unbenchmarked strong_denoise mode reserves the shared 90 s startup, so the 270 s default permits about 150 s of audio at its 1.2 rate (#168). Two hours of denoise measured at 4.4 GB of the 16 GiB task (#167), so 540 allows two hours where uploads that long are expected."
+  description = "Voice enhancement (#162): the shared processing budget per job. Denoise uses this cap; strong_denoise (#168), remove_music (#169) and restore (#170) use their per-mode caps when configured. Two hours of denoise measured at 4.4 GB of the 16 GiB task (#167), so 540 allows two hours where uploads that long are expected."
 
   validation {
     condition     = var.voice_enhance_max_processing_seconds > 0
@@ -331,6 +331,39 @@ variable "voice_enhance_strong_denoise_credit_rate" {
   validation {
     condition     = var.voice_enhance_strong_denoise_credit_rate > 0
     error_message = "voice_enhance_strong_denoise_credit_rate must be positive"
+  }
+}
+
+variable "voice_enhance_restore_seconds_per_second" {
+  type        = number
+  default     = 12
+  description = "Voice enhancement estimate (#170): processing seconds per second for restore (Resemble Enhance). Local 4-thread WSL RTF was 9.612; 12 allows about 25% headroom. Deployed Graviton and T4 remain unmeasured."
+
+  validation {
+    condition     = var.voice_enhance_restore_seconds_per_second > 0
+    error_message = "voice_enhance_restore_seconds_per_second must be positive"
+  }
+}
+
+variable "voice_enhance_restore_max_processing_seconds" {
+  type        = number
+  default     = 1800
+  description = "Voice enhancement estimate (#170): per-mode processing cap for restore. At the conservative 12 seconds per second default, 1,800 s permits 150 s of input, plus shared startup."
+
+  validation {
+    condition     = var.voice_enhance_restore_max_processing_seconds > 0
+    error_message = "voice_enhance_restore_max_processing_seconds must be positive"
+  }
+}
+
+variable "voice_enhance_restore_credit_rate" {
+  type        = number
+  default     = 1
+  description = "Voice enhancement (#170): credit seconds charged per second of restore input. One credits a minute of recording as one minute."
+
+  validation {
+    condition     = var.voice_enhance_restore_credit_rate > 0
+    error_message = "voice_enhance_restore_credit_rate must be positive"
   }
 }
 

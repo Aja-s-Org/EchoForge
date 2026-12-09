@@ -1,0 +1,10 @@
+Resemble Enhance is MIT-licensed by Resemble AI (Copyright (c) 2023 Resemble AI).
+The vendored inference modules are from
+https://github.com/resemble-ai/resemble-enhance at commit
+8e978149bfe8abab3eb77d965d579a111afdb0ff.
+
+EchoForge changes:
+- Use enhancer.Enhancer and enhancer.HParams directly, avoiding the upstream
+  training entry point and its DeepSpeed dependency.
+- Omit the training-only visualization hook.
+- Use a local pinned model directory and weights_only checkpoint loading.

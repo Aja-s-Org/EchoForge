@@ -51,7 +51,7 @@ describe('EnhanceController (#162)', () => {
   it('accepts only the modes, rates and formats that exist', () => {
     const pipe = new ZodValidationPipe(EnhanceVoiceSchema);
     for (const bad of [
-      { mode: 'restore' },
+      { mode: 'not_a_mode' },
       { sampleRate: 8000 },
       { outputFormat: 'mp3' },
       { durationSeconds: 0 },
@@ -85,6 +85,16 @@ describe('EnhanceController (#162)', () => {
     await controller.enhance(body, request(undefined));
     expect(voiceService.enhanceVoice.mock.calls[0]).toHaveLength(2);
     expect(adminAccess.isActiveAdmin).not.toHaveBeenCalled();
+  });
+
+  it('accepts restore mode and delegates it to the service', async () => {
+    const { controller, voiceService } = setup();
+    const restoreBody = { ...body, mode: 'restore' as const };
+    await controller.enhance(restoreBody, request(undefined));
+    expect(voiceService.enhanceVoice).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: 'restore', durationSeconds: 61.5 }),
+      expect.anything(),
+    );
   });
 
   it('estimates from the query string', () => {

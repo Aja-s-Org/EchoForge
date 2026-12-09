@@ -18,7 +18,7 @@ const mode = z
   .optional()
   .default(DEFAULT_ENHANCE_MODE)
   .describe(
-    'Enhancement mode: "denoise" (DeepFilterNet3), "strong_denoise" (#168, MossFormer2_SE_48K) or "remove_music" (#169, Mel-Band RoFormer vocals).',
+    'Enhancement mode: "denoise" (DeepFilterNet3), "strong_denoise" (#168, MossFormer2_SE_48K), "remove_music" (#169, Mel-Band RoFormer vocals), or "restore" (#170, Resemble Enhance generative restoration).',
   );
 
 const durationSeconds = (coerce: boolean) =>
@@ -53,7 +53,7 @@ export const EnhanceVoiceSchema = z.object({
       message: `sampleRate must be one of: ${ENHANCE_SAMPLE_RATES.join(', ')}`,
     })
     .describe(
-      'Sample rate of the result (default 48000). The worker resamples from the mode model rate: 48000 for denoise and strong_denoise, 44100 for remove_music.',
+      'Sample rate of the result (default 48000). The worker resamples from the model rate: 48000 for denoise and strong_denoise, 44100 for remove_music and restore.',
     ),
   outputFormat: z
     .enum(ENHANCE_OUTPUT_FORMATS, {

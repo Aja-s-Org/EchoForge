@@ -114,6 +114,12 @@ def test_only_permissively_licensed_weights_are_staged():
             assert "/eff8c97925c8bec812af707814b3e5d777fd4503/" in model["url"]
             assert model["target"] == "mossformer2_se/last_best_checkpoint.pt"
             assert model["sha256"] == "03692b9f773bbd6bb43b9c5a41f96b1e28affd66e13796b7bec66ad3d8b227c6"
+        elif "/ResembleAI/resemble-enhance/" in model["url"]:
+            assert model["license"] == "mit"
+            assert "/4e3510ce4a8391159f665903544c5150bee7b2cb/" in model["url"]
+        elif "/resemble-ai/resemble-enhance/" in model["url"]:
+            assert model["license"] == "mit"
+            assert "/8e978149bfe8abab3eb77d965d579a111afdb0ff/" in model["url"]
         elif "/Rikorose/DeepFilterNet/" in model["url"]:
             assert model["license"] == "mit OR apache-2.0"
         else:
@@ -177,6 +183,36 @@ def test_mossformer2_layout_matches_what_the_denoiser_loads():
     assert ENHANCE_MODEL_SUBDIRS["strong_denoise"] == "mossformer2_se"
     assert ENHANCE_MODEL_SUBDIRS["denoise"] == "deepfilternet"
     assert ENHANCE_MODEL_SUBDIRS["remove_music"] == "melbandroformer"
+
+
+def test_resemble_enhance_is_pinned_and_staged_separately():
+    downloads = [
+        item
+        for item in plan_urls(json.loads(DEFAULT_MODELS_FILE.read_text()))
+        if "/ResembleAI/resemble-enhance/" in item.url or item.target == "resemble_enhance/LICENSE"
+    ]
+    revision = "4e3510ce4a8391159f665903544c5150bee7b2cb"
+    assert downloads
+    assert all(f"/{revision}/" in item.url for item in downloads if "/ResembleAI/" in item.url)
+    assert {item.target: item.sha256 for item in downloads} == {
+        "resemble_enhance/enhancer_stage2/ds/G/default/mp_rank_00_model_states.pt":
+            "f9d035f318de3e6d919bc70cf7ad7d32b4fe92ec5cbe0b30029a27f5db07d9d6",
+        "resemble_enhance/hparams.yaml":
+            "80c3f15bc5a5b2cacf2c698699a0f6599d62911c0d53e1d6dee895c0d7cbaeac",
+        "resemble_enhance/ds/G/latest":
+            "37a8eec1ce19687d132fe29051dca629d164e2c4958ba141d5f4133a33f0688f",
+        "resemble_enhance/README.md":
+            "ed899973c9d69c239bfc3d54e69c1cbf9fb3b0284677ba6b42189330b175cb2a",
+        "resemble_enhance/LICENSE":
+            "f4f7ca80af15e1d06a99e92e268b4294b116c71e1ca10d7bcc02c36ff22b94b7",
+    }
+
+    from voice_inference.enhance import ENHANCE_MODEL_SUBDIRS, RESTORE_DIR, RESTORE_MODEL_FILES
+
+    targets = {item.target for item in downloads}
+    for relative in RESTORE_MODEL_FILES:
+        assert (RESTORE_DIR / relative).as_posix() in targets
+    assert ENHANCE_MODEL_SUBDIRS["restore"] == "resemble_enhance"
 
 
 def test_deepfilternet_layout_matches_what_the_enhancer_loads():

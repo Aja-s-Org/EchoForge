@@ -98,6 +98,32 @@ describe('enhancement estimates (#162)', () => {
     expect(estimateEnhancement('denoise', 61, env).creditRate).toBe(0.25);
   });
 
+  it('estimates restore independently with its per-mode cap and credit rate (#170)', () => {
+    expect(estimateEnhancement('restore', 60, {})).toEqual({
+      mode: 'restore',
+      durationSeconds: 60,
+      estimatedSeconds: 810,
+      creditSeconds: 60,
+      creditRate: 1,
+      maxDurationSeconds: 150,
+      backend: 'cpu',
+    });
+
+    const estimate = estimateEnhancement(
+      'restore',
+      60,
+      {
+        VOICE_ENHANCE_RESTORE_SECONDS_PER_SECOND: '4',
+        VOICE_ENHANCE_RESTORE_MAX_PROCESSING_SECONDS: '1200',
+        VOICE_ENHANCE_RESTORE_CREDIT_RATE: '1.5',
+      },
+    );
+    expect(estimate.estimatedSeconds).toBe(330);
+    expect(estimate.maxDurationSeconds).toBe(300);
+    expect(estimate.creditSeconds).toBe(90);
+    expect(estimate.creditRate).toBe(1.5);
+  });
+
   it('keeps the longest recording inside a worker deadline when one is set', () => {
     const model = getEnhanceTimeModel('denoise', { VOICE_JOB_DEADLINE_SECONDS: '300' });
     // 300 s * 0.9 safety - 90 s start-up = 180 s of processing, at 0.075 s per second.

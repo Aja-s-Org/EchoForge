@@ -99,12 +99,13 @@ export function isCloneLanguage(value: string): value is CloneLanguage {
 /**
  * Voice enhancement modes (#162): `denoise` (DeepFilterNet3),
  * `strong_denoise` (#168, MossFormer2_SE_48K) and
- * `remove_music` (#169, Mel-Band RoFormer vocals). Underscores, not hyphens:
+ * `remove_music` (#169, Mel-Band RoFormer vocals), and `restore` (#170,
+ * Resemble Enhance). Underscores, not hyphens:
  * each mode names its own `VOICE_ENHANCE_<MODE>_...` variables. The worker
  * (enhance.py ENHANCE_MODES), docs/job-schema.json and the web form carry
  * the same list.
  */
-export const ENHANCE_MODES = ['denoise', 'strong_denoise', 'remove_music'] as const;
+export const ENHANCE_MODES = ['denoise', 'strong_denoise', 'remove_music', 'restore'] as const;
 export type EnhanceMode = (typeof ENHANCE_MODES)[number];
 export const DEFAULT_ENHANCE_MODE: EnhanceMode = 'denoise';
 
@@ -113,8 +114,8 @@ export function isEnhanceMode(value: string): value is EnhanceMode {
 }
 
 /**
- * Sample rates an enhanced recording can be written at (#162). DeepFilterNet3
- * works at 48 kHz, which is the default; the worker resamples to the others.
+ * Output sample rates for enhancement (#162). The default is 48 kHz; the
+ * worker resamples from each mode's own model rate (44.1 or 48 kHz).
  */
 export const ENHANCE_SAMPLE_RATES = [16000, 22050, 24000, 44100, 48000] as const;
 export type EnhanceSampleRate = (typeof ENHANCE_SAMPLE_RATES)[number];
