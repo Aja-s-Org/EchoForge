@@ -1,3 +1,17 @@
+## 0.1.0-alpha.42 (2026-12-09)
+
+### 🚀 Features
+
+- **enhance:** remove background music with Mel-Band RoFormer ([#169](https://github.com/Aja-s-Org/EchoForge/pull/169))
+
+### 🩹 Fixes
+
+- **voice:** keep enhancement-only models out of clone jobs ([#169](https://github.com/Aja-s-Org/EchoForge/issues/169))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.41 (2026-12-09)
 
 ### 🔥 Performance
