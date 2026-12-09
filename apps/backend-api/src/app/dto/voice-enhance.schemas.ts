@@ -50,7 +50,9 @@ export const EnhanceVoiceSchema = z.object({
     .refine((rate) => (ENHANCE_SAMPLE_RATES as readonly number[]).includes(rate), {
       message: `sampleRate must be one of: ${ENHANCE_SAMPLE_RATES.join(', ')}`,
     })
-    .describe('Sample rate of the result (default 48000, the model rate).'),
+    .describe(
+      'Sample rate of the result (default 48000). The worker resamples from the mode model rate: 48000 for denoise, 44100 for remove_music.',
+    ),
   outputFormat: z
     .enum(ENHANCE_OUTPUT_FORMATS, {
       errorMap: () => ({
