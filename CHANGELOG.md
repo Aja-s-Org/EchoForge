@@ -1,3 +1,13 @@
+## 0.1.0-alpha.45 (2026-12-09)
+
+### 🔥 Performance
+
+- **clone:** evaluate sample cleanup quality on public data ([#175](https://github.com/Aja-s-Org/EchoForge/issues/175))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.44 (2026-12-09)
 
 ### 🚀 Features
