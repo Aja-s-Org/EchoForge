@@ -1,6 +1,6 @@
 # Voice enhancement
 
-How the `denoise` (DeepFilterNet3), `strong_denoise` (MossFormer2_SE_48K, #168), and `remove_music` (Mel-Band RoFormer, #169) enhancement modes perform, and where their estimates and limits come from.
+How the `denoise` (DeepFilterNet3), `strong_denoise` (MossFormer2_SE_48K, #168), `remove_music` (Mel-Band RoFormer, #169), and `restore` (Resemble Enhance, #170) modes perform, and where their estimates and limits come from.
 
 ## Setup
 
@@ -91,7 +91,7 @@ The [configuration reference](/api/configuration#voice-enhancement) lists them a
 
 ## CPU or GPU
 
-Enhancement stays on the CPU task for `denoise` (DeepFilterNet3). The T4 is about four times faster than Graviton3 (RTF 0.010-0.013), but:
+`denoise` (DeepFilterNet3) stays on the CPU task. The T4 is about four times faster than Graviton3 (RTF 0.010-0.013), but:
 
 - A cold GPU start took 261 s from `RunTask` until the container ran (159 s for the instance to launch and join the cluster, 92 s to pull the image), and the scale-in tail keeps the instance running for at least another 15 minutes. The CPU task finishes an hour of audio, start-up included, in 230 to 310 s.
 - A GPU that is already warm would save 2 to 3 minutes on an hour of audio, and seconds on anything short. Using it would mean adding DeepFilterNet to the GPU image and taking the slot from a clone, which gains far more from it.
@@ -159,6 +159,16 @@ A five-minute recording is estimated at 2,190 s (36½ minutes); on Graviton3 it 
 **Local smoke test, not a target-hardware benchmark.** With the real pinned checkpoint on a WSL CPU (PyTorch 2.6.0, four threads), a 30 s synthetic tone-plus-noise sample took 10.208 s to process (RTF 0.3403); load took 2.524 s and peak RSS was 653.2 MiB. This verifies checkpoint compatibility and the inference path but is not representative audio or deployed Fargate performance.
 
 Defaults stay conservative pending a target-hardware benchmark: `VOICE_ENHANCE_STRONG_DENOISE_SECONDS_PER_SECOND=1.2` and `VOICE_ENHANCE_STRONG_DENOISE_CREDIT_RATE=1.0`. The separate `VOICE_ENHANCE_STRONG_DENOISE_MAX_PROCESSING_SECONDS=600` cap allows 500 s (8 min 20 s) of input at the default rate. It keeps this heavy mode separate from the shared 270 s cap while permitting several minutes of audio. Benchmark representative recordings on the deployed Fargate Graviton task before increasing the cap or changing the estimate/credit rate.
+
+## Restore (`restore`, Resemble Enhance, #170)
+
+`restore` runs Resemble Enhance's 44.1 kHz denoiser plus diffusion enhancer. Unlike `denoise`, `strong_denoise` and `remove_music`, it regenerates speech detail instead of only filtering the input. The vendored model code is MIT at Resemble Enhance commit `8e978149`; the pinned MIT checkpoint is from Hugging Face revision `4e3510ce`. The training data is not disclosed (owner-accepted per #170).
+
+The worker applies the existing overlap-add in 29 s steps with a 1 s crossfade; each call to the upstream model is therefore at most 30 s. This avoids upstream `inference()` retaining all output chunks until the whole file has been processed and keeps working memory bounded for long recordings.
+
+**Local smoke measurement (not a target benchmark).** On WSL CPU, PyTorch 2.6.0 with four threads processed 30 s of synthetic speech-like harmonics plus noise in 288.361 s (RTF 9.612); model load was 38.598 s and peak RSS was 9,343 MiB. The output was finite and had the expected length/rate. This verifies the pinned checkpoint and inference path, but the synthetic input and Intel WSL host do not represent deployed Graviton or T4 performance.
+
+The initial CPU estimate is `VOICE_ENHANCE_RESTORE_SECONDS_PER_SECOND=12` (about 25% headroom over the local smoke RTF), with `VOICE_ENHANCE_RESTORE_CREDIT_RATE=1` and a per-mode `VOICE_ENHANCE_RESTORE_MAX_PROCESSING_SECONDS=1800` cap (150 s, 2.5 minutes, of input). AWS credentials and a local GPU were unavailable for this run, so Fargate/T4 measurements and GPU break-even remain outstanding; the mode stays on CPU until those benchmarks justify routing.
 
 ## Reproducing
 

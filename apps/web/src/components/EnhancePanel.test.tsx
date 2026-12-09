@@ -130,6 +130,24 @@ describe('Enhance page (#162)', () => {
     expect(screen.getByText(/currently limited to about 8 minutes/)).toBeTruthy();
   });
 
+  it('offers generative restoration and requests the restore estimate (#170)', async () => {
+    const { calls, user } = setup(300);
+    await user.upload(
+      screen.getByLabelText('Recording to enhance'),
+      new File(['RIFF'], 'degraded.wav', { type: 'audio/wav' })
+    );
+    await screen.findByTestId('enhance-estimate');
+
+    await user.selectOptions(screen.getByLabelText('What should it fix?'), 'Restore degraded speech');
+
+    await waitFor(() =>
+      expect(calls.map((call) => call.url)).toContain(
+        '/api/voice/enhance/estimate?mode=restore&durationSeconds=61.5'
+      )
+    );
+    expect(screen.getByText(/Regenerates speech detail instead of only filtering noise/)).toBeTruthy();
+  });
+
   it('refuses files the API would refuse', () => {
     expect(recordingProblem({ name: 'a.txt', type: 'text/plain', size: 10 })).toMatch(/WAV, MP3/);
     expect(recordingProblem({ name: 'a.wav', type: 'audio/wav', size: 0 })).toMatch(/empty/);

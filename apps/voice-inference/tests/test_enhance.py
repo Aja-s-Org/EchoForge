@@ -295,6 +295,9 @@ class TestMelBandRoformer:
         assert isinstance(separator, enh.MelBandRoformerSeparator)
         assert separator.sample_rate == 44_100
         assert isinstance(enh.create_denoiser(tmp_path), DeepFilterNetDenoiser)
+        restorer = enh.create_denoiser(tmp_path, mode="restore")
+        assert isinstance(restorer, enh.ResembleEnhanceRestorer)
+        assert restorer.sample_rate == 44_100
 
     def test_load_needs_the_staged_checkpoint(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError, match="MelBandRoformer.ckpt"):
@@ -309,6 +312,19 @@ class TestMelBandRoformer:
     def test_process_needs_a_loaded_model(self, tmp_path: Path) -> None:
         with pytest.raises(RuntimeError, match="not loaded"):
             enh.MelBandRoformerSeparator(tmp_path).process(np.zeros(10, dtype=np.float32))
+
+    def test_restore_requires_its_staged_files(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError, match="hparams.yaml"):
+            enh.create_denoiser(tmp_path, mode="restore").load()
+
+    def test_restore_chunks_match_the_upstream_30s_window(self) -> None:
+        assert enh.chunking_for_mode("restore") == enh.ChunkSettings(
+            chunk_seconds=29.0, warmup_seconds=0.0, crossfade_seconds=1.0
+        )
+
+    def test_restore_process_requires_a_loaded_model(self, tmp_path: Path) -> None:
+        with pytest.raises(RuntimeError, match="Resemble Enhance is not loaded"):
+            enh.ResembleEnhanceRestorer(tmp_path).process(np.zeros(10, dtype=np.float32))
 
 
 class TestEnhanceFile:
@@ -446,7 +462,7 @@ class TestEnhancementJob:
 
     def test_clone_jobs_skip_enhancement_only_models(self) -> None:
         # Clone jobs still need deepfilternet/ for sample cleanup.
-        assert CLONE_SKIPPED_MODEL_DIRS == {"melbandroformer", "mossformer2_se"}
+        assert CLONE_SKIPPED_MODEL_DIRS == {"melbandroformer", "mossformer2_se", "resemble_enhance"}
 
     def test_prepare_enhancer_copies_only_the_enhancement_model(self, tmp_path: Path, monkeypatch) -> None:
         settings = Settings.from_env({"MODEL_DIR": str(tmp_path), "MODEL_BUCKET": "s3://bucket/models/v2/"})
@@ -478,13 +494,18 @@ class TestEnhancementJob:
         assert modes == ["denoise", "strong_denoise"]
 
         with pytest.raises(ValueError, match="Unknown enhancement mode"):
-            prepare_enhancer(settings, "restore", sync=lambda *_: 0)
+            prepare_enhancer(settings, "bad_mode", sync=lambda *_: 0)
 
         # remove_music (#169) copies only its own 913 MB directory.
         calls.clear()
         prepare_enhancer(settings, "remove_music", sync=lambda uri, dest: calls.append((uri, dest)) or 1)
         assert calls == [("s3://bucket/models/v2/melbandroformer", tmp_path / "melbandroformer")]
         assert modes == ["denoise", "strong_denoise", "remove_music"]
+
+        calls.clear()
+        prepare_enhancer(settings, "restore", sync=lambda uri, dest: calls.append((uri, dest)) or 1)
+        assert calls == [("s3://bucket/models/v2/resemble_enhance", tmp_path / "resemble_enhance")]
+        assert modes == ["denoise", "strong_denoise", "remove_music", "restore"]
 
     def test_runs_a_remove_music_job(self, job_settings: Settings) -> None:
         store, publisher = FakeStore(), FakePublisher()
@@ -568,7 +589,7 @@ class TestEnhanceEndpoint:
     @pytest.mark.parametrize(
         ("form", "detail"),
         [
-            ({"mode": "restore"}, "mode must be one of"),
+            ({"mode": "not_a_mode"}, "mode must be one of"),
             ({"sample_rate": "8000"}, "sample_rate must be one of"),
             ({"max_duration_seconds": "1"}, "more than the 1.0 s"),
         ],
@@ -599,6 +620,17 @@ class TestEnhanceEndpoint:
         assert response.status_code == 200, response.text
         assert response.headers["x-sample-rate"] == "48000"
         assert denoiser.loaded
+
+    def test_accepts_restore_mode(self, settings: Settings) -> None:
+        denoiser = FakeDenoiser()
+        with self.client(settings, denoiser) as client:
+            response = client.post(
+                "/v1/enhance",
+                data={"mode": "restore", "sample_rate": "48000"},
+                files={"audio": ("degraded.wav", wav(tone(0.5)), "audio/wav")},
+            )
+        assert response.status_code == 200, response.text
+        assert response.headers["x-sample-rate"] == "48000"
 
     def test_reports_a_model_that_cannot_load(self, settings: Settings) -> None:
         class Broken(FakeDenoiser):
