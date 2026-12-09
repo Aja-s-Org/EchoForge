@@ -33,8 +33,8 @@ from .engine import (
     cpu_limit,
 )
 from .enhance import (
-    DEEPFILTERNET_DIR,
     DEFAULT_MODE,
+    ENHANCE_MODEL_SUBDIRS,
     ENHANCE_MODES,
     MODEL_SAMPLE_RATE,
     Denoiser,
@@ -301,17 +301,18 @@ def prepare_enhancer(
 ) -> Denoiser:
     """Copy and load only the enhancement model (#162), never Chatterbox.
 
-    Only ``deepfilternet/`` of the models prefix is copied: 8 MB instead of
-    the 3 GB the clone worker needs.
+    Only the mode's own directory of the models prefix is copied
+    (``ENHANCE_MODEL_SUBDIRS``): 8 MB for denoise and 913 MB for
+    remove_music (#169), instead of the 3 GB the clone worker needs.
     """
     if mode not in ENHANCE_MODES:
         raise ValueError(f"Unknown enhancement mode: {mode}")
-    subdir = DEEPFILTERNET_DIR.parts[0]
+    subdir = ENHANCE_MODEL_SUBDIRS[mode]
     if settings.model_bucket:
         uri = f"{settings.model_bucket.rstrip('/')}/{subdir}"
         count = sync(uri, settings.model_dir / subdir)
         logger.info("Synced %d enhancement model files from %s", count, uri)
-    denoiser = create_denoiser(settings.model_dir, device=settings.device, threads=cpu_limit())
+    denoiser = create_denoiser(settings.model_dir, device=settings.device, threads=cpu_limit(), mode=mode)
     denoiser.load()
     return denoiser
 

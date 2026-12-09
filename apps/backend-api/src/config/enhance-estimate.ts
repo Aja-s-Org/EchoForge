@@ -38,6 +38,26 @@ export const DEFAULT_ENHANCE_MAX_PROCESSING_SECONDS = 270;
  * VOICE_ENHANCE_DENOISE_CREDIT_RATE.
  */
 export const DEFAULT_ENHANCE_DENOISE_CREDIT_RATE = 0.25;
+/**
+ * Processing seconds per second of recording for `remove_music` (#169,
+ * Mel-Band RoFormer), on the same task: 4.23 on Graviton3 for a two-minute
+ * recording (4.4-4.8 for 30 s), plus about 0.002 to encode and upload.
+ * Graviton2 was not measured; it ran DeepFilterNet3 1.4 times slower, so the
+ * default is the Graviton3 rate times 1.4, plus 15%, rounded up.
+ */
+export const DEFAULT_ENHANCE_REMOVE_MUSIC_SECONDS_PER_SECOND = 7;
+/**
+ * The most processing time one `remove_music` job may be planned for
+ * (`VOICE_ENHANCE_REMOVE_MUSIC_MAX_PROCESSING_SECONDS`). The model is about 90
+ * times slower than DeepFilterNet3 on the CPU task, so the shared 270 s would
+ * allow under a minute of recording; 2,100 s (35 minutes) allows five.
+ */
+export const DEFAULT_ENHANCE_REMOVE_MUSIC_MAX_PROCESSING_SECONDS = 2100;
+/**
+ * Credit seconds per second of input for `remove_music`: a minute of
+ * recording costs a minute of credits (VOICE_ENHANCE_REMOVE_MUSIC_CREDIT_RATE).
+ */
+export const DEFAULT_ENHANCE_REMOVE_MUSIC_CREDIT_RATE = 1;
 
 type Env = Record<string, string | undefined>;
 
@@ -54,10 +74,20 @@ function modeVar(mode: EnhanceMode, suffix: string): string {
 
 const SECONDS_PER_SECOND: Record<EnhanceMode, number> = {
   denoise: DEFAULT_ENHANCE_DENOISE_SECONDS_PER_SECOND,
+  remove_music: DEFAULT_ENHANCE_REMOVE_MUSIC_SECONDS_PER_SECOND,
+};
+
+/**
+ * Modes planned for longer than VOICE_ENHANCE_MAX_PROCESSING_SECONDS; each
+ * can be set with `VOICE_ENHANCE_<MODE>_MAX_PROCESSING_SECONDS`.
+ */
+const MAX_PROCESSING_SECONDS: Partial<Record<EnhanceMode, number>> = {
+  remove_music: DEFAULT_ENHANCE_REMOVE_MUSIC_MAX_PROCESSING_SECONDS,
 };
 
 const CREDIT_RATES: Record<EnhanceMode, number> = {
   denoise: DEFAULT_ENHANCE_DENOISE_CREDIT_RATE,
+  remove_music: DEFAULT_ENHANCE_REMOVE_MUSIC_CREDIT_RATE,
 };
 
 export interface EnhanceTimeModel {
@@ -75,8 +105,9 @@ export function getEnhanceTimeModel(mode: EnhanceMode, env: Env = process.env): 
     startupSeconds: positive(env['VOICE_ENHANCE_STARTUP_SECONDS'], DEFAULT_ENHANCE_STARTUP_SECONDS),
     secondsPerSecond: positive(env[modeVar(mode, 'SECONDS_PER_SECOND')], SECONDS_PER_SECOND[mode]),
     maxProcessingSeconds: positive(
-      env['VOICE_ENHANCE_MAX_PROCESSING_SECONDS'],
-      DEFAULT_ENHANCE_MAX_PROCESSING_SECONDS,
+      env[modeVar(mode, 'MAX_PROCESSING_SECONDS')],
+      MAX_PROCESSING_SECONDS[mode] ??
+        positive(env['VOICE_ENHANCE_MAX_PROCESSING_SECONDS'], DEFAULT_ENHANCE_MAX_PROCESSING_SECONDS),
     ),
     ...(deadline > 0 ? { deadlineSeconds: deadline } : {}),
   };

@@ -100,12 +100,14 @@ def test_layout_matches_what_the_service_loads(tmp_path):
 
 
 def test_only_permissively_licensed_weights_are_staged():
-    """Chatterbox (MIT) and DeepFilterNet3 (MIT or Apache-2.0, #162), nothing else."""
+    """Chatterbox (MIT), DeepFilterNet3 (MIT or Apache-2.0, #162) and Mel-Band RoFormer (MIT, #169)."""
     config = json.loads(DEFAULT_MODELS_FILE.read_text())
     assert config["bucketPrefix"] == "models/v2"
     for model in config["models"]:
         if "repository" in model:
             assert model["repository"] == "ResembleAI/chatterbox"
+            assert model["license"] == "mit"
+        elif "/KimberleyJSN/melbandroformer/" in model["url"]:
             assert model["license"] == "mit"
         else:
             assert "/Rikorose/DeepFilterNet/" in model["url"]
@@ -113,7 +115,11 @@ def test_only_permissively_licensed_weights_are_staged():
 
 
 def test_deepfilternet_is_pinned_to_a_commit_with_its_licences():
-    downloads = plan_urls(json.loads(DEFAULT_MODELS_FILE.read_text()))
+    downloads = [
+        item
+        for item in plan_urls(json.loads(DEFAULT_MODELS_FILE.read_text()))
+        if "/Rikorose/DeepFilterNet/" in item.url
+    ]
     commit = "7b14b895fe7fc42cab72b4a4c1e49c982bd6404b"
     assert all(f"/{commit}/" in item.url for item in downloads)
     targets = {t for item in downloads for t in (item.files.values() if item.files else [item.target])}
@@ -123,6 +129,34 @@ def test_deepfilternet_is_pinned_to_a_commit_with_its_licences():
         "deepfilternet/LICENSE-MIT",
         "deepfilternet/LICENSE-APACHE",
     }
+
+
+def test_melband_roformer_is_pinned_to_the_mit_revision():
+    # #169: the model card says MIT only from ac9b061; earlier revisions say
+    # unknown or gpl-3.0, so the pin must not move to main or an older one.
+    downloads = [
+        item
+        for item in plan_urls(json.loads(DEFAULT_MODELS_FILE.read_text()))
+        if "/KimberleyJSN/melbandroformer/" in item.url
+    ]
+    revision = "ac9b0614ab3cd7f77219e18ba494dfd93956c348"
+    assert all(item.url.startswith(f"https://huggingface.co/KimberleyJSN/melbandroformer/resolve/{revision}/") for item in downloads)
+    assert {item.target: item.sha256 for item in downloads} == {
+        "melbandroformer/MelBandRoformer.ckpt": "87201f4d31afb5bc79993230fc49446918425574db48c01c405e44f365c7559e",
+        "melbandroformer/README.md": "5c1b3fd193f37b9dcdd947a12e566189f1c9d2664f4e5e95548e6a4b9fc7adab",
+    }
+
+
+def test_melband_roformer_layout_matches_what_the_separator_loads():
+    from voice_inference.enhance import ENHANCE_MODEL_SUBDIRS, MELBAND_ROFORMER_DIR, MELBAND_ROFORMER_FILES
+
+    downloads = plan_urls(json.loads(DEFAULT_MODELS_FILE.read_text()))
+    targets = {item.target for item in downloads}
+    for relative in MELBAND_ROFORMER_FILES:
+        assert (MELBAND_ROFORMER_DIR / relative).as_posix() in targets
+    # Its own directory, so denoise jobs (which copy deepfilternet/) never copy it.
+    assert ENHANCE_MODEL_SUBDIRS["remove_music"] == "melbandroformer"
+    assert ENHANCE_MODEL_SUBDIRS["denoise"] == "deepfilternet"
 
 
 def test_deepfilternet_layout_matches_what_the_enhancer_loads():

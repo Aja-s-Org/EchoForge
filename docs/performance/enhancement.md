@@ -1,6 +1,6 @@
 # Voice enhancement
 
-How fast DeepFilterNet3 cleans up a recording on AWS, how much memory it needs, and where the enhancement defaults come from (#162, measured in #167).
+How fast DeepFilterNet3 cleans up a recording on AWS, how much memory it needs, and where the enhancement defaults come from (#162, measured in #167). [Remove background music](#remove-music) covers the Mel-Band RoFormer mode (#169).
 
 ## Setup
 
@@ -95,6 +95,63 @@ Enhancement stays on the CPU task. The T4 is about four times faster than Gravit
 
 - A cold GPU start took 261 s from `RunTask` until the container ran (159 s for the instance to launch and join the cluster, 92 s to pull the image), and the scale-in tail keeps the instance running for at least another 15 minutes. The CPU task finishes an hour of audio, start-up included, in 230 to 310 s.
 - A GPU that is already warm would save 2 to 3 minutes on an hour of audio, and seconds on anything short. Using it would mean adding DeepFilterNet to the GPU image and taking the slot from a clone, which gains far more from it.
+
+## Remove background music {#remove-music}
+
+`remove_music` (#169) runs Kimberley Jensen's Mel-Band RoFormer vocal model, a 228-million-parameter transformer, where `denoise` runs the 8 MB DeepFilterNet3. It is about 90 times slower on the CPU task.
+
+### Setup
+
+- **Same tasks as above:** the deployed CPU task definition (`echoforge-voice-inference:23`, Graviton, 4 vCPU, 16 GiB, `TORCH_NUM_THREADS=4`) and the deployed GPU task definition (`echoforge-voice-inference-gpu:16`) on a `g4dn.xlarge` (T4, `TORCH_NUM_THREADS=2`), with one-off `aws ecs run-task` calls and a command override. Neither deployed image has this change yet, so each task unpacked this branch's `voice_inference` package and the two pure-Python wheels it adds (`rotary-embedding-torch` 0.9.2, `beartype` 0.23.1) into `/tmp` first.
+- **Per recording, as the worker does it:** copy `melbandroformer/MelBandRoformer.ckpt` (913 MB) from S3, then in a fresh process `create_denoiser(..., mode="remove_music").load()`, download the recording, `enhance_file` with the worker's chunking and a 48 kHz result, `wav_bytes`, and upload.
+- **Recordings:** the LibriVox reading used above, with its DC offset filtered out, mixed with public-domain piano from Wikimedia Commons (recordings of Scott Joplin's "The Entertainer" and Chopin's Nocturne Op. 9 No. 2, both marked public domain there) and looped to length: 30 s at 0 dB speech-to-music, 2 min and 10 min at +5 dB. All 44.1 kHz WAV, kept out of the repository.
+- **Local:** the same code on a laptop (Intel Core Ultra 5 225H in WSL, PyTorch 2.6.0 CPU), 4 and 8 threads.
+
+### Results
+
+| Where                     | Recording | Run   |          Time |       RTF |  Peak memory | SI-SDR mix → voice |
+| ------------------------- | --------- | ----- | ------------: | --------: | -----------: | -----------------: |
+| Fargate Graviton3, 4 vCPU | 30 s      | first | 140.2-143.8 s | 4.67-4.79 | 2.30-2.33 GB |     -0.1 → 13.1 dB |
+| Fargate Graviton3, 4 vCPU | 30 s      | later |       132.0 s |      4.40 |      2.41 GB |     -0.1 → 13.1 dB |
+| Fargate Graviton3, 4 vCPU | 2 min     | later | 508.0-511.6 s | 4.23-4.26 | 2.37-2.39 GB |      5.0 → 14.0 dB |
+| g4dn.xlarge, T4           | 30 s      | first |        19.3 s |      0.64 |      2.48 GB |     -0.1 → 13.1 dB |
+| g4dn.xlarge, T4           | 30 s      | later |         3.5 s |     0.116 |      2.48 GB |     -0.1 → 13.1 dB |
+| g4dn.xlarge, T4           | 2 min     | later |        10.6 s |     0.088 |      2.48 GB |      5.0 → 14.0 dB |
+| g4dn.xlarge, T4           | 10 min    | later |        48.5 s |     0.081 |      2.48 GB |      5.0 → 15.1 dB |
+| Laptop, 4 threads         | 2 min     | -     |       350.3 s |      2.92 |      2.34 GB |      5.0 → 14.0 dB |
+| Laptop, 4 threads         | 10 min    | -     |      1789.4 s |      2.98 |      2.53 GB |      5.0 → 15.1 dB |
+
+Both Fargate tasks landed on Graviton3 (CPU part `0xd40`, Neoverse-V1); Graviton2 was not measured. The T4 used 1.7 GB of GPU memory (half precision, as upstream runs it). Other fixed steps: copying the checkpoint from S3 took 2.4-2.9 s, loading it 4.0-4.6 s on Fargate and about 6 s on the T4 instance, and the task started 45-48 s after `RunTask` on Fargate. A cold GPU start took 249 s.
+
+**Segmenting** (laptop, 8 threads, the two 30-second recordings)
+
+| Segments start every                 |        Time |       RTF |       SI-SDR |
+| ------------------------------------ | ----------: | --------: | -----------: |
+| 4 s (upstream's `num_overlap: 2`)    | 83.6-84.5 s | 2.79-2.82 | 12.4-12.7 dB |
+| 7.2 s (only the 0.8 s fades overlap) | 64.3-65.1 s | 2.14-2.17 | 13.1-13.7 dB |
+
+**What the numbers say**
+
+- On the CPU task the model is more than four times slower than real time: two minutes of recording take eight and a half minutes. Graviton2, which Fargate sometimes uses, is likely slower still (it was 1.4 times slower with DeepFilterNet3).
+- The T4 is about 50 times faster (RTF 0.08-0.09): ten minutes in under a minute.
+- Memory stays flat: about 2.2 GB once the model is loaded, 2.3-2.5 GB however long the recording is, because `enhance.py` still cuts it into 30-second chunks and the model only ever sees one 8-second segment of one chunk.
+- Starting a segment where the previous one's fade-out begins, instead of every half segment as upstream does, runs the model on 1.1 times the audio instead of twice, is 23% faster, and scored 0.4 to 1 dB better here. The worker uses it.
+- Half precision on the T4 gave the same SI-SDR as the CPU to 0.1 dB.
+
+### Defaults
+
+| Setting                                             | Default | Why                                                                                                       |
+| --------------------------------------------------- | ------: | --------------------------------------------------------------------------------------------------------- |
+| `VOICE_ENHANCE_REMOVE_MUSIC_SECONDS_PER_SECOND`     |     `7` | Graviton3's 4.23-4.26, times 1.4 for an unmeasured Graviton2 host, plus 15%, rounded up                   |
+| `VOICE_ENHANCE_REMOVE_MUSIC_MAX_PROCESSING_SECONDS` |  `2100` | Replaces the shared 270 s for this mode, which would allow 38 s of recording. 2,100 s allows five minutes |
+| `VOICE_ENHANCE_REMOVE_MUSIC_CREDIT_RATE`            |     `1` | A minute of recording costs a minute of credits, four times `denoise`, for about 90 times the compute     |
+| `VOICE_ENHANCE_STARTUP_SECONDS` (shared)            |    `90` | Unchanged: the larger checkpoint adds about 6 s to copy and load, still inside the 10 s of headroom       |
+
+A five-minute recording is estimated at 2,190 s (36½ minutes); on Graviton3 it would take about 23 minutes.
+
+### CPU or GPU
+
+`remove_music` runs on the CPU task, like `denoise`, because enhancement jobs have no GPU routing yet. Here the GPU would pay for itself: a cold start (about 4 minutes) plus RTF 0.09 beats the CPU task on anything longer than about a minute, and a warm T4 does five minutes of audio in under 30 seconds. The GPU image already has everything the mode needs (unlike DeepFilterNet3). Routing enhancement jobs to the GPU, and then raising the five-minute limit, is left as a follow-up.
 
 ## Reproducing
 

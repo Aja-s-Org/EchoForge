@@ -132,7 +132,7 @@ Queues an [enhancement](./enhance) of an uploaded recording (#162). Same credent
 | `422` | Recording missing, empty, or the wrong stored type |
 | `429` | Web-session limit reached (shared with clones) |
 
-A recording must be within both the size limit and `maxDurationSeconds` (one hour by default). Long recordings need a compressed format such as MP3; see [Enhance a recording](./enhance#_1-upload-the-recording).
+A recording must be within both the size limit and `maxDurationSeconds` (by default one hour for `denoise` and five minutes for `remove_music`). Long recordings need a compressed format such as MP3; see [Enhance a recording](./enhance#_1-upload-the-recording).
 
 ### GET /voice/enhance/estimate {#get-voice-enhance-estimate}
 

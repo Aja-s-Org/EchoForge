@@ -244,6 +244,73 @@ class TestDeepFilterNetDenoiser:
         assert calls[0]["model_dir"] == str(tmp_path)
 
 
+class TestMelBandRoformer:
+    """remove_music (#169): the model's own segmenting, with a stand-in for the model."""
+
+    def test_segments_reach_the_end_half_a_segment_apart(self) -> None:
+        assert enh.segment_starts(10, 8, 4) == [0, 4]
+        assert enh.segment_starts(8, 8, 4) == [0]
+        assert enh.segment_starts(3, 8, 4) == [0]
+        assert enh.segment_starts(17, 8, 4) == [0, 4, 8, 12]
+
+    def test_windows_fade_except_at_the_chunk_edges(self) -> None:
+        window = enh.segment_window(100, 10, first=False, last=False)
+        assert window[0] == 0.0 and window[-1] == 0.0 and window[50] == 1.0
+        edge = enh.segment_window(100, 10, first=True, last=True)
+        assert np.all(edge == 1.0)
+
+    @pytest.mark.parametrize("length", [5, 80, 100, 137, 1000])
+    def test_blending_the_identity_is_the_identity(self, length: int) -> None:
+        audio = np.random.default_rng(length).standard_normal(length).astype(np.float32)
+        seen: list[int] = []
+
+        def run(piece: np.ndarray) -> np.ndarray:
+            seen.append(len(piece))
+            return piece.copy()
+
+        out = enh.separate_segments(audio, run, segment=100, step=50)
+        np.testing.assert_allclose(out, audio, atol=1e-5)
+        # The model always sees whole segments; short ones are padded.
+        assert set(seen) == {100}
+
+    @pytest.mark.parametrize("length", [100, 190, 1000, 1234])
+    def test_the_default_spacing_crossfades_only_over_the_fades(self, length: int) -> None:
+        # The worker's spacing: each segment starts where the last one fades out.
+        audio = np.random.default_rng(length).standard_normal(length).astype(np.float32)
+        out = enh.separate_segments(audio, lambda p: p.copy(), segment=100, step=90)
+        np.testing.assert_allclose(out, audio, atol=1e-5)
+        assert enh.MELBAND_ROFORMER_STEP == 352_800 - 35_280
+
+    def test_overlapping_segments_are_averaged(self) -> None:
+        outputs = iter([0.0, 1.0, 1.0])
+        out = enh.separate_segments(
+            np.ones(200, dtype=np.float32), lambda p: np.full_like(p, next(outputs)), segment=100, step=50
+        )
+        # Only the first segment covers the start; from 50 the second takes over gradually.
+        assert out[0] == 0.0 and out[-1] == 1.0
+        assert np.all(np.diff(out) >= -1e-6)
+
+    def test_create_denoiser_picks_the_model_for_the_mode(self, tmp_path: Path) -> None:
+        separator = enh.create_denoiser(tmp_path, mode="remove_music")
+        assert isinstance(separator, enh.MelBandRoformerSeparator)
+        assert separator.sample_rate == 44_100
+        assert isinstance(enh.create_denoiser(tmp_path), DeepFilterNetDenoiser)
+
+    def test_load_needs_the_staged_checkpoint(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError, match="MelBandRoformer.ckpt"):
+            enh.create_denoiser(tmp_path, mode="remove_music").load()
+
+    def test_rejects_an_unknown_device(self, tmp_path: Path) -> None:
+        (tmp_path / "melbandroformer").mkdir()
+        (tmp_path / "melbandroformer" / "MelBandRoformer.ckpt").write_bytes(b"x")
+        with pytest.raises(ValueError, match="VOICE_DEVICE"):
+            enh.create_denoiser(tmp_path, device="tpu", mode="remove_music").load()
+
+    def test_process_needs_a_loaded_model(self, tmp_path: Path) -> None:
+        with pytest.raises(RuntimeError, match="not loaded"):
+            enh.MelBandRoformerSeparator(tmp_path).process(np.zeros(10, dtype=np.float32))
+
+
 class TestEnhanceFile:
     def test_decodes_multichannel_audio_to_mono(self, tmp_path: Path) -> None:
         path = tmp_path / "stereo.wav"
@@ -382,8 +449,13 @@ class TestEnhancementJob:
         calls: list[tuple[str, Path]] = []
         created: list[FakeDenoiser] = []
 
-        def fake_create(model_dir: Path, device: str = "cpu", threads: int | None = None) -> FakeDenoiser:
+        modes: list[str] = []
+
+        def fake_create(
+            model_dir: Path, device: str = "cpu", threads: int | None = None, mode: str = "denoise"
+        ) -> FakeDenoiser:
             assert model_dir == tmp_path and device == "cpu" and threads
+            modes.append(mode)
             created.append(FakeDenoiser())
             return created[-1]
 
@@ -394,6 +466,40 @@ class TestEnhancementJob:
         assert denoiser is created[0] and created[0].loaded
         with pytest.raises(ValueError, match="Unknown enhancement mode"):
             prepare_enhancer(settings, "restore", sync=lambda *_: 0)
+
+        # remove_music (#169) copies only its own 913 MB directory.
+        calls.clear()
+        prepare_enhancer(settings, "remove_music", sync=lambda uri, dest: calls.append((uri, dest)) or 1)
+        assert calls == [("s3://bucket/models/v2/melbandroformer", tmp_path / "melbandroformer")]
+        assert modes == ["denoise", "remove_music"]
+
+    def test_runs_a_remove_music_job(self, job_settings: Settings) -> None:
+        store, publisher = FakeStore(), FakePublisher()
+        samples = FakeSampleStorage(wav(tone(2.0)))
+        enhance_job(store, mode="remove_music")
+        seen: list[str] = []
+        denoiser = FakeDenoiser()
+        denoiser.load()
+
+        result = run_job(
+            JOB_ID,
+            "exec-1",
+            store,
+            publisher,
+            samples,
+            lambda: FakeEngine(),
+            job_settings,
+            heartbeat_interval_seconds=30.0,
+            progress_interval_seconds=0.0,
+            publish_attempts=1,
+            retry_delay_seconds=0.0,
+            enhancer_factory=lambda mode: seen.append(mode) or denoiser,
+        )
+
+        assert result == 0, publisher.events[-1]
+        assert seen == ["remove_music"]
+        assert publisher.events[-1]["type"] == "completed"
+        assert len(samples.uploads) == 1
 
 
 class TestEnhanceEndpoint:

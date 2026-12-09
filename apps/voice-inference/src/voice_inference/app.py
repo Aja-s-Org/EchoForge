@@ -173,7 +173,7 @@ def create_app(
     denoisers: dict[str, Denoiser] = {}
     denoiser_lock = threading.Lock()
     make_denoiser = denoiser_factory or (
-        lambda _mode: create_denoiser(settings.model_dir, device=settings.device, threads=cpu_limit())
+        lambda mode: create_denoiser(settings.model_dir, device=settings.device, threads=cpu_limit(), mode=mode)
     )
 
     def loaded_denoiser(mode: str) -> Denoiser:

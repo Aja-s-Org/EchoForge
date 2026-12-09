@@ -57,6 +57,34 @@ describe('enhancement estimates (#162)', () => {
     );
   });
 
+  it('prices and plans remove_music on its own (#169): 7 s per second, five minutes at most, 1 credit', () => {
+    expect(estimateEnhancement('remove_music', 120, {})).toEqual({
+      mode: 'remove_music',
+      durationSeconds: 120,
+      estimatedSeconds: 930,
+      creditSeconds: 120,
+      creditRate: 1,
+      maxDurationSeconds: 300,
+      backend: 'cpu',
+    });
+    // The shared cap (which Terraform always sets) does not shorten it; its own variable does.
+    const shared = { VOICE_ENHANCE_MAX_PROCESSING_SECONDS: '270' };
+    expect(estimateEnhancement('remove_music', 10, shared).maxDurationSeconds).toBe(300);
+    expect(estimateEnhancement('denoise', 10, shared).maxDurationSeconds).toBe(3600);
+    const env = {
+      ...shared,
+      VOICE_ENHANCE_REMOVE_MUSIC_SECONDS_PER_SECOND: '5',
+      VOICE_ENHANCE_REMOVE_MUSIC_MAX_PROCESSING_SECONDS: '3000',
+      VOICE_ENHANCE_REMOVE_MUSIC_CREDIT_RATE: '0.5',
+    };
+    const estimate = estimateEnhancement('remove_music', 61, env);
+    expect(estimate.maxDurationSeconds).toBe(600);
+    expect(estimate.estimatedSeconds).toBe(90 + 305);
+    expect(estimate.creditSeconds).toBe(31);
+    // Other modes keep their own settings.
+    expect(estimateEnhancement('denoise', 61, env).creditRate).toBe(0.25);
+  });
+
   it('keeps the longest recording inside a worker deadline when one is set', () => {
     const model = getEnhanceTimeModel('denoise', { VOICE_JOB_DEADLINE_SECONDS: '300' });
     // 300 s * 0.9 safety - 90 s start-up = 180 s of processing, at 0.075 s per second.

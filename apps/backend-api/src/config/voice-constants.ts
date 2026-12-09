@@ -97,11 +97,13 @@ export function isCloneLanguage(value: string): value is CloneLanguage {
 }
 
 /**
- * Voice enhancement modes (#162). Only `denoise` (DeepFilterNet3) exists so
- * far; strong denoise, music removal and restoration are follow-ups. The
- * worker (enhance.py ENHANCE_MODES) and the web form carry the same list.
+ * Voice enhancement modes (#162): `denoise` (DeepFilterNet3) and
+ * `remove_music` (#169, Mel-Band RoFormer vocals). Underscores, not hyphens:
+ * each mode names its own `VOICE_ENHANCE_<MODE>_...` variables. The worker
+ * (enhance.py ENHANCE_MODES), docs/job-schema.json and the web form carry
+ * the same list.
  */
-export const ENHANCE_MODES = ['denoise'] as const;
+export const ENHANCE_MODES = ['denoise', 'remove_music'] as const;
 export type EnhanceMode = (typeof ENHANCE_MODES)[number];
 export const DEFAULT_ENHANCE_MODE: EnhanceMode = 'denoise';
 

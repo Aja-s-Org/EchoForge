@@ -17,7 +17,7 @@ const mode = z
   })
   .optional()
   .default(DEFAULT_ENHANCE_MODE)
-  .describe('Enhancement mode (#162). Only "denoise" (DeepFilterNet3) so far.');
+  .describe('Enhancement mode (#162): "denoise" (DeepFilterNet3) or "remove_music" (#169, Mel-Band RoFormer vocals).');
 
 const durationSeconds = (coerce: boolean) =>
   (coerce ? z.coerce.number() : z.number())
