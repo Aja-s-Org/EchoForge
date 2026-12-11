@@ -2,10 +2,10 @@
 
 The API keeps voice jobs behind the `JobStore` interface in `apps/backend-api/src/jobs/job-store.ts`.
 
-| `JOB_STORE`        | Implementation      | Use                    |
-| ------------------ | ------------------- | ---------------------- |
-| `memory` (default) | `InMemoryJobStore`  | Local runs and tests   |
-| `dynamodb`         | `DynamoDBJobStore`  | AWS                    |
+| `JOB_STORE`        | Implementation     | Use                  |
+| ------------------ | ------------------ | -------------------- |
+| `memory` (default) | `InMemoryJobStore` | Local runs and tests |
+| `dynamodb`         | `DynamoDBJobStore` | AWS                  |
 
 On AWS, jobs live in the DynamoDB `echoforge-voice-jobs` table, and browser-tab sessions live in `echoforge-web-sessions`; both table names can be overridden with `DYNAMODB_TABLE` and `DYNAMODB_WEB_SESSIONS_TABLE`. There is one record per job ID. The record is defined by [`docs/job-schema.json`](https://github.com/Aja-s-Org/EchoForge/blob/main/docs/job-schema.json), which both the TypeScript tests and the Python worker validate against.
 
@@ -18,7 +18,7 @@ queued → dispatched → running → generating → uploading → completed | f
 ```
 
 - Current Chatterbox jobs skip transcription. `transcribing` remains a valid status for older jobs only.
-- **queued:** the API accepted the clone and published it to the clone queue (SQS on AWS).
+- **queued:** the API accepted the clone or enhancement and published it to the clone queue (SQS on AWS).
 - **dispatched:** the dispatcher started a worker (an ECS task on AWS) and took a concurrency slot with a lease.
 - **running:** the worker claimed the job.
 
@@ -52,7 +52,20 @@ A web clone by an anonymous or signed-in user carries `voiceConsent` (#119): the
 
 ## Enhancement jobs
 
-An [enhancement](/api/enhance) (#162) is a job with `kind: "enhance"` and an `enhancement` map (`mode`, `durationSeconds`, `creditRate`, `sampleRate`, `outputFormat`) instead of a `transcription`; a job without `kind` is a clone. It goes through the same lifecycle, limits, expiry, history and credit holds. Its reservation is the recording's length times `creditRate`, rounded up, and a completed enhancement settles to the length the worker measured times the same rate, capped at the reservation (`creditChargeFor`, used by every store and the orphan-hold sweep). The daily usage record counts those seconds again in `enhanceSeconds`, so the admin usage report can show how much of the day was enhancement.
+An [enhancement](/api/enhance) (#162) is a job with `kind: "enhance"` and an `enhancement` map instead of a `transcription`; a job without `kind` is a clone. Its `voiceSampleFile` is the recording to enhance. It goes through the same lifecycle, limits, expiry, history and credit holds.
+
+| `enhancement` field | Meaning                                                                                                                                             |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mode`              | `denoise`, `strong_denoise`, `remove_music` or `restore`                                                                                            |
+| `durationSeconds`   | The recording's length as the client measured it. Credits are reserved from it, and the worker refuses a recording more than 5% and a second longer |
+| `creditRate`        | Credit seconds per second of recording when the job was accepted, so a later rate change can't alter the charge                                     |
+| `sampleRate`        | Sample rate of the result                                                                                                                           |
+| `outputFormat`      | `wav`                                                                                                                                               |
+| `fileName`          | Optional: the uploaded recording's file name, taken from its upload key, at most 100 characters                                                     |
+
+Its reservation is the recording's length times `creditRate`, rounded up, and a completed enhancement settles to the length the worker measured times the same rate, capped at the reservation (`creditChargeFor`, used by every store and the orphan-hold sweep). The daily usage record counts those seconds again in `enhanceSeconds`, so the admin usage report can show how much of the day was enhancement.
+
+An enhancement routed to the GPU (#186) has `backend: "gpu"`, like a GPU clone, and a `metadata.gpuFallback` map. When the recording also fits the CPU limit, the map holds the CPU `estimatedTime`, and `rerouteQueuedJob` moves the queued job to `backend: "cpu"` with that estimate, recording `reason` and `used: true` in the map. When the recording is too long for the CPU task, the map is `{ gpuOnly: true }` and the job is never rerouted: `failQueuedJob` fails it while it is still `queued` and settles its credit hold, returning the reservation. The sweep calls it when the GPU cannot start the job's task in time. See [GPU routing](/api/enhance#gpu-routing).
 
 A clone may instead have a `sampleCleanup` map (#163): `mode`, effective `durationSeconds` (up to ten), `creditRate` and `creditSeconds`. It keeps its clone kind and transcription. The reservation adds the cleanup quote to the speech estimate. On successful completion the worker reports `sampleCleanupDurationMs`, and settlement adds the measured denoise fee, capped at its quote; a failed job refunds both portions.
 
