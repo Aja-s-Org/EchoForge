@@ -1,3 +1,5 @@
+import { nonNegativeIntegerEnv, positiveIntegerEnv } from './env-number';
+
 /** Defaults shared by the web-session service and its tests. */
 export const DEFAULT_WEB_SESSION_TTL_SECONDS = 12 * 60 * 60;
 export const DEFAULT_WEB_SESSION_REFRESH_GRACE_SECONDS = 60 * 60;
@@ -10,40 +12,20 @@ export const DEFAULT_WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR = 20;
 export const WEB_SESSION_SID_BYTES = 16;
 export const WEB_SESSION_SIGNING_KEY_MIN_BYTES = 32;
 
-function numberEnv(
-  name: string,
-  fallback: number,
-  allowZero: boolean,
-): number {
-  const raw = process.env[name];
-  if (raw === undefined || raw.trim() === '') return fallback;
-  const value = Number(raw);
-  const valid =
-    Number.isFinite(value) &&
-    (allowZero ? value >= 0 : value > 0) &&
-    Number.isInteger(value);
-  return valid ? value : fallback;
-}
-
-function positiveEnv(name: string, fallback: number): number {
-  return numberEnv(name, fallback, false);
-}
-
 export function getWebSessionTtlSeconds(): number {
-  return positiveEnv('WEB_SESSION_TTL_SECONDS', DEFAULT_WEB_SESSION_TTL_SECONDS);
+  return positiveIntegerEnv('WEB_SESSION_TTL_SECONDS', DEFAULT_WEB_SESSION_TTL_SECONDS);
 }
 
 export function getWebSessionRefreshGraceSeconds(): number {
   // 0 is a valid choice: it disables refresh after expiry entirely.
-  return numberEnv(
+  return nonNegativeIntegerEnv(
     'WEB_SESSION_REFRESH_GRACE_SECONDS',
     DEFAULT_WEB_SESSION_REFRESH_GRACE_SECONDS,
-    true,
   );
 }
 
 export function getWebSessionMaxAgeSeconds(): number {
-  return positiveEnv(
+  return positiveIntegerEnv(
     'WEB_SESSION_MAX_AGE_SECONDS',
     DEFAULT_WEB_SESSION_MAX_AGE_SECONDS,
   );
@@ -60,21 +42,21 @@ export function isTurnstileRequired(): boolean {
 }
 
 export function getWebSessionMaxActiveJobs(): number {
-  return positiveEnv(
+  return positiveIntegerEnv(
     'WEB_SESSION_MAX_ACTIVE_JOBS',
     DEFAULT_WEB_SESSION_MAX_ACTIVE_JOBS,
   );
 }
 
 export function getWebSessionMaxClonesPerHour(): number {
-  return positiveEnv(
+  return positiveIntegerEnv(
     'WEB_SESSION_MAX_CLONES_PER_HOUR',
     DEFAULT_WEB_SESSION_MAX_CLONES_PER_HOUR,
   );
 }
 
 export function getWebSessionMaxCreatesPerIpPerHour(): number {
-  return positiveEnv(
+  return positiveIntegerEnv(
     'WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR',
     DEFAULT_WEB_SESSION_MAX_CREATES_PER_IP_PER_HOUR,
   );

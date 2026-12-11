@@ -76,7 +76,10 @@ const FIRST_LINE_MAX = 120;
  *
  * Clones an anonymous session made before the user signed up or logged in
  * join this list when the web app claims the session (#115).
- * TODO(#117): the admin tools will read any account's history.
+ *
+ * This service only serves an account its own history. The admin tools (#117)
+ * read any account's clones through AdminService, which calls
+ * `DatabaseService.listOwnerJobs` itself and returns no download links.
  */
 @Injectable()
 export class HistoryService {

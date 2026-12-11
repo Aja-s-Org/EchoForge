@@ -9,6 +9,7 @@
  * Chatterbox needs no sample transcript, so VOICE_CLONE_TRANSCRIBE_SECONDS and
  * VOICE_GPU_TRANSCRIBE_SECONDS are not read.
  */
+import { positive } from './env-number';
 
 /** Fixed per-clone time: execution start, model copy and load, upload. */
 export const DEFAULT_CLONE_STARTUP_SECONDS = 110;
@@ -46,12 +47,6 @@ export interface CloneTimeModel {
   secondsPerChar: number;
   /** When the worker stops itself; unset means no length check (local runs). */
   deadlineSeconds?: number;
-}
-
-function positive(raw: string | undefined, fallback: number): number {
-  if (raw === undefined || raw.trim() === '') return fallback;
-  const value = Number(raw);
-  return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
 export function getCloneTimeModel(env: NodeJS.ProcessEnv = process.env): CloneTimeModel {

@@ -12,6 +12,7 @@
  * for an hour of audio (see the same page).
  */
 import { CLONE_DEADLINE_SAFETY } from './clone-estimate';
+import { nonNegative, positive } from './env-number';
 import type { EnhanceMode } from './voice-constants';
 
 /**
@@ -109,18 +110,6 @@ export const DEFAULT_ENHANCE_RESTORE_GPU_SECONDS_PER_SECOND = 0.34;
 export const DEFAULT_ENHANCE_RESTORE_GPU_MAX_PROCESSING_SECONDS = 2450;
 
 type Env = Record<string, string | undefined>;
-
-function positive(raw: string | undefined, fallback: number): number {
-  if (raw === undefined || raw.trim() === '') return fallback;
-  const value = Number(raw);
-  return Number.isFinite(value) && value > 0 ? value : fallback;
-}
-
-function nonNegative(raw: string | undefined, fallback: number): number {
-  if (raw === undefined || raw.trim() === '') return fallback;
-  const value = Number(raw);
-  return Number.isFinite(value) && value >= 0 ? value : fallback;
-}
 
 /** `VOICE_ENHANCE_<MODE>_...`: one variable per mode, so new modes add their own. */
 function modeVar(mode: EnhanceMode, suffix: string): string {
