@@ -45,7 +45,7 @@
     "@commitlint/config-conventional": "^19.8.0",
     "@nx/eslint": "22.7.12",
     "@nx/eslint-plugin": "22.7.12",
-    "@nx/jest": "22.7.12",
+    "@nx/jest": "24.1.1",
     "@nx/js": "22.7.12",
     "@nx/vite": "22.7.12",
     "@nx/vitest": "22.7.12",
