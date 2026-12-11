@@ -1,3 +1,13 @@
+## 0.1.0-alpha.49 (2026-12-11)
+
+### 🩹 Fixes
+
+- **deps:** upgrade NestJS to 12 and run the backend as ES modules ([#201](https://github.com/Aja-s-Org/EchoForge/issues/201))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.48 (2026-12-11)
 
 ### 🩹 Fixes
