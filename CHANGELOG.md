@@ -1,3 +1,14 @@
+## 0.1.0-alpha.48 (2026-12-11)
+
+### 🩹 Fixes
+
+- **enhance:** route to the GPU when a recording is over the CPU limit ([1ac1035](https://github.com/Aja-s-Org/EchoForge/commit/1ac1035))
+- **web:** label enhancement jobs by mode on the job pages ([4e8085e](https://github.com/Aja-s-Org/EchoForge/commit/4e8085e))
+
+### ❤️ Thank You
+
+- Aja
+
 ## 0.1.0-alpha.47 (2026-12-09)
 
 ### 🚀 Features
