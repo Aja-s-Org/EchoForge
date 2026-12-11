@@ -32,21 +32,6 @@ export const ENHANCE_MODES: ReadonlyArray<{ value: EnhanceMode; label: string; h
   },
 ];
 
-const ENHANCE_MODE_SUMMARIES: Record<EnhanceMode, string> = {
-  denoise: 'noise removed',
-  strong_denoise: 'heavy noise removed',
-  remove_music: 'music removed',
-  restore: 'speech restored',
-};
-
-/**
- * What a mode did to a recording, for job lists: "Enhance · music removed".
- * A mode this build doesn't know (a newer API) is just "enhanced".
- */
-export function enhanceModeSummary(mode: string): string {
-  return (ENHANCE_MODE_SUMMARIES as Record<string, string | undefined>)[mode] ?? 'enhanced';
-}
-
 type Phase = 'idle' | 'uploading' | 'queuing';
 
 interface ChosenFile {
@@ -186,6 +171,7 @@ export function EnhancePanel({
       jobs.add({
         jobId: accepted.jobId,
         kind: 'enhance',
+        mode,
         title: chosen.file.name,
         voice: chosen.file.name,
         script: '',
