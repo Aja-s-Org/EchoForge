@@ -6,17 +6,11 @@
   "tags": ["type:app"],
   "targets": {
     "coverage": {
-      "executor": "@nx/vitest:test",
+      "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/coverage/apps/web"],
       "options": {
-        "passWithNoTests": true,
-        "reportsDirectory": "../../coverage/apps/web",
-        "coverage": {
-          "enabled": true,
-          "provider": "v8",
-          "reportsDirectory": "../../coverage/apps/web",
-          "reporter": ["text", "json", "html", "json-summary"]
-        }
+        "command": "vitest run --coverage",
+        "cwd": "{projectRoot}"
       }
     }
   }

@@ -12,7 +12,6 @@
     ],
     "production": [
       "default",
-      "!{projectRoot}/.eslintrc.json",
       "!{projectRoot}/**/?(*.)+(spec|test).[jt]s?(x)?(path|v8)",
       "!{projectRoot}/tsconfig.spec.json",
       "!{projectRoot}/jest.config.[jt]s",
@@ -22,23 +21,9 @@
       "!{projectRoot}/test-setup.[jt]s"
     ]
   },
-  "tasksRunnerOptions": {
-    "default": {
-      "runner": "nx/tasks-runners/default",
-      "options": {
-        "cacheableOperations": [
-          "build",
-          "coverage",
-          "lint",
-          "fetch-chatterbox",
-          "build-chatterbox"
-        ],
-        "useLegacyCache": true
-      }
-    }
-  },
   "targetDefaults": {
     "build": {
+      "cache": true,
       "dependsOn": ["^build"],
       "inputs": ["production", "^production"],
       "outputs": [
@@ -49,9 +34,11 @@
       ]
     },
     "lint": {
-      "inputs": ["default", "{workspaceRoot}/.eslintrc.json"]
+      "cache": true,
+      "inputs": ["default", "{workspaceRoot}/eslint.base.config.mjs"]
     },
     "coverage": {
+      "cache": true,
       "dependsOn": ["build"],
       "inputs": ["default", "^production"]
     },
@@ -99,6 +86,14 @@
       }
     },
     {
+      "plugin": "@nx/js/typescript",
+      "options": {
+        "typecheck": {
+          "targetName": "typecheck"
+        }
+      }
+    },
+    {
       "plugin": "@nx/vite/plugin",
       "options": {
         "buildTargetName": "build",
@@ -123,5 +118,8 @@
         "testTargetName": "test"
       }
     }
-  ]
+  ],
+  "affected": {
+    "legacy": true
+  }
 }

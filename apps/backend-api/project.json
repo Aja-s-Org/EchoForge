@@ -61,25 +61,19 @@
       }
     },
     "test": {
-      "executor": "@nx/vitest:test",
+      "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/coverage/apps/backend-api"],
       "options": {
-        "passWithNoTests": true,
-        "reportsDirectory": "../../coverage/apps/backend-api"
+        "command": "vitest run",
+        "cwd": "{projectRoot}"
       }
     },
     "coverage": {
-      "executor": "@nx/vitest:test",
+      "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/coverage/apps/backend-api"],
       "options": {
-        "passWithNoTests": true,
-        "reportsDirectory": "../../coverage/apps/backend-api",
-        "coverage": {
-          "enabled": true,
-          "provider": "v8",
-          "reportsDirectory": "../../coverage/apps/backend-api",
-          "reporter": ["text", "json", "html", "json-summary"]
-        }
+        "command": "vitest run --coverage",
+        "cwd": "{projectRoot}"
       }
     }
   }
