@@ -1,5 +1,5 @@
-import { RESULT_AUDIO_TTL_MS } from '../config/voice-constants';
-import type { VoiceJob } from '../jobs/job-store';
+import { RESULT_AUDIO_TTL_MS } from '../config/voice-constants.js';
+import type { VoiceJob } from '../jobs/job-store.js';
 
 /** The web app's routes the email links to (apps/web/src/state/useRoute.ts). */
 const JOB_ID = /^[a-f0-9]{32}$/;

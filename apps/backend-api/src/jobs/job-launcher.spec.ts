@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { JobEventsService } from './job-events.service';
-import { LocalVoiceJobLauncher } from './job-launcher';
-import { InMemoryJobStore } from './in-memory-job-store';
-import { StorageService } from '../services/storage.service';
-import { VoiceInferenceService } from '../services/voice-inference.service';
+import { JobEventsService } from './job-events.service.js';
+import { LocalVoiceJobLauncher } from './job-launcher.js';
+import { InMemoryJobStore } from './in-memory-job-store.js';
+import { StorageService } from '../services/storage.service.js';
+import { VoiceInferenceService } from '../services/voice-inference.service.js';
 
 function fixture() {
   const store = new InMemoryJobStore();

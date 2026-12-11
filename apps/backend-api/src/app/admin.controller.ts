@@ -9,18 +9,18 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { RequireRoles, RolesGuard } from '../auth/roles.guard';
-import { ADMIN_ROLE } from '../auth/admin-role';
-import { AuthenticatedRequest } from '../middleware/auth.middleware';
-import { ZodValidationPipe } from '../pipes/zod-validation.pipe';
+import { RequireRoles, RolesGuard } from '../auth/roles.guard.js';
+import { ADMIN_ROLE } from '../auth/admin-role.js';
+import { AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { ZodValidationPipe } from '../pipes/zod-validation.pipe.js';
 import {
   AdminClone,
   AdminCredits,
   AdminService,
   AdminUsageReport,
   AdminUserDetail,
-} from '../admin/admin.service';
-import type { AdminUserRecord } from '../admin/admin-users.service';
+} from '../admin/admin.service.js';
+import type { AdminUserRecord } from '../admin/admin-users.service.js';
 import {
   AdminCloneParamsDto,
   AdminCloneParamsSchema,
@@ -34,7 +34,7 @@ import {
   AdminUserParamsSchema,
   AdminUserSearchDto,
   AdminUserSearchSchema,
-} from './dto/admin.schemas';
+} from './dto/admin.schemas.js';
 
 /**
  * The admin tools (#117), for members of the Cognito `admin` group only.

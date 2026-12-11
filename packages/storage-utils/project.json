@@ -12,7 +12,14 @@
         "outputPath": "./dist/packages/storage-utils",
         "main": "./packages/storage-utils/src/index.ts",
         "tsConfig": "./packages/storage-utils/tsconfig.lib.json",
-        "assets": ["./packages/storage-utils/*.md"]
+        "assets": [
+          "./packages/storage-utils/*.md",
+          {
+            "input": "./packages/storage-utils/entry",
+            "glob": "index.js",
+            "output": "."
+          }
+        ]
       }
     },
     "test": {

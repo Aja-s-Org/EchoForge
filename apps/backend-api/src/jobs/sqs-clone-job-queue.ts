@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { SendMessageCommand, SQSClient } from '@aws-sdk/client-sqs';
-import { CloneJobQueue } from './job-queue';
+import { CloneJobQueue } from './job-queue.js';
 
 /** The part of SQSClient this queue uses, so tests can pass a fake. */
 export interface SqsSender {

@@ -1,4 +1,4 @@
-import { positiveIntegerEnv } from './env-number';
+import { positiveIntegerEnv } from './env-number.js';
 
 /**
  * User accounts (#114): a Cognito user pool and one confidential app client.

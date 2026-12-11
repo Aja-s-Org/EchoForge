@@ -10,7 +10,7 @@ import {
   QueryCommand,
   ScanCommand,
 } from '@aws-sdk/lib-dynamodb';
-import { AttributeMap } from './dynamodb-job-codec';
+import { AttributeMap } from './dynamodb-job-codec.js';
 
 /**
  * Table access shared by the DynamoDB job-store modules: the context every

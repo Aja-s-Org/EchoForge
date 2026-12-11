@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { handler, refreshTurnstileSecretIfMissing } from './lambda';
+import { handler, refreshTurnstileSecretIfMissing } from './lambda.js';
 
 const ARN =
   'arn:aws:secretsmanager:us-west-2:000000000000:secret:echoforge/turnstile-secret-key';

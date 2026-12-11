@@ -21,22 +21,22 @@ import {
   type UpdateUserAttributesCommandOutput,
   VerifyUserAttributeCommand,
 } from '@aws-sdk/client-cognito-identity-provider';
-import { RateLimitException } from '../auth/rate-limit.exception';
-import type { AccountClaims } from '../auth/cognito-token-verifier';
-import { CognitoConfig, getCognitoConfig } from '../config/accounts.config';
-import type { AccountTheme } from '../app/dto/settings.schemas';
+import { RateLimitException } from '../auth/rate-limit.exception.js';
+import type { AccountClaims } from '../auth/cognito-token-verifier.js';
+import { CognitoConfig, getCognitoConfig } from '../config/accounts.config.js';
+import type { AccountTheme } from '../app/dto/settings.schemas.js';
 import {
   NOTIFY_LONG_ATTRIBUTE,
   NOTIFY_LONG_OFF,
   NOTIFY_LONG_ON,
-} from '../notifications/notify-recipients';
+} from '../notifications/notify-recipients.js';
 import {
   ACCOUNT_ERROR_CODES,
   CodeDelivery,
   CognitoClientLike,
   normalizeEmail,
   secretHash,
-} from './accounts.service';
+} from './accounts.service.js';
 
 /** The Cognito custom attribute that holds the theme (infrastructure/aws/cognito.tf). */
 export const THEME_ATTRIBUTE = 'custom:theme';

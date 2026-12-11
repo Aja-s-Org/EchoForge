@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
-import { WebApiKeyGuard } from './web-api-key.guard';
-import { WebSessionService } from './web-session.service';
-import { DatabaseService } from '../services/database.service';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { AuthenticatedRequest } from '../middleware/auth.middleware';
+import { WebApiKeyGuard } from './web-api-key.guard.js';
+import { WebSessionService } from './web-session.service.js';
+import { DatabaseService } from '../services/database.service.js';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
+import { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 
 function context(headers: Record<string, string>): ExecutionContext {
   const request = { headers, user: undefined } as unknown as AuthenticatedRequest;

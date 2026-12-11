@@ -11,31 +11,31 @@ import {
 import { INestApplication, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { AddressInfo } from 'node:net';
-import { VoiceController } from './voice.controller';
-import { ACCOUNT_TOKEN_INVALID_CODE } from '../auth/account-token.guard';
+import { VoiceController } from './voice.controller.js';
+import { ACCOUNT_TOKEN_INVALID_CODE } from '../auth/account-token.guard.js';
 import {
   ACCOUNT_TOKEN_VERIFIER,
   AccountClaims,
   AccountTokenVerifier,
-} from '../auth/cognito-token-verifier';
-import { WebApiKeyGuard } from '../auth/web-api-key.guard';
-import { WebSessionService } from '../auth/web-session.service';
-import { CreditsService } from '../credits/credits.service';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { InMemoryCloneJobQueue } from '../jobs/job-queue';
-import { JobQueueService } from '../jobs/job-queue.service';
-import { DatabaseService } from '../services/database.service';
-import { AdminAccessService } from '../auth/admin-access.service';
-import { ErrorHandlerService } from '../services/error-handler.service';
-import { MetricsService } from '../services/metrics.service';
-import { StorageService } from '../services/storage.service';
-import { VoiceService } from '../services/voice.service';
+} from '../auth/cognito-token-verifier.js';
+import { WebApiKeyGuard } from '../auth/web-api-key.guard.js';
+import { WebSessionService } from '../auth/web-session.service.js';
+import { CreditsService } from '../credits/credits.service.js';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
+import { InMemoryCloneJobQueue } from '../jobs/job-queue.js';
+import { JobQueueService } from '../jobs/job-queue.service.js';
+import { DatabaseService } from '../services/database.service.js';
+import { AdminAccessService } from '../auth/admin-access.service.js';
+import { ErrorHandlerService } from '../services/error-handler.service.js';
+import { MetricsService } from '../services/metrics.service.js';
+import { StorageService } from '../services/storage.service.js';
+import { VoiceService } from '../services/voice.service.js';
 import {
   hashClientIp,
   VOICE_CONSENT_OUTDATED_CODE,
   VOICE_CONSENT_REQUIRED_CODE,
   VOICE_CONSENT_VERSION,
-} from '../config/voice-consent';
+} from '../config/voice-consent.js';
 
 const VALID_ID_TOKEN = 'header.payload.valid';
 const ADMIN_ID_TOKEN = 'header.payload.admin';

@@ -5,15 +5,15 @@ import {
   NotFoundException,
   NotImplementedException,
 } from '@nestjs/common';
-import { AdminService, DISABLED_CANCEL_ERROR } from './admin.service';
-import type { AdminUserRecord, AdminUsersService } from './admin-users.service';
-import { DatabaseService } from '../services/database.service';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { creditDay } from '../credits/credit-math';
+import { AdminService, DISABLED_CANCEL_ERROR } from './admin.service.js';
+import type { AdminUserRecord, AdminUsersService } from './admin-users.service.js';
+import { DatabaseService } from '../services/database.service.js';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
+import { creditDay } from '../credits/credit-math.js';
 import {
   CreditsUnsupportedError,
   MAX_GRANTS_PER_BALANCE,
-} from '../jobs/job-store';
+} from '../jobs/job-store.js';
 
 const NOW = new Date();
 const TODAY = creditDay(NOW);

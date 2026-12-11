@@ -5,10 +5,10 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { createHmac } from 'crypto';
-import { WebSessionService } from './web-session.service';
-import { RateLimitException } from './rate-limit.exception';
-import { DatabaseService } from '../services/database.service';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
+import { WebSessionService } from './web-session.service.js';
+import { RateLimitException } from './rate-limit.exception.js';
+import { DatabaseService } from '../services/database.service.js';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
 
 const SIGNING_KEY = 'w'.repeat(64);
 

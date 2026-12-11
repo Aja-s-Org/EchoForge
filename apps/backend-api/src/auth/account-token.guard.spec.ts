@@ -3,13 +3,13 @@ import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import {
   ACCOUNT_TOKEN_INVALID_CODE,
   AccountTokenGuard,
-} from './account-token.guard';
-import { AccountClaims, AccountTokenVerifier } from './cognito-token-verifier';
-import { WebApiKeyGuard } from './web-api-key.guard';
-import { WebSessionService } from './web-session.service';
-import { DatabaseService } from '../services/database.service';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { AuthenticatedRequest } from '../middleware/auth.middleware';
+} from './account-token.guard.js';
+import { AccountClaims, AccountTokenVerifier } from './cognito-token-verifier.js';
+import { WebApiKeyGuard } from './web-api-key.guard.js';
+import { WebSessionService } from './web-session.service.js';
+import { DatabaseService } from '../services/database.service.js';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
+import { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 
 const VALID = 'header.payload.valid';
 const CLAIMS: AccountClaims = {

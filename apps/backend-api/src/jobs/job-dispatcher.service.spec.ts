@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { JobDispatcherService } from './job-dispatcher.service';
-import { InMemoryJobStore } from './in-memory-job-store';
-import { VoiceJobLauncher } from './job-launcher';
+import { JobDispatcherService } from './job-dispatcher.service.js';
+import { InMemoryJobStore } from './in-memory-job-store.js';
+import { VoiceJobLauncher } from './job-launcher.js';
 
 const newJob = {
   voiceSampleFile: 'uploads/sample.wav',

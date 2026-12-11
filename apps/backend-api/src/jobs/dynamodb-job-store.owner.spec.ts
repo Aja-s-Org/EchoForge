@@ -8,12 +8,12 @@ import {
   ScanCommand,
   TransactWriteCommand,
 } from '@aws-sdk/lib-dynamodb';
-import { DynamoDBJobStore, OWNER_INDEX } from './dynamodb-job-store';
+import { DynamoDBJobStore, OWNER_INDEX } from './dynamodb-job-store.js';
 import {
   InvalidCursorError,
   OWNED_VOICE_JOB_TTL_MS,
   VOICE_JOB_TTL_MS,
-} from './job-store';
+} from './job-store.js';
 
 /**
  * Clone history (#118) against a scripted DynamoDB client, so it runs on any

@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
-import { JobStore } from './job-store';
-import { stuckJob } from './job-health';
+import { JobStore } from './job-store.js';
+import { stuckJob } from './job-health.js';
 
 /**
  * Store behaviour the #132 sweep checks rely on. Called from the in-memory

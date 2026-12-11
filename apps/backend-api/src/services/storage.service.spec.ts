@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { StorageService } from './storage.service';
+import { StorageService } from './storage.service.js';
 
 // Mock AWS SDK
 vi.mock('@aws-sdk/client-s3', () => {

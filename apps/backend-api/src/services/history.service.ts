@@ -7,7 +7,7 @@ import {
   NotImplementedException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { EnhanceMode, isResultAudioExpired } from '../config/voice-constants';
+import { EnhanceMode, isResultAudioExpired } from '../config/voice-constants.js';
 import {
   InvalidCursorError,
   isTerminalStatus,
@@ -15,10 +15,10 @@ import {
   VoiceJob,
   VoiceJobBackend,
   VoiceJobStatus,
-} from '../jobs/job-store';
-import { DatabaseService } from './database.service';
-import { StorageService } from './storage.service';
-import { userFacingJobError } from '../jobs/job-health';
+} from '../jobs/job-store.js';
+import { DatabaseService } from './database.service.js';
+import { StorageService } from './storage.service.js';
+import { userFacingJobError } from '../jobs/job-health.js';
 
 /** One clone in a signed-in user's history (#118). */
 export interface HistoryEntry {

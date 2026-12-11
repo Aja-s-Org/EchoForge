@@ -4,18 +4,18 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { VoiceController } from './voice.controller';
-import { VoiceService } from '../services/voice.service';
-import { ErrorHandlerService } from '../services/error-handler.service';
-import { DatabaseService } from '../services/database.service';
-import { MetricsService } from '../services/metrics.service';
-import { StorageService } from '../services/storage.service';
-import { UploadAndCloneSchema } from './dto/voice-cloning.schemas';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { CreditsService } from '../credits/credits.service';
-import { AdminAccessService } from '../auth/admin-access.service';
-import { VOICE_CONSENT_VERSION } from '../config/voice-consent';
-import type { AuthenticatedRequest } from '../middleware/auth.middleware';
+import { VoiceController } from './voice.controller.js';
+import { VoiceService } from '../services/voice.service.js';
+import { ErrorHandlerService } from '../services/error-handler.service.js';
+import { DatabaseService } from '../services/database.service.js';
+import { MetricsService } from '../services/metrics.service.js';
+import { StorageService } from '../services/storage.service.js';
+import { UploadAndCloneSchema } from './dto/voice-cloning.schemas.js';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
+import { CreditsService } from '../credits/credits.service.js';
+import { AdminAccessService } from '../auth/admin-access.service.js';
+import { VOICE_CONSENT_VERSION } from '../config/voice-consent.js';
+import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 
 /** A request whose guards set `user` (web session) as given. */
 function requestFor(user: { webSessionId?: string }): AuthenticatedRequest {

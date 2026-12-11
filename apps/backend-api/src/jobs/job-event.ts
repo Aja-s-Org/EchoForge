@@ -62,7 +62,7 @@ export function loadJobEventSchema(): JsonSchema {
 
   const candidates = [resolve(process.cwd(), 'docs', 'job-event-schema.json')];
   for (let depth = 1; depth <= 6; depth += 1) {
-    candidates.push(resolve(__dirname, ...Array(depth).fill('..'), 'docs', 'job-event-schema.json'));
+    candidates.push(resolve(import.meta.dirname, ...Array(depth).fill('..'), 'docs', 'job-event-schema.json'));
   }
 
   const path = candidates.find((candidate) => existsSync(candidate));

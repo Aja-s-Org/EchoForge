@@ -8,16 +8,16 @@ import {
   UseGuards,
   UsePipes,
 } from '@nestjs/common';
-import { WebApiKeyGuard } from '../auth/web-api-key.guard';
-import { AuthenticatedRequest } from '../middleware/auth.middleware';
-import { ZodValidationPipe } from '../pipes/zod-validation.pipe';
-import { StorageService } from '../services/storage.service';
+import { WebApiKeyGuard } from '../auth/web-api-key.guard.js';
+import { AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { ZodValidationPipe } from '../pipes/zod-validation.pipe.js';
+import { StorageService } from '../services/storage.service.js';
 import {
   ProcessVoiceDto,
   ProcessVoiceSchema,
   RequestUploadDto,
   RequestUploadSchema,
-} from './dto/voice.schemas';
+} from './dto/voice.schemas.js';
 
 @Controller('voice')
 export class AppController {

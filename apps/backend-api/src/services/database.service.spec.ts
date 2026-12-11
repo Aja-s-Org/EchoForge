@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { DatabaseService } from './database.service';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
+import { DatabaseService } from './database.service.js';
 
 describe('DatabaseService', () => {
   let store: InMemoryJobStore;

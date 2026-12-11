@@ -7,21 +7,21 @@ import {
 import {
   AccountDeletionService,
   DELETION_MAX_ROUNDS,
-} from './account-deletion.service';
-import { AccountDataCleaner } from './account-data-cleaner';
-import { CreditAccount, userAccount } from '../credits/credit-policy';
-import { AccountSettingsService } from './account-settings.service';
-import { AccountClaims } from '../auth/cognito-token-verifier';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
+} from './account-deletion.service.js';
+import { AccountDataCleaner } from './account-data-cleaner.js';
+import { CreditAccount, userAccount } from '../credits/credit-policy.js';
+import { AccountSettingsService } from './account-settings.service.js';
+import { AccountClaims } from '../auth/cognito-token-verifier.js';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
 import {
   JobStore,
   NewVoiceJob,
   OwnerHistoryUnsupportedError,
   VoiceJob,
-} from '../jobs/job-store';
-import { DatabaseService } from '../services/database.service';
-import { HistoryService } from '../services/history.service';
-import { StorageService } from '../services/storage.service';
+} from '../jobs/job-store.js';
+import { DatabaseService } from '../services/database.service.js';
+import { HistoryService } from '../services/history.service.js';
+import { StorageService } from '../services/storage.service.js';
 
 const ADA: AccountClaims = {
   sub: 'sub-ada',

@@ -8,7 +8,7 @@ import {
   createMailer,
   isAmbiguousSendError,
   isTransientAwsError,
-} from './mailer';
+} from './mailer.js';
 
 const message = {
   to: 'owner@example.test',

@@ -1,16 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { JobEventsService } from '../jobs/job-events.service';
-import { JobStore, NewVoiceJob } from '../jobs/job-store';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
+import { JobEventsService } from '../jobs/job-events.service.js';
+import { JobStore, NewVoiceJob } from '../jobs/job-store.js';
 import {
   CloneNotifier,
   InlineCloneFinishedHook,
   StreamCloneFinishedHook,
   notifySkipReason,
-} from './clone-notifier';
-import { MailMessage, MailSendError, Mailer } from './mailer';
-import { VoiceNotifyConfig } from './notify.config';
-import { NotifyRecipient, NotifyRecipientLookup } from './notify-recipients';
+} from './clone-notifier.js';
+import { MailMessage, MailSendError, Mailer } from './mailer.js';
+import { VoiceNotifyConfig } from './notify.config.js';
+import { NotifyRecipient, NotifyRecipientLookup } from './notify-recipients.js';
 
 const SITE = 'https://echoforge.example';
 const OWNER = 'sub-owner';

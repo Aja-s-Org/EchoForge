@@ -7,8 +7,8 @@ import {
   PACING,
   isAllowedAudioContentType,
   isCloneLanguage,
-} from '../../config/voice-constants';
-import { UPLOAD_KEY_PATTERN } from './voice.schemas';
+} from '../../config/voice-constants.js';
+import { UPLOAD_KEY_PATTERN } from './voice.schemas.js';
 
 /** Formats a slider bound the way the API docs write it: 2.0, 0.25, 0. */
 function bound(value: number): string {

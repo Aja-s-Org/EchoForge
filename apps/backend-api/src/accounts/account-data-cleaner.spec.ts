@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { AccountDataCleaner } from './account-data-cleaner';
-import { DatabaseService } from '../services/database.service';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { usageDay } from '../jobs/job-store';
+import { AccountDataCleaner } from './account-data-cleaner.js';
+import { DatabaseService } from '../services/database.service.js';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
+import { usageDay } from '../jobs/job-store.js';
 
 const ADA = '11111111-1111-4111-8111-111111111111';
 const BOB = '22222222-2222-4222-8222-222222222222';

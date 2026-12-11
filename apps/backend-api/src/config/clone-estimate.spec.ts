@@ -10,7 +10,7 @@ import {
   maxCloneChars,
   routeClone,
   splitPartCount,
-} from './clone-estimate';
+} from './clone-estimate.js';
 
 const model = { startupSeconds: 100, secondsPerChar: 2, deadlineSeconds: 10_000 };
 

@@ -1,4 +1,4 @@
-import type { JobStore, VoiceJob } from './job-store';
+import type { JobStore, VoiceJob } from './job-store.js';
 
 /**
  * `metadata.gpuFallback` for a GPU job that has no CPU fallback (#186): an

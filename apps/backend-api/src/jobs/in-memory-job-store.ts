@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
-import { JobEvent } from './job-event';
-import { activeSweepLimit, activeSweepLimitWarning } from './job-health';
+import { JobEvent } from './job-event.js';
+import { activeSweepLimit, activeSweepLimitWarning } from './job-health.js';
 import {
   VoiceJob,
   JobSlot,
@@ -53,7 +53,7 @@ import {
   MAX_GRANTS_PER_BALANCE,
   creditUsageOf,
   usageDay,
-} from './job-store';
+} from './job-store.js';
 
 interface MemoryBalance {
   used: number;

@@ -9,7 +9,7 @@ import {
   VOICE_CONSENT_VERSION,
   voiceConsentIpSalt,
   voiceConsentProblem,
-} from './voice-consent';
+} from './voice-consent.js';
 
 describe('voice consent (#119)', () => {
   it('has a versioned wording', () => {

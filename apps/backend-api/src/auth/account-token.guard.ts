@@ -5,11 +5,11 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { AuthenticatedRequest, headerString } from '../middleware/auth.middleware';
+import { AuthenticatedRequest, headerString } from '../middleware/auth.middleware.js';
 import {
   ACCOUNT_TOKEN_VERIFIER,
   AccountTokenVerifier,
-} from './cognito-token-verifier';
+} from './cognito-token-verifier.js';
 
 /**
  * Carries the logged-in account's Cognito ID token on the clone route (#118).

@@ -5,7 +5,7 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { Response } from 'express';
-import { RateLimitException } from './rate-limit.exception';
+import { RateLimitException } from './rate-limit.exception.js';
 
 @Catch(RateLimitException)
 export class RateLimitHeadersFilter implements ExceptionFilter {

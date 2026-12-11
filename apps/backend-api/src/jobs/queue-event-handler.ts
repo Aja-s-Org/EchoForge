@@ -1,8 +1,8 @@
 import { Logger } from '@nestjs/common';
-import { jobEventValidationErrors, JobEvent, validateJobEvent } from './job-event';
-import { DispatchResult } from './job-dispatcher.service';
-import { EventApplication } from './job-store';
-import { SweepSummary } from './job-sweep.service';
+import { jobEventValidationErrors, JobEvent, validateJobEvent } from './job-event.js';
+import { DispatchResult } from './job-dispatcher.service.js';
+import { EventApplication } from './job-store.js';
+import { SweepSummary } from './job-sweep.service.js';
 
 /**
  * AWS entry points for the job pipeline (#75). On AWS the API runs on Lambda

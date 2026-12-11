@@ -16,19 +16,19 @@ import {
   Req,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { WebApiKeyGuard } from '../auth/web-api-key.guard';
-import { AccountTokenGuard } from '../auth/account-token.guard';
-import { AdminAccessService } from '../auth/admin-access.service';
-import { ErrorHandlerService } from '../services/error-handler.service';
-import { StorageService } from '../services/storage.service';
-import { AuthenticatedRequest } from '../middleware/auth.middleware';
-import { clientIpFromRequest } from '../config/trust-proxy.config';
+import { WebApiKeyGuard } from '../auth/web-api-key.guard.js';
+import { AccountTokenGuard } from '../auth/account-token.guard.js';
+import { AdminAccessService } from '../auth/admin-access.service.js';
+import { ErrorHandlerService } from '../services/error-handler.service.js';
+import { StorageService } from '../services/storage.service.js';
+import { AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { clientIpFromRequest } from '../config/trust-proxy.config.js';
 import {
   buildVoiceConsentRecord,
   VOICE_CONSENT_VERSION,
   VoiceConsentRecord,
   voiceConsentProblem,
-} from '../config/voice-consent';
+} from '../config/voice-consent.js';
 
 interface MulterFile {
   fieldname: string;
@@ -40,11 +40,11 @@ interface MulterFile {
   filename?: string;
   path?: string;
 }
-import { ZodValidationPipe } from '../pipes/zod-validation.pipe';
+import { ZodValidationPipe } from '../pipes/zod-validation.pipe.js';
 import {
   ALLOWED_AUDIO_CONTENT_TYPES,
   CLONE_WITH_UPLOAD_MAX_BYTES,
-} from '../config/voice-constants';
+} from '../config/voice-constants.js';
 import {
   VoiceService,
   CloneVoiceRequest,
@@ -52,9 +52,9 @@ import {
   JobStatusResponse,
   ResultDownload,
   ResultPlaybackLink,
-} from '../services/voice.service';
-import { CreditsService } from '../credits/credits.service';
-import { CreditSummary } from '../credits/credit-policy';
+} from '../services/voice.service.js';
+import { CreditsService } from '../credits/credits.service.js';
+import { CreditSummary } from '../credits/credit-policy.js';
 import {
   CloneVoiceSchema,
   CloneVoiceDto,
@@ -64,7 +64,7 @@ import {
   DownloadResultDto,
   UploadAndCloneSchema,
   UploadAndCloneDto,
-} from './dto/voice-cloning.schemas';
+} from './dto/voice-cloning.schemas.js';
 @Controller('voice')
 export class VoiceController {
   constructor(

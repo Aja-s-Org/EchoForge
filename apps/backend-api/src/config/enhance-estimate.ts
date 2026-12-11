@@ -15,9 +15,9 @@
  * take too long, the recording is over the CPU limit (#204), or a GPU task is
  * already warm; see `routeEnhancement`.
  */
-import { CLONE_DEADLINE_SAFETY } from './clone-estimate';
-import { nonNegative, positive } from './env-number';
-import type { EnhanceMode } from './voice-constants';
+import { CLONE_DEADLINE_SAFETY } from './clone-estimate.js';
+import { nonNegative, positive } from './env-number.js';
+import type { EnhanceMode } from './voice-constants.js';
 
 /**
  * Fixed per-job time: task start (44-58 s measured), model copy and load

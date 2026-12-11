@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
-import { JobCleanupResult, JobCleanupOptions } from './job-failure-cleanup';
-import { VoiceJob } from './job-store';
+import { JobCleanupResult, JobCleanupOptions } from './job-failure-cleanup.js';
+import { VoiceJob } from './job-store.js';
 
 /**
  * Event-driven work when a job finishes on AWS (#132, #120). A DynamoDB

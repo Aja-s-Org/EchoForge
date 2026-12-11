@@ -1,13 +1,13 @@
 import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
-import { JobEventsService } from '../jobs/job-events.service';
+import { JobEventsService } from '../jobs/job-events.service.js';
 import {
   JobFailureCleanupMode,
   JOB_FAILURE_CLEANUP_MODE,
   jobFailureCleanupMode,
-} from '../jobs/job-failure-cleanup';
-import { JobStore, VoiceJob } from '../jobs/job-store';
-import { JOB_STORE } from '../jobs/job-store.factory';
-import { buildCloneEmail } from './clone-email';
+} from '../jobs/job-failure-cleanup.js';
+import { JobStore, VoiceJob } from '../jobs/job-store.js';
+import { JOB_STORE } from '../jobs/job-store.factory.js';
+import { buildCloneEmail } from './clone-email.js';
 import {
   MailSendError,
   Mailer,
@@ -15,13 +15,13 @@ import {
   createMailer,
   errorName,
   isTransientAwsError,
-} from './mailer';
-import { VoiceNotifyConfig, getVoiceNotifyConfig } from './notify.config';
+} from './mailer.js';
+import { VoiceNotifyConfig, getVoiceNotifyConfig } from './notify.config.js';
 import {
   CognitoNotifyRecipients,
   NOTIFY_RECIPIENTS,
   NotifyRecipientLookup,
-} from './notify-recipients';
+} from './notify-recipients.js';
 
 export const VOICE_NOTIFY_CONFIG = Symbol('VOICE_NOTIFY_CONFIG');
 

@@ -1,15 +1,15 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
-import type { AccountClaims } from '../auth/cognito-token-verifier';
+import type { AccountClaims } from '../auth/cognito-token-verifier.js';
 import {
   getAccountEmailChangesPerHour,
   getAccountPasswordFailuresPerHour,
-} from '../config/accounts.config';
-import { DatabaseService } from '../services/database.service';
+} from '../config/accounts.config.js';
+import { DatabaseService } from '../services/database.service.js';
 import {
   AccountSettingsService,
   SETTINGS_ERROR_CODES,
   SettingsRateLimitException,
-} from './account-settings.service';
+} from './account-settings.service.js';
 
 const HOUR_SECONDS = 60 * 60;
 

@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { InMemoryJobStore } from './in-memory-job-store';
-import { sweepStoreContract } from './sweep-store-contract';
-import { notificationStoreContract } from './notification-store-contract';
+import { InMemoryJobStore } from './in-memory-job-store.js';
+import { sweepStoreContract } from './sweep-store-contract.js';
+import { notificationStoreContract } from './notification-store-contract.js';
 import {
   InvalidCursorError,
   OWNED_VOICE_JOB_TTL_MS,
   VOICE_JOB_TTL_MS,
-} from './job-store';
+} from './job-store.js';
 
 const newJob = {
   voiceSampleFile: 'uploads/1234567890-audio.wav',

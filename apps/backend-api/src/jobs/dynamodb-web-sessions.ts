@@ -5,7 +5,7 @@ import {
   TransactWriteCommand,
   UpdateCommand,
 } from '@aws-sdk/lib-dynamodb';
-import { getCreditBalances, isOwnerDisabled } from './dynamodb-credit-balances';
+import { getCreditBalances, isOwnerDisabled } from './dynamodb-credit-balances.js';
 import {
   creditAdd,
   creditId,
@@ -16,7 +16,7 @@ import {
   holdPut,
   HoldRecord,
   holdRepoint,
-} from './dynamodb-credit-settlement';
+} from './dynamodb-credit-settlement.js';
 import {
   AttributeMap,
   jobCondition,
@@ -28,15 +28,15 @@ import {
   stringValue,
   toEpochSeconds,
   TransactItem,
-} from './dynamodb-job-codec';
+} from './dynamodb-job-codec.js';
 import {
   DynamoJobDb,
   isConflict,
   MAX_RETRIES,
   queryAll,
   waitBeforeRetry,
-} from './dynamodb-job-db';
-import { getJobRecord, queryWebSessionJobs } from './dynamodb-job-reads';
+} from './dynamodb-job-db.js';
+import { getJobRecord, queryWebSessionJobs } from './dynamodb-job-reads.js';
 import {
   getIpLimit,
   getJobLimit,
@@ -44,7 +44,7 @@ import {
   jobLimitUpdate,
   LIMIT_PREFIX,
   removeIpLimit,
-} from './dynamodb-web-limits';
+} from './dynamodb-web-limits.js';
 import {
   AccountAllowanceInput,
   AccountAllowanceResult,
@@ -62,7 +62,7 @@ import {
   RefreshWebSessionInput,
   VoiceJob,
   WebSessionRecord,
-} from './job-store';
+} from './job-store.js';
 
 /**
  * Web sessions in the DynamoDB job store: session records, account

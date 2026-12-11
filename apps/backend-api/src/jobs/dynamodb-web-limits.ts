@@ -5,8 +5,8 @@ import {
   numberMap,
   numberValue,
   toEpochSeconds,
-} from './dynamodb-job-codec';
-import { DynamoJobDb } from './dynamodb-job-db';
+} from './dynamodb-job-codec.js';
+import { DynamoJobDb } from './dynamodb-job-db.js';
 
 /**
  * Per-tab job limits and per-IP session limits of the DynamoDB job store.

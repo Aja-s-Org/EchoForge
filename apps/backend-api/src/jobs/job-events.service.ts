@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { JobEvent } from './job-event';
-import { EventApplication, JobStore, VoiceJob } from './job-store';
-import { JOB_STORE } from './job-store.factory';
+import { JobEvent } from './job-event.js';
+import { EventApplication, JobStore, VoiceJob } from './job-store.js';
+import { JOB_STORE } from './job-store.factory.js';
 
 export interface JobEventHandler {
   handle(event: JobEvent): Promise<EventApplication>;

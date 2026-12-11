@@ -15,8 +15,8 @@ import {
   partHeartbeatTimeout,
   stuckJob,
   userFacingJobError,
-} from './job-health';
-import { VoiceJob, eventTransition, makeVoiceJob } from './job-store';
+} from './job-health.js';
+import { VoiceJob, eventTransition, makeVoiceJob } from './job-store.js';
 
 const NOW = new Date('2026-12-06T12:00:00.000Z');
 const ago = (seconds: number) => new Date(NOW.getTime() - seconds * 1000);

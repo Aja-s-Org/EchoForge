@@ -8,25 +8,25 @@ import {
   Req,
   UsePipes,
 } from '@nestjs/common';
-import { WebSessionService } from '../auth/web-session.service';
-import { ACCOUNT_TOKEN_HEADER } from '../auth/account-token.guard';
+import { WebSessionService } from '../auth/web-session.service.js';
+import { ACCOUNT_TOKEN_HEADER } from '../auth/account-token.guard.js';
 import {
   ACCOUNT_TOKEN_VERIFIER,
   AccountTokenVerifier,
-} from '../auth/cognito-token-verifier';
-import { AdminAccessService } from '../auth/admin-access.service';
-import { headerString } from '../middleware/auth.middleware';
+} from '../auth/cognito-token-verifier.js';
+import { AdminAccessService } from '../auth/admin-access.service.js';
+import { headerString } from '../middleware/auth.middleware.js';
 import {
   clientIpFromRequest,
   ClientRequestLike,
-} from '../config/trust-proxy.config';
-import { ZodValidationPipe } from '../pipes/zod-validation.pipe';
+} from '../config/trust-proxy.config.js';
+import { ZodValidationPipe } from '../pipes/zod-validation.pipe.js';
 import {
   RefreshWebSessionDto,
   RefreshWebSessionSchema,
   WebSessionDto,
   WebSessionSchema,
-} from './dto/web-session.schemas';
+} from './dto/web-session.schemas.js';
 
 type ClientRequest = ClientRequestLike;
 

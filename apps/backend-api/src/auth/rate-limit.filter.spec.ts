@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ArgumentsHost } from '@nestjs/common';
-import { RateLimitException } from './rate-limit.exception';
-import { RateLimitHeadersFilter } from './rate-limit.filter';
+import { RateLimitException } from './rate-limit.exception.js';
+import { RateLimitHeadersFilter } from './rate-limit.filter.js';
 
 describe('RateLimitHeadersFilter', () => {
   it('sets Retry-After and returns a 429 body', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HttpStatus, NotImplementedException } from '@nestjs/common';
-import { CreditsUnsupportedError } from '../jobs/job-store';
+import { CreditsUnsupportedError } from '../jobs/job-store.js';
 import {
   creditPlanFor,
   creditsEnabled,
@@ -9,7 +9,7 @@ import {
   summarizeCredits,
   translateCreditsError,
   userAccount,
-} from './credit-policy';
+} from './credit-policy.js';
 
 const NOW = new Date('2026-12-06T13:00:00.000Z');
 const SID = 'a'.repeat(32);

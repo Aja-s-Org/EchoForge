@@ -12,9 +12,9 @@ import { createPublicKey, generateKeyPairSync, KeyObject, sign } from 'crypto';
 import {
   AccountAccessGuard,
   AccountAccessRequest,
-} from './account-access.guard';
-import { CognitoAccessTokenVerifier } from './cognito-access-token-verifier';
-import { CognitoConfig } from '../config/accounts.config';
+} from './account-access.guard.js';
+import { CognitoAccessTokenVerifier } from './cognito-access-token-verifier.js';
+import { CognitoConfig } from '../config/accounts.config.js';
 
 const POOL: CognitoConfig = {
   region: 'us-west-2',

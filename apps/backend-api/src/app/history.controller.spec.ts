@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { UnauthorizedException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
-import { HistoryController } from './history.controller';
-import { HistoryService } from '../services/history.service';
-import { CreditsService } from '../credits/credits.service';
-import { AccountGuard } from '../auth/account.guard';
-import { ClaimSessionSchema, HistoryQuerySchema } from './dto/history.schemas';
-import { AuthenticatedRequest } from '../middleware/auth.middleware';
+import { HistoryController } from './history.controller.js';
+import { HistoryService } from '../services/history.service.js';
+import { CreditsService } from '../credits/credits.service.js';
+import { AccountGuard } from '../auth/account.guard.js';
+import { ClaimSessionSchema, HistoryQuerySchema } from './dto/history.schemas.js';
+import { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 
 function controller() {
   const history = {

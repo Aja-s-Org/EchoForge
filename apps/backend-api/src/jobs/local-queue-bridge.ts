@@ -1,6 +1,6 @@
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
-import { CLONE_JOB_QUEUE, CloneJobQueue, SubscribableCloneJobQueue } from './job-queue';
-import { JobDispatcherService } from './job-dispatcher.service';
+import { CLONE_JOB_QUEUE, CloneJobQueue, SubscribableCloneJobQueue } from './job-queue.js';
+import { JobDispatcherService } from './job-dispatcher.service.js';
 
 /**
  * Local-only bridge from the in-memory queue to the same dispatcher used by

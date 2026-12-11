@@ -7,7 +7,7 @@ import {
   TransactWriteCommand,
   UpdateCommand,
 } from '@aws-sdk/lib-dynamodb';
-import { DynamoDBJobStore } from './dynamodb-job-store';
+import { DynamoDBJobStore } from './dynamodb-job-store.js';
 
 /**
  * Claiming a web session (#115) when handing its clones to the account fails

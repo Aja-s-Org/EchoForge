@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { EcsJobLauncher } from './ecs-job-launcher';
-import { InMemoryJobStore } from './in-memory-job-store';
+import { EcsJobLauncher } from './ecs-job-launcher.js';
+import { InMemoryJobStore } from './in-memory-job-store.js';
 import {
   DescribeContainerInstancesCommand,
   DescribeTasksCommand,

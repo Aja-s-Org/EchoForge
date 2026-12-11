@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { InMemoryJobStore } from './in-memory-job-store';
-import { VoiceJob } from './job-store';
+import { InMemoryJobStore } from './in-memory-job-store.js';
+import { VoiceJob } from './job-store.js';
 
 type JsonSchema = {
   type?: string;
@@ -22,7 +22,7 @@ type JsonSchema = {
 };
 
 const schema = JSON.parse(
-  readFileSync(resolve(__dirname, '../../../../docs/job-schema.json'), 'utf8')
+  readFileSync(resolve(import.meta.dirname, '../../../../docs/job-schema.json'), 'utf8')
 ) as JsonSchema;
 
 /**

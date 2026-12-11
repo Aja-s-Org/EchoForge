@@ -9,22 +9,22 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { WebApiKeyGuard } from '../auth/web-api-key.guard';
-import { AccountTokenGuard } from '../auth/account-token.guard';
-import { AdminAccessService } from '../auth/admin-access.service';
-import { AuthenticatedRequest } from '../middleware/auth.middleware';
-import { clientIpFromRequest } from '../config/trust-proxy.config';
-import { EnhanceEstimate, estimateEnhancement } from '../config/enhance-estimate';
-import { ErrorHandlerService } from '../services/error-handler.service';
-import { EnhanceVoiceResponse, VoiceService } from '../services/voice.service';
-import { ZodValidationPipe } from '../pipes/zod-validation.pipe';
-import { EnhanceSampleRate } from '../config/voice-constants';
+import { WebApiKeyGuard } from '../auth/web-api-key.guard.js';
+import { AccountTokenGuard } from '../auth/account-token.guard.js';
+import { AdminAccessService } from '../auth/admin-access.service.js';
+import { AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { clientIpFromRequest } from '../config/trust-proxy.config.js';
+import { EnhanceEstimate, estimateEnhancement } from '../config/enhance-estimate.js';
+import { ErrorHandlerService } from '../services/error-handler.service.js';
+import { EnhanceVoiceResponse, VoiceService } from '../services/voice.service.js';
+import { ZodValidationPipe } from '../pipes/zod-validation.pipe.js';
+import { EnhanceSampleRate } from '../config/voice-constants.js';
 import {
   EnhanceEstimateDto,
   EnhanceEstimateSchema,
   EnhanceVoiceDto,
   EnhanceVoiceSchema,
-} from './dto/voice-enhance.schemas';
+} from './dto/voice-enhance.schemas.js';
 
 /**
  * Standalone voice enhancement (#162). The recording is uploaded with

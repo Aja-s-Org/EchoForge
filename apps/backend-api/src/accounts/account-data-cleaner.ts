@@ -1,7 +1,7 @@
 import { ConflictException, Injectable } from '@nestjs/common';
-import { userAccount } from '../credits/credit-policy';
-import { DatabaseService } from '../services/database.service';
-import { DAILY_USAGE_TTL_DAYS, usageDay } from '../jobs/job-store';
+import { userAccount } from '../credits/credit-policy.js';
+import { DatabaseService } from '../services/database.service.js';
+import { DAILY_USAGE_TTL_DAYS, usageDay } from '../jobs/job-store.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

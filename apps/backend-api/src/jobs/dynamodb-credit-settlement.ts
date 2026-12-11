@@ -7,14 +7,14 @@ import {
   stringValue,
   toEpochSeconds,
   TransactItem,
-} from './dynamodb-job-codec';
+} from './dynamodb-job-codec.js';
 import {
   DynamoJobDb,
   isConflict,
   MAX_RETRIES,
   queryAll,
-} from './dynamodb-job-db';
-import { getJobRecord } from './dynamodb-job-reads';
+} from './dynamodb-job-db.js';
+import { getJobRecord } from './dynamodb-job-reads.js';
 import {
   CreditAccount,
   creditChargeFor,
@@ -25,7 +25,7 @@ import {
   usageBucketOf,
   usageDay,
   VoiceJob,
-} from './job-store';
+} from './job-store.js';
 
 /**
  * Credit holds and their settlement in the DynamoDB job store (#115), with

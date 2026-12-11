@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import {
   ALLOWED_AUDIO_CONTENT_TYPES,
   getVoiceSampleMaxBytes,
-} from './voice-constants';
+} from './voice-constants.js';
 
 export interface VoiceCloningConfig {
   // Core engine configuration

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DynamoDbStreamRecord, terminalTransitionFrom } from './job-terminal-stream';
+import { DynamoDbStreamRecord, terminalTransitionFrom } from './job-terminal-stream.js';
 
 /**
  * Keeps the jobs table stream filters in infrastructure/aws/lambda.tf (the
@@ -11,7 +11,7 @@ import { DynamoDbStreamRecord, terminalTransitionFrom } from './job-terminal-str
  * with the subset of Lambda event filtering they use.
  */
 
-const LAMBDA_TF = resolve(__dirname, '../../../../infrastructure/aws/lambda.tf');
+const LAMBDA_TF = resolve(import.meta.dirname, '../../../../infrastructure/aws/lambda.tf');
 
 type Pattern = Record<string, unknown>;
 

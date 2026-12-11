@@ -5,16 +5,16 @@ import {
   HttpException,
   NotFoundException,
 } from '@nestjs/common';
-import { creditDay } from '../credits/credit-math';
-import { OWNED_VOICE_JOB_TTL_MS, VOICE_JOB_TTL_MS } from '../jobs/job-store';
-import { VoiceService } from './voice.service';
-import { StorageService } from './storage.service';
-import { DatabaseService } from './database.service';
-import { MetricsService } from './metrics.service';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { InMemoryCloneJobQueue } from '../jobs/job-queue';
-import { JobQueueService } from '../jobs/job-queue.service';
-import { RateLimitException } from '../auth/rate-limit.exception';
+import { creditDay } from '../credits/credit-math.js';
+import { OWNED_VOICE_JOB_TTL_MS, VOICE_JOB_TTL_MS } from '../jobs/job-store.js';
+import { VoiceService } from './voice.service.js';
+import { StorageService } from './storage.service.js';
+import { DatabaseService } from './database.service.js';
+import { MetricsService } from './metrics.service.js';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
+import { InMemoryCloneJobQueue } from '../jobs/job-queue.js';
+import { JobQueueService } from '../jobs/job-queue.service.js';
+import { RateLimitException } from '../auth/rate-limit.exception.js';
 
 const SID_A = 'a'.repeat(32);
 const SID_B = 'b'.repeat(32);

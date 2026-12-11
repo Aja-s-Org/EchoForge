@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DatabaseService } from './database.service';
-import { isRunningStatus } from '../jobs/job-store';
+import { DatabaseService } from './database.service.js';
+import { isRunningStatus } from '../jobs/job-store.js';
 
 export interface VoiceCloningMetrics {
   // Job statistics

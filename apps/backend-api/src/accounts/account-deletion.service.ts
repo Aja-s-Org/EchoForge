@@ -4,17 +4,17 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import type { AccountClaims } from '../auth/cognito-token-verifier';
+import type { AccountClaims } from '../auth/cognito-token-verifier.js';
 import {
   isTerminalStatus,
   OWNER_JOBS_MAX_LIMIT,
   OwnerHistoryUnsupportedError,
   VoiceJob,
-} from '../jobs/job-store';
-import { DatabaseService } from '../services/database.service';
-import { HistoryService } from '../services/history.service';
-import { AccountDataCleaner } from './account-data-cleaner';
-import { AccountSettingsService } from './account-settings.service';
+} from '../jobs/job-store.js';
+import { DatabaseService } from '../services/database.service.js';
+import { HistoryService } from '../services/history.service.js';
+import { AccountDataCleaner } from './account-data-cleaner.js';
+import { AccountSettingsService } from './account-settings.service.js';
 
 /**
  * How many times deletion lists the owned jobs again after deleting them,

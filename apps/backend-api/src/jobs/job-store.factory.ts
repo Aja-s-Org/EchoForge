@@ -1,6 +1,6 @@
-import { InMemoryJobStore } from './in-memory-job-store';
-import { DynamoDBJobStore } from './dynamodb-job-store';
-import { JobStore } from './job-store';
+import { InMemoryJobStore } from './in-memory-job-store.js';
+import { DynamoDBJobStore } from './dynamodb-job-store.js';
+import { JobStore } from './job-store.js';
 
 export const JOB_STORE = 'JOB_STORE';
 

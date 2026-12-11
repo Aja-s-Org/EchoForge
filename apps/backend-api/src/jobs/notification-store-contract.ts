@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { JobStore } from './job-store';
+import { JobStore } from './job-store.js';
 
 /**
  * The "clone finished" email claim (#120). Called from the in-memory suite

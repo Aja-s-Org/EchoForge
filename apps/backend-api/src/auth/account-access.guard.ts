@@ -8,11 +8,11 @@ import {
 import {
   AuthenticatedRequest,
   headerString,
-} from '../middleware/auth.middleware';
+} from '../middleware/auth.middleware.js';
 import {
   ACCOUNT_ACCESS_TOKEN_VERIFIER,
   AccountAccessTokenVerifier,
-} from './cognito-access-token-verifier';
+} from './cognito-access-token-verifier.js';
 
 /**
  * The account's Cognito access token on the settings routes (#116), as the

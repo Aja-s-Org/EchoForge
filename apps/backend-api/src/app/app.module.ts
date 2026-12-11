@@ -1,63 +1,63 @@
 import { Module, MiddlewareConsumer, RequestMethod } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
-import { AppController } from './app.controller';
-import { VoiceController } from './voice.controller';
-import { EnhanceController } from './enhance.controller';
-import { VoiceAdminController } from './voice-admin.controller';
-import { AdminController } from './admin.controller';
-import { AdminService } from '../admin/admin.service';
-import { AdminUsersService } from '../admin/admin-users.service';
-import { ADMIN_ROUTES_PATH, AdminAuthMiddleware } from '../middleware/admin-auth.middleware';
-import { AdminAccessService } from '../auth/admin-access.service';
-import { StorageService } from '../services/storage.service';
-import { VoiceService } from '../services/voice.service';
-import { DatabaseService } from '../services/database.service';
-import { MetricsService } from '../services/metrics.service';
-import { ErrorHandlerService } from '../services/error-handler.service';
-import { VoiceInferenceService } from '../services/voice-inference.service';
-import { AuthMiddleware } from '../middleware/auth.middleware';
-import { CloudFrontOriginMiddleware } from '../middleware/cloudfront-origin.middleware';
-import { WebSessionService } from '../auth/web-session.service';
-import { WebApiKeyGuard } from '../auth/web-api-key.guard';
-import { RateLimitHeadersFilter } from '../auth/rate-limit.filter';
-import { WebSessionController } from './web-session.controller';
-import { AccountController } from './account.controller';
-import { AccountsService } from '../accounts/accounts.service';
-import { AccountGuard } from '../auth/account.guard';
-import { AccountTokenGuard } from '../auth/account-token.guard';
-import { HistoryController } from './history.controller';
-import { HistoryService } from '../services/history.service';
-import { CreditsService } from '../credits/credits.service';
-import { SettingsController } from './settings.controller';
-import { AccountSettingsService } from '../accounts/account-settings.service';
-import { AccountDeletionService } from '../accounts/account-deletion.service';
-import { AccountDataCleaner } from '../accounts/account-data-cleaner';
-import { AccountSecurityService } from '../accounts/account-security.service';
-import { AccountAccessGuard } from '../auth/account-access.guard';
+import { AppController } from './app.controller.js';
+import { VoiceController } from './voice.controller.js';
+import { EnhanceController } from './enhance.controller.js';
+import { VoiceAdminController } from './voice-admin.controller.js';
+import { AdminController } from './admin.controller.js';
+import { AdminService } from '../admin/admin.service.js';
+import { AdminUsersService } from '../admin/admin-users.service.js';
+import { ADMIN_ROUTES_PATH, AdminAuthMiddleware } from '../middleware/admin-auth.middleware.js';
+import { AdminAccessService } from '../auth/admin-access.service.js';
+import { StorageService } from '../services/storage.service.js';
+import { VoiceService } from '../services/voice.service.js';
+import { DatabaseService } from '../services/database.service.js';
+import { MetricsService } from '../services/metrics.service.js';
+import { ErrorHandlerService } from '../services/error-handler.service.js';
+import { VoiceInferenceService } from '../services/voice-inference.service.js';
+import { AuthMiddleware } from '../middleware/auth.middleware.js';
+import { CloudFrontOriginMiddleware } from '../middleware/cloudfront-origin.middleware.js';
+import { WebSessionService } from '../auth/web-session.service.js';
+import { WebApiKeyGuard } from '../auth/web-api-key.guard.js';
+import { RateLimitHeadersFilter } from '../auth/rate-limit.filter.js';
+import { WebSessionController } from './web-session.controller.js';
+import { AccountController } from './account.controller.js';
+import { AccountsService } from '../accounts/accounts.service.js';
+import { AccountGuard } from '../auth/account.guard.js';
+import { AccountTokenGuard } from '../auth/account-token.guard.js';
+import { HistoryController } from './history.controller.js';
+import { HistoryService } from '../services/history.service.js';
+import { CreditsService } from '../credits/credits.service.js';
+import { SettingsController } from './settings.controller.js';
+import { AccountSettingsService } from '../accounts/account-settings.service.js';
+import { AccountDeletionService } from '../accounts/account-deletion.service.js';
+import { AccountDataCleaner } from '../accounts/account-data-cleaner.js';
+import { AccountSecurityService } from '../accounts/account-security.service.js';
+import { AccountAccessGuard } from '../auth/account-access.guard.js';
 import {
   ACCOUNT_ACCESS_TOKEN_VERIFIER,
   CognitoAccessTokenVerifier,
-} from '../auth/cognito-access-token-verifier';
+} from '../auth/cognito-access-token-verifier.js';
 import {
   ACCOUNT_TOKEN_VERIFIER,
   CognitoIdTokenVerifier,
-} from '../auth/cognito-token-verifier';
-import { TurnstileService } from '../auth/turnstile.service';
-import { createJobStore, JOB_STORE } from '../jobs/job-store.factory';
+} from '../auth/cognito-token-verifier.js';
+import { TurnstileService } from '../auth/turnstile.service.js';
+import { createJobStore, JOB_STORE } from '../jobs/job-store.factory.js';
 import {
   CLONE_JOB_QUEUE,
   InMemoryCloneJobQueue,
-} from '../jobs/job-queue';
-import { SqsCloneJobQueue } from '../jobs/sqs-clone-job-queue';
-import { JobQueueService } from '../jobs/job-queue.service';
-import { JobEventsService, JOB_EVENT_HANDLER } from '../jobs/job-events.service';
-import { JobDispatcherService } from '../jobs/job-dispatcher.service';
-import { JobSweepService } from '../jobs/job-sweep.service';
-import { JobFailureCleanup } from '../jobs/job-failure-cleanup';
-import { CloneNotifier } from '../notifications/clone-notifier';
-import { LocalQueueBridge } from '../jobs/local-queue-bridge';
-import { createVoiceJobLauncher } from '../jobs/job-launcher.factory';
-import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher';
+} from '../jobs/job-queue.js';
+import { SqsCloneJobQueue } from '../jobs/sqs-clone-job-queue.js';
+import { JobQueueService } from '../jobs/job-queue.service.js';
+import { JobEventsService, JOB_EVENT_HANDLER } from '../jobs/job-events.service.js';
+import { JobDispatcherService } from '../jobs/job-dispatcher.service.js';
+import { JobSweepService } from '../jobs/job-sweep.service.js';
+import { JobFailureCleanup } from '../jobs/job-failure-cleanup.js';
+import { CloneNotifier } from '../notifications/clone-notifier.js';
+import { LocalQueueBridge } from '../jobs/local-queue-bridge.js';
+import { createVoiceJobLauncher } from '../jobs/job-launcher.factory.js';
+import { VOICE_JOB_LAUNCHER } from '../jobs/job-launcher.js';
 
 @Module({
   imports: [],

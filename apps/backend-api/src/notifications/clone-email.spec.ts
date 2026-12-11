@@ -5,7 +5,7 @@ import {
   formatUtc,
   historyLink,
   settingsLink,
-} from './clone-email';
+} from './clone-email.js';
 
 const ID = '0123456789abcdef0123456789abcdef';
 const SITE = 'https://app.example.com';

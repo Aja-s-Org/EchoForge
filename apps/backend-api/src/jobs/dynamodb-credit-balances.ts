@@ -11,14 +11,14 @@ import {
   USAGE_USER_PREFIX,
   usageBucketId,
   usageTotalsId,
-} from './dynamodb-credit-settlement';
+} from './dynamodb-credit-settlement.js';
 import {
   AttributeMap,
   numberValue,
   stringValue,
   toEpochSeconds,
-} from './dynamodb-job-codec';
-import { batchGet, DynamoJobDb } from './dynamodb-job-db';
+} from './dynamodb-job-codec.js';
+import { batchGet, DynamoJobDb } from './dynamodb-job-db.js';
 import {
   CreditBalance,
   CreditGrant,
@@ -28,7 +28,7 @@ import {
   GrantLimitError,
   MAX_GRANTS_PER_BALANCE,
   usageBucketOf,
-} from './job-store';
+} from './job-store.js';
 
 /**
  * Credit-balance items of the DynamoDB job store: balances and grants, daily

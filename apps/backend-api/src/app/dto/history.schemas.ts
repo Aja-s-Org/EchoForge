@@ -2,7 +2,7 @@ import { z } from 'zod';
 import {
   OWNER_JOBS_DEFAULT_LIMIT,
   OWNER_JOBS_MAX_LIMIT,
-} from '../../jobs/job-store';
+} from '../../jobs/job-store.js';
 
 /** `GET /voice/history?cursor=&limit=` (#118). */
 export const HistoryQuerySchema = z.object({

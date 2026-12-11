@@ -1,16 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BadGatewayException, HttpException } from '@nestjs/common';
-import { AccountSecurityService } from './account-security.service';
+import { AccountSecurityService } from './account-security.service.js';
 import {
   AccountSettingsService,
   incorrectPassword,
   SETTINGS_ERROR_CODES,
   SettingsRateLimitException,
-} from './account-settings.service';
-import type { AccountClaims } from '../auth/cognito-token-verifier';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { JobStore } from '../jobs/job-store';
-import { DatabaseService } from '../services/database.service';
+} from './account-settings.service.js';
+import type { AccountClaims } from '../auth/cognito-token-verifier.js';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
+import { JobStore } from '../jobs/job-store.js';
+import { DatabaseService } from '../services/database.service.js';
 
 const ADA: AccountClaims = {
   sub: 'sub-ada',

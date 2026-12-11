@@ -3,13 +3,13 @@ import {
   ALLOWED_AUDIO_CONTENT_TYPES,
   CLONE_LANGUAGES,
   CLONE_WITH_UPLOAD_MAX_BYTES,
-} from '../../config/voice-constants';
+} from '../../config/voice-constants.js';
 import {
   CloneVoiceSchema,
   JobStatusSchema,
   UploadAndCloneSchema,
   VoiceSampleFileSchema,
-} from './voice-cloning.schemas';
+} from './voice-cloning.schemas.js';
 
 const clone = { voiceSampleFile: 'uploads/1234567890-audio.wav', transcription: 'Hello' };
 

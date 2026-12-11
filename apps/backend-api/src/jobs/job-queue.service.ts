@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { CLONE_JOB_QUEUE, CloneJobQueue } from './job-queue';
-import { JOB_STORE } from './job-store.factory';
-import { JobStore } from './job-store';
+import { CLONE_JOB_QUEUE, CloneJobQueue } from './job-queue.js';
+import { JOB_STORE } from './job-store.factory.js';
+import { JobStore } from './job-store.js';
 
 @Injectable()
 export class JobQueueService {

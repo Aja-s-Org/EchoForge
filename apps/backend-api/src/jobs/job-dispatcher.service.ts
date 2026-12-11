@@ -6,10 +6,10 @@ import {
   JobStore,
   VoiceJob,
   jobTaskCount,
-} from './job-store';
-import { isGpuOnly, rerouteGpuJobToCpu } from './gpu-fallback';
-import { JOB_STORE } from './job-store.factory';
-import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from './job-launcher';
+} from './job-store.js';
+import { isGpuOnly, rerouteGpuJobToCpu } from './gpu-fallback.js';
+import { JOB_STORE } from './job-store.factory.js';
+import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from './job-launcher.js';
 
 export type DispatchResult =
   | 'dispatched'

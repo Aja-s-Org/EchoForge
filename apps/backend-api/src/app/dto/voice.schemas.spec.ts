@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { RequestUploadSchema, ProcessVoiceSchema } from './voice.schemas';
+import { RequestUploadSchema, ProcessVoiceSchema } from './voice.schemas.js';
 
 describe('Voice Schemas', () => {
   describe('RequestUploadSchema', () => {

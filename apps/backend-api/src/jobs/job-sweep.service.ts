@@ -1,12 +1,12 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
-import { JobQueueService } from './job-queue.service';
-import { JOB_STORE } from './job-store.factory';
-import { isGpuOnly, rerouteGpuJobToCpu } from './gpu-fallback';
-import { JobStore, VoiceJob } from './job-store';
-import { positiveEnv } from '../config/env-number';
-import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from './job-launcher';
-import { JobFailureCleanup, JobFailureHook } from './job-failure-cleanup';
-import { CloneFinishedHook, CloneNotifier } from '../notifications/clone-notifier';
+import { JobQueueService } from './job-queue.service.js';
+import { JOB_STORE } from './job-store.factory.js';
+import { isGpuOnly, rerouteGpuJobToCpu } from './gpu-fallback.js';
+import { JobStore, VoiceJob } from './job-store.js';
+import { positiveEnv } from '../config/env-number.js';
+import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from './job-launcher.js';
+import { JobFailureCleanup, JobFailureHook } from './job-failure-cleanup.js';
+import { CloneFinishedHook, CloneNotifier } from '../notifications/clone-notifier.js';
 import {
   DEFAULT_HARD_LIMIT_FACTOR,
   DEFAULT_HARD_LIMIT_MARGIN_MS,
@@ -14,7 +14,7 @@ import {
   StuckJobLimits,
   partHeartbeatTimeout,
   stuckJob,
-} from './job-health';
+} from './job-health.js';
 
 export interface SweepSummary {
   failedStaleRunning: number;

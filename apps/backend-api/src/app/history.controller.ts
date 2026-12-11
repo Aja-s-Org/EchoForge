@@ -11,11 +11,11 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
-import { AccountGuard } from '../auth/account.guard';
-import { AuthenticatedRequest } from '../middleware/auth.middleware';
-import { ZodValidationPipe } from '../pipes/zod-validation.pipe';
-import { HistoryPage, HistoryService } from '../services/history.service';
-import { ClaimResponse, CreditsService } from '../credits/credits.service';
+import { AccountGuard } from '../auth/account.guard.js';
+import { AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { ZodValidationPipe } from '../pipes/zod-validation.pipe.js';
+import { HistoryPage, HistoryService } from '../services/history.service.js';
+import { ClaimResponse, CreditsService } from '../credits/credits.service.js';
 import {
   ClaimSessionDto,
   ClaimSessionSchema,
@@ -23,7 +23,7 @@ import {
   HistoryEntryParamsSchema,
   HistoryQueryDto,
   HistoryQuerySchema,
-} from './dto/history.schemas';
+} from './dto/history.schemas.js';
 
 /**
  * A logged-in user's clone history (#118): `Authorization: Bearer <Cognito

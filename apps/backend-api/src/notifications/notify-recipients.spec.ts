@@ -4,7 +4,7 @@ import {
   CognitoNotifyRecipients,
   NOTIFY_LONG_ATTRIBUTE,
   notifyLongClonesFrom,
-} from './notify-recipients';
+} from './notify-recipients.js';
 
 const config = {
   region: 'us-west-2',

@@ -7,7 +7,7 @@ import {
   positiveEnv,
   positiveInteger,
   positiveIntegerEnv,
-} from './env-number';
+} from './env-number.js';
 
 const FALLBACK = 42;
 

@@ -12,15 +12,15 @@ import {
   waitUntilTableNotExists,
   type AttributeValue,
 } from '@aws-sdk/client-dynamodb';
-import { DynamoDBJobStore, OWNER_INDEX } from './dynamodb-job-store';
-import { creditStoreContract } from './credit-store-contract';
-import { sweepStoreContract } from './sweep-store-contract';
-import { notificationStoreContract } from './notification-store-contract';
+import { DynamoDBJobStore, OWNER_INDEX } from './dynamodb-job-store.js';
+import { creditStoreContract } from './credit-store-contract.js';
+import { sweepStoreContract } from './sweep-store-contract.js';
+import { notificationStoreContract } from './notification-store-contract.js';
 import {
   InvalidCursorError,
   OWNED_VOICE_JOB_TTL_MS,
   VOICE_JOB_TTL_MS,
-} from './job-store';
+} from './job-store.js';
 
 // DynamoDB Local signs requests but ignores the credentials. Setting them here
 // keeps the contract suite self-contained on a clean developer machine.

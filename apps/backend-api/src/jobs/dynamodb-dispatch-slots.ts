@@ -1,6 +1,6 @@
 import { GetCommand, TransactWriteCommandInput } from '@aws-sdk/lib-dynamodb';
-import { AttributeMap, numberValue, stringValue } from './dynamodb-job-codec';
-import { DynamoJobDb } from './dynamodb-job-db';
+import { AttributeMap, numberValue, stringValue } from './dynamodb-job-codec.js';
+import { DynamoJobDb } from './dynamodb-job-db.js';
 
 /**
  * Dispatch slot items and the per-backend task counters of the DynamoDB job

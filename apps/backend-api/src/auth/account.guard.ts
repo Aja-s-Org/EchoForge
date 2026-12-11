@@ -5,11 +5,11 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { AuthenticatedRequest } from '../middleware/auth.middleware';
+import { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import {
   ACCOUNT_TOKEN_VERIFIER,
   AccountTokenVerifier,
-} from './cognito-token-verifier';
+} from './cognito-token-verifier.js';
 
 /**
  * Requires a logged-in user: `Authorization: Bearer <Cognito ID token>` (#114).

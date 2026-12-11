@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BadRequestException } from '@nestjs/common';
-import { EnhanceController } from './enhance.controller';
-import { ZodValidationPipe } from '../pipes/zod-validation.pipe';
-import { EnhanceEstimateSchema, EnhanceVoiceSchema } from './dto/voice-enhance.schemas';
-import type { VoiceService } from '../services/voice.service';
-import type { ErrorHandlerService } from '../services/error-handler.service';
-import type { AdminAccessService } from '../auth/admin-access.service';
-import type { AuthenticatedRequest } from '../middleware/auth.middleware';
+import { EnhanceController } from './enhance.controller.js';
+import { ZodValidationPipe } from '../pipes/zod-validation.pipe.js';
+import { EnhanceEstimateSchema, EnhanceVoiceSchema } from './dto/voice-enhance.schemas.js';
+import type { VoiceService } from '../services/voice.service.js';
+import type { ErrorHandlerService } from '../services/error-handler.service.js';
+import type { AdminAccessService } from '../auth/admin-access.service.js';
+import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 
 const SID = 'a'.repeat(32);
 

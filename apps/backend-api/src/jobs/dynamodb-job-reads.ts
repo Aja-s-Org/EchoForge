@@ -8,15 +8,15 @@ import {
   deserializeJob,
   isExpired,
   JobRecord,
-} from './dynamodb-job-codec';
+} from './dynamodb-job-codec.js';
 import {
   DynamoJobDb,
   isConflict,
   MAX_RETRIES,
   queryAll,
-} from './dynamodb-job-db';
-import { releaseJobLimit } from './dynamodb-web-limits';
-import { isWebJobActive, VoiceJob } from './job-store';
+} from './dynamodb-job-db.js';
+import { releaseJobLimit } from './dynamodb-web-limits.js';
+import { isWebJobActive, VoiceJob } from './job-store.js';
 
 /**
  * Strongly consistent job reads for the DynamoDB job store, including the

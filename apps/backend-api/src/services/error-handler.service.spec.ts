@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { HttpStatus } from '@nestjs/common';
-import { ErrorHandlerService } from './error-handler.service';
-import { DatabaseService } from './database.service';
-import { MetricsService } from './metrics.service';
+import { ErrorHandlerService } from './error-handler.service.js';
+import { DatabaseService } from './database.service.js';
+import { MetricsService } from './metrics.service.js';
 
 function makeHandler(): ErrorHandlerService {
   const database = {

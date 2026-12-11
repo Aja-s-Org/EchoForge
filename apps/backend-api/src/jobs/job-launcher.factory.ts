@@ -1,9 +1,9 @@
-import { JobEventHandler } from './job-events.service';
-import { EcsJobLauncher } from './ecs-job-launcher';
-import { LocalVoiceJobLauncher, VoiceJobLauncher } from './job-launcher';
-import { JobStore } from './job-store';
-import { StorageService } from '../services/storage.service';
-import { VoiceInferenceService } from '../services/voice-inference.service';
+import { JobEventHandler } from './job-events.service.js';
+import { EcsJobLauncher } from './ecs-job-launcher.js';
+import { LocalVoiceJobLauncher, VoiceJobLauncher } from './job-launcher.js';
+import { JobStore } from './job-store.js';
+import { StorageService } from '../services/storage.service.js';
+import { VoiceInferenceService } from '../services/voice-inference.service.js';
 
 export function createVoiceJobLauncher(
   store: JobStore,

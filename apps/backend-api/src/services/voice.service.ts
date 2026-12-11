@@ -22,34 +22,34 @@ import {
   type EnhanceMode,
   type EnhanceOutputFormat,
   type EnhanceSampleRate,
-} from '../config/voice-constants';
-import { estimateSampleCleanupSeconds, routeClone } from '../config/clone-estimate';
-import { estimateEnhancement } from '../config/enhance-estimate';
-import { splitText } from '../config/text-split';
-import type { VoiceConsentExemption, VoiceConsentRecord } from '../config/voice-consent';
+} from '../config/voice-constants.js';
+import { estimateSampleCleanupSeconds, routeClone } from '../config/clone-estimate.js';
+import { estimateEnhancement } from '../config/enhance-estimate.js';
+import { splitText } from '../config/text-split.js';
+import type { VoiceConsentExemption, VoiceConsentRecord } from '../config/voice-consent.js';
 import {
   getWebSessionMaxActiveJobs,
   getWebSessionMaxClonesPerHour,
-} from '../config/web-session.config';
-import { RateLimitException } from '../auth/rate-limit.exception';
-import { estimateCreditSeconds } from '../credits/credit-math';
+} from '../config/web-session.config.js';
+import { RateLimitException } from '../auth/rate-limit.exception.js';
+import { estimateCreditSeconds } from '../credits/credit-math.js';
 import {
   SAMPLE_CLEANUP_CREDIT_RATE,
   sampleCleanupCreditSeconds,
   sampleCleanupDurationSeconds,
-} from '../credits/credit-estimate';
+} from '../credits/credit-estimate.js';
 import {
   creditPlanFor,
   creditsEnabled,
   insufficientCreditsException,
   translateCreditsError,
-} from '../credits/credit-policy';
-import { StorageService } from './storage.service';
-import { DatabaseService, DatabaseVoiceCloningJob } from './database.service';
-import { MetricsService } from './metrics.service';
-import { JobQueueService } from '../jobs/job-queue.service';
-import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from '../jobs/job-launcher';
-import { GPU_ONLY_FALLBACK } from '../jobs/gpu-fallback';
+} from '../credits/credit-policy.js';
+import { StorageService } from './storage.service.js';
+import { DatabaseService, DatabaseVoiceCloningJob } from './database.service.js';
+import { MetricsService } from './metrics.service.js';
+import { JobQueueService } from '../jobs/job-queue.service.js';
+import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from '../jobs/job-launcher.js';
+import { GPU_ONLY_FALLBACK } from '../jobs/gpu-fallback.js';
 import {
   enhancementFileName,
   NewVoiceJob,
@@ -58,8 +58,8 @@ import {
   VoiceJobKind,
   VoiceJobPart,
   VoiceJobStatus,
-} from '../jobs/job-store';
-import { jobProgressPercent, userFacingJobError } from '../jobs/job-health';
+} from '../jobs/job-store.js';
+import { jobProgressPercent, userFacingJobError } from '../jobs/job-health.js';
 
 // Re-export database interfaces for backwards compatibility
 export type VoiceCloningJob = DatabaseVoiceCloningJob;

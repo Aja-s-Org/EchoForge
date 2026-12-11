@@ -2,7 +2,7 @@ import { z } from 'zod';
 import {
   ALLOWED_AUDIO_CONTENT_TYPES,
   isAllowedAudioContentType,
-} from '../../config/voice-constants';
+} from '../../config/voice-constants.js';
 
 /** Plain API-key uploads and per-session web uploads (#58). */
 export const UPLOAD_KEY_PATTERN = /^uploads\/(?:[a-f0-9]{32}\/)?\d+-[^/\0]+$/;
