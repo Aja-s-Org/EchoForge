@@ -12,6 +12,13 @@ updates:
     schedule:
       interval: 'daily'
     target-branch: 'main'
+    # The @aws-sdk/* clients share @smithy/* types, so they only typecheck
+    # when they move together (#200).
+    groups:
+      aws-sdk:
+        patterns:
+          - '@aws-sdk/*'
+          - '@smithy/*'
     commit-message:
       prefix: chore
       include: scope
