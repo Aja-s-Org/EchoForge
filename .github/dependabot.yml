@@ -19,6 +19,11 @@ updates:
         patterns:
           - '@aws-sdk/*'
           - '@smithy/*'
+      # The @nestjs/* packages peer-depend on each other's major version, so
+      # one bumped alone does not install (#201).
+      nestjs:
+        patterns:
+          - '@nestjs/*'
     commit-message:
       prefix: chore
       include: scope
