@@ -17,7 +17,7 @@ An [enhancement](/api/enhance) is the second kind of job (`kind: "enhance"`): it
 - **Queue.** The client calls `POST /voice/enhance` with the recording's length and a mode. The API reserves credits from the length, not from a script, and refuses a recording longer than the mode's limit.
 - **One task.** An enhancement is never split into parts.
 - **Enhance.** The worker copies only the mode's own model, never Chatterbox, processes the recording in chunks so memory stays bounded, and uploads a WAV of the same length.
-- **CPU or GPU.** `denoise` always runs on the CPU task. With GPU routing enabled, the three heavy modes run on the GPU task when their CPU estimate is over the threshold or a warm GPU has a free slot, as clones do. A GPU job falls back to the CPU task if its recording fits the CPU limit; a longer one waits for the GPU, and fails with its credits returned if the GPU cannot start its task in time. See [GPU routing](/api/enhance#gpu-routing).
+- **CPU or GPU.** `denoise` always runs on the CPU task. With GPU routing enabled, the three heavy modes run on the GPU task when their CPU estimate is over the threshold, when the recording is longer than the mode's CPU limit, or when a warm GPU has a free slot. A GPU job falls back to the CPU task if its recording fits the CPU limit; a longer one waits for the GPU, and fails with its credits returned if the GPU cannot start its task in time. See [GPU routing](/api/enhance#gpu-routing).
 
 The queues, events, leases, sweep and job states below are the same for both kinds.
 
