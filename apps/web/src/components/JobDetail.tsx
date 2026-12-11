@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { JobStatusResponse } from '../api/types';
+import { enhanceModeSummary } from '../lib/enhanceModes';
 import { formatClock, formatCount, formatTime, shortId } from '../lib/format';
 import { describeJob, downloadableStatus, stageLabel, stageOf, type Stage } from '../lib/jobView';
 import { LANGUAGES } from './UploadPanel';
@@ -92,7 +93,7 @@ export function JobDetail({
   const sampleCleanup = status?.sampleCleanup ?? job.sampleCleanup;
   const duration = job.durationSeconds ?? status?.enhancement?.durationSeconds;
   const meta = enhance
-    ? `Recording: ${job.voice} · noise removed${duration !== undefined ? ` · ${formatClock(duration)}` : ''} · started ${formatTime(job.createdAt)}`
+    ? `Recording: ${job.voice} · ${enhanceModeSummary(job.mode ?? status?.enhancement?.mode)}${duration !== undefined ? ` · ${formatClock(duration)}` : ''} · started ${formatTime(job.createdAt)}`
     : `Voice: ${job.voice} · ${formatCount(job.script.length)} characters · ${language} · started ${formatTime(job.createdAt)}`;
 
   return (

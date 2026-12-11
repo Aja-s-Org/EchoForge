@@ -1,3 +1,4 @@
+import type { EnhanceMode } from '../api/types';
 import { JOBS_KEY, readJson, writeJson } from './storage';
 
 /** What this tab remembers about a clone it started. */
@@ -15,9 +16,11 @@ export interface StoredJob {
   estimatedTime?: number;
   /**
    * `enhance` for an enhancement job (#162): `voice` is then the recording,
-   * `script` and `language` are empty, and `durationSeconds` its length.
+   * `script` and `language` are empty, `durationSeconds` its length and
+   * `mode` what was done to it (missing on jobs stored before #204).
    */
   kind?: 'enhance';
+  mode?: EnhanceMode;
   durationSeconds?: number;
   /** Cleanup applied to this clone's reference sample (#163). */
   sampleCleanup?: { mode: 'denoise'; durationSeconds: number };

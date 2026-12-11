@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { enhanceModeSummary } from '../lib/enhanceModes';
 import { formatClock, formatCount } from '../lib/format';
 import type { JobView } from '../lib/jobView';
 import { isEnhanceJob, type StoredJob } from '../state/jobStore';
@@ -25,7 +26,7 @@ export function JobRow({
   const [actionError, setActionError] = useState<string>();
   const enhance = isEnhanceJob(job);
   const meta = enhance
-    ? `Enhance · noise removed${job.durationSeconds !== undefined ? ` · ${formatClock(job.durationSeconds)}` : ''}`
+    ? `Enhance · ${enhanceModeSummary(job.mode)}${job.durationSeconds !== undefined ? ` · ${formatClock(job.durationSeconds)}` : ''}`
     : `Voice: ${job.voice} · ${formatCount(job.script.length)} characters`;
 
   return (

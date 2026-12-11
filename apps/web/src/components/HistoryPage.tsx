@@ -6,6 +6,7 @@ import {
   type HistoryEntry,
   type HistoryStatus,
 } from '../api/history';
+import { enhanceModeSummary } from '../lib/enhanceModes';
 import { formatClock, formatCount } from '../lib/format';
 import { failureReason, type Tone } from '../lib/jobView';
 import { useServices } from '../state/AppContext';
@@ -15,7 +16,6 @@ import {
   navigate,
   rememberReturnTo,
 } from '../state/useRoute';
-import { enhanceModeSummary } from './EnhancePanel';
 import { DownloadIcon, InfoIcon } from './icons';
 import { LogoMark } from './Logo';
 import { StatusIcon } from './StatusIcon';

@@ -189,6 +189,7 @@ describe('Enhance page (#162)', () => {
     });
     expect(jobs.get(JOB_ID)).toMatchObject({
       kind: 'enhance',
+      mode: 'denoise',
       title: 'noisy.wav',
       voice: 'noisy.wav',
       durationSeconds: 61.5,
@@ -322,6 +323,48 @@ describe('Enhance page (#162)', () => {
     );
     expect(signed).toBe(2);
     play.mockRestore();
+  });
+
+  it('labels the job page by the enhancement mode (#204)', () => {
+    const fetch = vi.fn(async () => json(404, {}));
+    const job = {
+      jobId: JOB_ID,
+      kind: 'enhance' as const,
+      title: 'podcast.wav',
+      voice: 'podcast.wav',
+      script: '',
+      language: '',
+      durationSeconds: 61.5,
+      createdAt: new Date().toISOString(),
+    };
+    const status: JobStatusResponse = {
+      jobId: JOB_ID,
+      kind: 'enhance',
+      enhancement: { mode: 'restore', durationSeconds: 61.5, sampleRate: 48000 },
+      status: 'generating',
+      downloadable: true,
+      createdAt: new Date().toISOString(),
+    };
+    const { rerender } = render(
+      <AppContext.Provider
+        value={{ api: new ApiClient({ fetch }), jobs: new JobStore(), accounts: new AccountService({ fetch }) }}
+      >
+        <JobDetail job={{ ...job, mode: 'remove_music' }} tracked={{ status }} now={Date.now()} onRetry={() => undefined} />
+      </AppContext.Provider>
+    );
+    // The mode this tab stored when it started the job.
+    expect(screen.getByText(/Recording: podcast\.wav · music removed · 1:02/)).toBeTruthy();
+    expect(screen.queryByText(/noise removed/)).toBeNull();
+
+    // A job stored without one takes the mode from its status.
+    rerender(
+      <AppContext.Provider
+        value={{ api: new ApiClient({ fetch }), jobs: new JobStore(), accounts: new AccountService({ fetch }) }}
+      >
+        <JobDetail job={job} tracked={{ status }} now={Date.now()} onRetry={() => undefined} />
+      </AppContext.Provider>
+    );
+    expect(screen.getByText(/Recording: podcast\.wav · speech restored · 1:02/)).toBeTruthy();
   });
 
   it('says so when the original can no longer be played', async () => {

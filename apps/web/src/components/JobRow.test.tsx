@@ -13,6 +13,7 @@ const JOB_ID = 'e'.repeat(32);
 const ENHANCE_JOB: StoredJob = {
   jobId: JOB_ID,
   kind: 'enhance',
+  mode: 'denoise',
   title: 'interview.wav',
   voice: 'interview.wav',
   script: '',
@@ -33,7 +34,7 @@ function status(overrides: Partial<JobStatusResponse>): JobStatusResponse {
   };
 }
 
-function renderRow(jobStatus: JobStatusResponse) {
+function renderRow(jobStatus: JobStatusResponse, job: StoredJob = ENHANCE_JOB) {
   const fetch = vi.fn(async () => new Response(null, { status: 404 }));
   render(
     <AppContext.Provider
@@ -41,7 +42,7 @@ function renderRow(jobStatus: JobStatusResponse) {
     >
       <ul>
         <JobRow
-          job={ENHANCE_JOB}
+          job={job}
           view={describeJob(jobStatus, { now: Date.parse('2026-12-07T10:01:10.000Z') })}
           downloadable
           onRetry={() => undefined}
@@ -59,6 +60,12 @@ describe('JobRow for an enhancement (#162)', () => {
     expect(screen.getByText('Enhance · noise removed · 1:02')).toBeTruthy();
     expect(screen.getByText('Enhancing · 40%')).toBeTruthy();
     expect(screen.queryByText(/Generating|characters/)).toBeNull();
+  });
+
+  it('labels the row by the enhancement mode (#204)', () => {
+    renderRow(status({ progress: 40 }), { ...ENHANCE_JOB, mode: 'remove_music' });
+    expect(screen.getByText('Enhance · music removed · 1:02')).toBeTruthy();
+    expect(screen.queryByText(/noise removed/)).toBeNull();
   });
 
   it('explains a failed enhancement in words for a recording', () => {
