@@ -1,9 +1,9 @@
 # Voice inference
 
-`apps/voice-inference` is a small Python service that runs [Chatterbox](https://github.com/resemble-ai/chatterbox) Multilingual V3 voice cloning, on CPU or on a CUDA GPU (#121). One image has two entrypoints:
+`apps/voice-inference` is a small Python service that runs [Chatterbox](https://github.com/resemble-ai/chatterbox) Multilingual V3 voice cloning, on CPU or on a CUDA GPU (#121), and the four [enhancement](/api/enhance) modes (#162). One image has two entrypoints:
 
 - an **HTTP service**, which the API's local launcher calls; and
-- a **worker**, which runs one clone per ECS task.
+- a **worker**, which runs one clone or one enhancement per ECS task.
 
 The HTTP service isn't meant to be public.
 
@@ -16,15 +16,15 @@ The HTTP service isn't meant to be public.
 
 `/v1/clone` form fields:
 
-| Field               | Required | Description                                                                                                              |
-| ------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `voice_sample`      | yes      | WAV, FLAC, OGG or MP3, at most `VOICE_SAMPLE_MAX_BYTES`. Chatterbox uses up to about the first 10 seconds of it          |
-| `text`              | yes      | At most `MAX_TEXT_CHARS` characters                                                                                      |
-| `language`          | no       | One of `ar da de el en es fi fr he hi it ko ms nl no pl pt ru sv sw tr zh`, default `en`                                 |
-| `expressiveness`    | no       | Chatterbox `exaggeration`, `0.25` to `2.0`, default `0.5`                                                                |
-| `pacing`            | no       | Chatterbox `cfg_weight`, `0` to `1.0`, default `0.5`                                                                     |
-| `sample_transcript` | no       | Accepted and ignored: Chatterbox needs no transcript of the sample                                                       |
-| `speed`             | no       | `0.5` to `2.0`. Accepted and ignored: Chatterbox has no speed setting, so use `pacing`                                   |
+| Field               | Required | Description                                                                                                     |
+| ------------------- | -------- | --------------------------------------------------------------------------------------------------------------- |
+| `voice_sample`      | yes      | WAV, FLAC, OGG or MP3, at most `VOICE_SAMPLE_MAX_BYTES`. Chatterbox uses up to about the first 10 seconds of it |
+| `text`              | yes      | At most `MAX_TEXT_CHARS` characters                                                                             |
+| `language`          | no       | One of `ar da de el en es fi fr he hi it ko ms nl no pl pt ru sv sw tr zh`, default `en`                        |
+| `expressiveness`    | no       | Chatterbox `exaggeration`, `0.25` to `2.0`, default `0.5`                                                       |
+| `pacing`            | no       | Chatterbox `cfg_weight`, `0` to `1.0`, default `0.5`                                                            |
+| `sample_transcript` | no       | Accepted and ignored: Chatterbox needs no transcript of the sample                                              |
+| `speed`             | no       | `0.5` to `2.0`. Accepted and ignored: Chatterbox has no speed setting, so use `pacing`                          |
 
 Errors: `400` invalid input, `413` oversized sample, `422` missing fields, `503` (with `Retry-After`) while the model loads, `500` if inference fails. Request text is never logged.
 
@@ -34,7 +34,7 @@ One instance runs one clone at a time, because CPU inference already uses every 
 
 ## Worker
 
-`python -m voice_inference.worker` does one clone:
+`python -m voice_inference.worker` does one job. For a clone:
 
 1. Claims the `JOB_ID` document, with `VOICE_JOB_EXECUTION_NAME` as the owner. A lost claim publishes nothing and exits 0.
 2. Downloads the sample and checks `VOICE_SAMPLE_MAX_BYTES` again. For a job with `sampleCleanup.mode: "denoise"` (#163), it copies and loads the shared DeepFilterNet3 model, denoises at most the first ten seconds, trims silence, normalises loudness, and writes a temporary WAV. The original upload is untouched. Split clone tasks each prepare their local sample before conditioning.
@@ -45,7 +45,18 @@ One instance runs one clone at a time, because CPU inference already uses every 
 
 There is no transcription stage any more: Chatterbox doesn't need to know what the sample says.
 
-A job with `kind: "enhance"` (#162) is an enhancement, not a clone. The worker copies only the mode's own model directory from `MODEL_BUCKET`, loads it on `TORCH_NUM_THREADS` threads, downloads the recording, and checks that it is no more than 5% and a second longer than the job's `enhancement.durationSeconds`, which credits were reserved from. It resamples mono audio to the mode's model rate, processes it in bounded-memory chunks and uploads a 16-bit WAV at the job's `sampleRate` under `voice_results/`. `remove_music` (#169) uses Mel-Band RoFormer at 44.1 kHz and separates 8-second subsegments with a 0.8 s crossfade. `restore` (#170) uses Resemble Enhance at 44.1 kHz, running one upstream 30-second segment at a time through `enhance.py`'s overlap-add instead of accumulating every segment output in memory. Chunking keeps working memory bounded: see [Voice enhancement](/performance/enhancement).
+A job with `kind: "enhance"` (#162) is an enhancement, not a clone. The worker copies only the mode's own model directory from `MODEL_BUCKET`, loads it on `TORCH_NUM_THREADS` threads, downloads the recording, and checks that it is no more than 5% and a second longer than the job's `enhancement.durationSeconds`, which credits were reserved from. It resamples mono audio to the mode's model rate, processes it in bounded-memory chunks and uploads a 16-bit WAV at the job's `sampleRate` under `voice_results/`. `remove_music` (#169) uses Mel-Band RoFormer at 44.1 kHz and separates 8-second subsegments with a 0.8 s crossfade. `restore` (#170) uses Resemble Enhance at 44.1 kHz, running one upstream 30-second segment at a time through `enhance.py`'s overlap-add instead of accumulating every segment output in memory. Chunking keeps working memory bounded: see [Voice enhancement](/performance/enhancement). An enhancement is one task, never split into parts, and it claims, heartbeats and publishes events as a clone does.
+
+Each mode's chunking, in `enhance.py`:
+
+| Mode             | Model, rate                 | Chunks                                                                              |
+| ---------------- | --------------------------- | ----------------------------------------------------------------------------------- |
+| `denoise`        | DeepFilterNet3, 48 kHz      | 30 s, 3 s warm-up, 0.5 s crossfade                                                  |
+| `strong_denoise` | MossFormer2_SE_48K, 48 kHz  | 19 s, 1 s crossfade                                                                 |
+| `remove_music`   | Mel-Band RoFormer, 44.1 kHz | 30 s, 3 s warm-up, 0.5 s crossfade; 8 s segments with a 0.8 s crossfade inside each |
+| `restore`        | Resemble Enhance, 44.1 kHz  | 29 s, 1 s crossfade                                                                 |
+
+**CPU or GPU (#186).** The worker code is the same on both tasks: the model loads on `VOICE_DEVICE`, which is `cpu` on the Fargate task and `cuda` in the GPU image. The API decides where a job runs ([GPU routing](/api/enhance#gpu-routing)): `strong_denoise`, `remove_music` and `restore` can be sent to the GPU task, and `denoise` never is. On CUDA, `remove_music` runs in half precision. The GPU image build checks that the three heavy modes' model code imports; it does not install DeepFilterNet, so `denoise` and sample cleanup run only on the CPU task.
 
 Sample cleanup uses that same `clean_sample_file` implementation and model but is a clone option, off by default. Its quote is 0.25 credit seconds per processed sample second (up to ten), and the completed event reports the actual cleaned duration for settlement. The API adds five seconds to the CPU clone estimate, from the [AWS measurement](/performance/sample-cleanup#time) (#175).
 
@@ -91,7 +102,7 @@ The worker copies the model files at task startup; the startup tradeoff is in [A
 ::: info Model licences and watermark
 Chatterbox's code and the `ResembleAI/chatterbox` weights are MIT (© 2025 Resemble AI), so commercial use is allowed. EchoForge's own code is ISC. Japanese is not offered: its kanji reading needs `pykakasi`, which is GPL-3.0, so the images leave it out. Hebrew is read without added diacritics (niqqud) and Russian without stress marks: Chatterbox adds them only when the optional `dicta_onnx` and `russian_text_stresser` packages are installed, and the images leave both out, so the model guesses vowels and stress from plain text.
 
-DeepFilterNet3's code and weights are MIT or Apache-2.0, at the user's choice; both licence texts are staged with the weights. The CPU image builds its DeepFilterLib wheel from source, since PyPI has no Python 3.12 wheel of DeepFilterLib 0.5.6; the GPU image leaves it out, because enhancement runs only on the CPU task.
+DeepFilterNet3's code and weights are MIT or Apache-2.0, at the user's choice; both licence texts are staged with the weights. The CPU image builds its DeepFilterLib wheel from source, since PyPI has no Python 3.12 wheel of DeepFilterLib 0.5.6; the GPU image leaves it out, because `denoise` and sample cleanup run only on the CPU task (the other three modes can run on the GPU and don't need it).
 
 The Mel-Band RoFormer vocal checkpoint (#169) is by Kimberley Jensen and is MIT according to its model card at the pinned revision; earlier revisions said `unknown` and then `gpl-3.0`, and the card names no copyright holder or training data. The code that runs it is ZFTurbo's [Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training) (MIT), vendored at one commit in `src/voice_inference/roformer/` with its licence. HTDemucs was not used: its weights' licence is unclear.
 
@@ -102,29 +113,29 @@ Every clone carries Resemble AI's [Perth](https://github.com/resemble-ai/Perth) 
 
 ## Configuration
 
-| Variable                        | Default                | Description                                                                                                                                    |
-| ------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MODEL_BUCKET`                  | none                   | `s3://bucket/prefix` to copy model files from. Unset to use files already in `MODEL_DIR`                                                       |
-| `MODEL_DIR`                     | `/models`              | Local model directory                                                                                                                          |
-| `CHATTERBOX_DIR`                | `MODEL_DIR/chatterbox` | Where the Chatterbox files are                                                                                                                 |
-| `VOICE_CHUNK_MAX_CHARS`         | `250`                  | Longest piece of text per Chatterbox generation (CJK characters count 3)                                                                       |
-| `VOICE_DEVICE`                  | `cpu`                  | `cuda` on GPU workers                                                                                                                          |
-| `VOICE_SAMPLE_MAX_BYTES`        | `52428800`             | Shared with the API                                                                                                                            |
-| `MAX_TEXT_CHARS`                | `5000`                 | Longest accepted text                                                                                                                          |
-| `PORT`                          | `8080`                 | HTTP port for the in-process service                                                                                                           |
-| `JOB_ID`                        | none                   | Worker only: the job document to claim                                                                                                         |
-| `VOICE_JOB_EXECUTION_NAME`      | none                   | Worker only: claim owner, normally the ECS task ARN                                                                                            |
-| `PART_INDEX`                    | `0`                    | Worker only: part number for a split clone                                                                                                     |
-| `DYNAMODB_TABLE`                | `echoforge-voice-jobs` | DynamoDB jobs table                                                                                                                            |
-| `DYNAMODB_ENDPOINT`, `AWS_ENDPOINT_URL` | none           | DynamoDB Local only                                                                                                                            |
-| `AWS_REGION`, `AWS_DEFAULT_REGION` | deployment region   | DynamoDB and SQS region                                                                                                                        |
-| `ECHOFORGE_SAMPLES_BUCKET`      | none                   | Bucket holding samples and `voice_results/`                                                                                                    |
-| `CLOUD_PROVIDER`                | `aws`                  | Must be `aws`: reads and writes samples and results in S3 and publishes events to `JOB_EVENTS_QUEUE_URL`                                      |
-| `JOB_EVENTS_QUEUE_URL`          | none                   | The `job-events` SQS FIFO queue (`terraform output job_queue_urls`). Events use `jobId` as the message group                                  |
-| `JOB_STORE`                     | `dynamodb`             | `dynamodb` for the worker; `memory` is available for local runs                                                                                |
-| `VOICE_JOB_HEARTBEAT_SECONDS`   | `30`                   | Heartbeat interval                                                                                                                             |
-| `JOB_EVENT_MIN_INTERVAL_SECONDS` | `3`                   | Minimum gap between generation events                                                                                                          |
-| `TORCH_NUM_THREADS`             | CPU limit              | Set to the job's vCPU count                                                                                                                    |
+| Variable                                | Default                | Description                                                                                                  |
+| --------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `MODEL_BUCKET`                          | none                   | `s3://bucket/prefix` to copy model files from. Unset to use files already in `MODEL_DIR`                     |
+| `MODEL_DIR`                             | `/models`              | Local model directory                                                                                        |
+| `CHATTERBOX_DIR`                        | `MODEL_DIR/chatterbox` | Where the Chatterbox files are                                                                               |
+| `VOICE_CHUNK_MAX_CHARS`                 | `250`                  | Longest piece of text per Chatterbox generation (CJK characters count 3)                                     |
+| `VOICE_DEVICE`                          | `cpu`                  | `cuda` on GPU workers                                                                                        |
+| `VOICE_SAMPLE_MAX_BYTES`                | `52428800`             | Shared with the API                                                                                          |
+| `MAX_TEXT_CHARS`                        | `5000`                 | Longest accepted text                                                                                        |
+| `PORT`                                  | `8080`                 | HTTP port for the in-process service                                                                         |
+| `JOB_ID`                                | none                   | Worker only: the job document to claim                                                                       |
+| `VOICE_JOB_EXECUTION_NAME`              | none                   | Worker only: claim owner, normally the ECS task ARN                                                          |
+| `PART_INDEX`                            | `0`                    | Worker only: part number for a split clone                                                                   |
+| `DYNAMODB_TABLE`                        | `echoforge-voice-jobs` | DynamoDB jobs table                                                                                          |
+| `DYNAMODB_ENDPOINT`, `AWS_ENDPOINT_URL` | none                   | DynamoDB Local only                                                                                          |
+| `AWS_REGION`, `AWS_DEFAULT_REGION`      | deployment region      | DynamoDB and SQS region                                                                                      |
+| `ECHOFORGE_SAMPLES_BUCKET`              | none                   | Bucket holding samples and `voice_results/`                                                                  |
+| `CLOUD_PROVIDER`                        | `aws`                  | Must be `aws`: reads and writes samples and results in S3 and publishes events to `JOB_EVENTS_QUEUE_URL`     |
+| `JOB_EVENTS_QUEUE_URL`                  | none                   | The `job-events` SQS FIFO queue (`terraform output job_queue_urls`). Events use `jobId` as the message group |
+| `JOB_STORE`                             | `dynamodb`             | `dynamodb` for the worker; `memory` is available for local runs                                              |
+| `VOICE_JOB_HEARTBEAT_SECONDS`           | `30`                   | Heartbeat interval                                                                                           |
+| `JOB_EVENT_MIN_INTERVAL_SECONDS`        | `3`                    | Minimum gap between generation events                                                                        |
+| `TORCH_NUM_THREADS`                     | CPU limit              | Set to the job's vCPU count                                                                                  |
 
 ## Chatterbox version
 
