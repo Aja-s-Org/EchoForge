@@ -198,6 +198,71 @@ describe('enhancement GPU routing (#186)', () => {
     expect(model).toMatchObject({ startupSeconds: 200, secondsPerSecond: 0.5, maxProcessingSeconds: 1000 });
   });
 
+  describe('a recording over the CPU limit (#204)', () => {
+    // The clone threshold Terraform deploys; no enhancement threshold is set.
+    const DEPLOYED = { VOICE_GPU_THRESHOLD_SECONDS: '4500' };
+    const CPU_LIMITS = { strong_denoise: 500, remove_music: 300, restore: 150 } as const;
+    const MODES = ['strong_denoise', 'remove_music', 'restore'] as const;
+
+    it.each(MODES)('routes %s just over its CPU limit to the GPU, with the GPU limit', (mode) => {
+      const limit = CPU_LIMITS[mode];
+      // At the limit the CPU estimate is under the threshold: still CPU.
+      const atLimit = routeEnhancement(mode, limit, DEPLOYED);
+      expect(atLimit.backend).toBe('cpu');
+      expect(atLimit.maxDurationSeconds).toBe(limit);
+
+      const duration = limit + 1;
+      const cpuEstimate = routeEnhancement(mode, duration, {}).estimatedSeconds;
+      expect(cpuEstimate).toBeLessThan(4500);
+
+      const route = routeEnhancement(mode, duration, DEPLOYED);
+      const gpu = getEnhanceGpuTimeModel(mode, DEPLOYED)!;
+      expect(route.backend).toBe('gpu');
+      // A cold route: the GPU start-up is part of the estimate.
+      expect(route.model.startupSeconds).toBe(gpu.startupSeconds);
+      expect(route.estimatedSeconds).toBe(
+        Math.ceil(gpu.startupSeconds + duration * gpu.secondsPerSecond),
+      );
+      expect(route.maxDurationSeconds).toBe(maxEnhanceSeconds(gpu));
+      expect(route.maxDurationSeconds).toBeGreaterThan(duration);
+
+      // The estimate endpoint reports the same route and limit.
+      expect(estimateEnhancement(mode, duration, DEPLOYED)).toMatchObject({
+        backend: 'gpu',
+        estimatedSeconds: route.estimatedSeconds,
+        maxDurationSeconds: route.maxDurationSeconds,
+      });
+    });
+
+    it.each(MODES)('uses the warm route for %s over its CPU limit when a GPU is warm', (mode) => {
+      const route = routeEnhancement(mode, CPU_LIMITS[mode] + 1, DEPLOYED, true);
+      expect(route.backend).toBe('gpu');
+      expect(route.model.startupSeconds).toBe(0);
+    });
+
+    it.each(MODES)('keeps %s on the CPU, and over its limit, with routing off', (mode) => {
+      const limit = CPU_LIMITS[mode];
+      const estimate = estimateEnhancement(mode, limit + 1, {});
+      expect(estimate.backend).toBe('cpu');
+      expect(estimate.maxDurationSeconds).toBe(limit);
+      // voice.service refuses it: the recording is longer than the limit.
+      expect(estimate.durationSeconds).toBeGreaterThan(estimate.maxDurationSeconds);
+    });
+
+    it('still refuses a recording over the GPU limit, quoting the GPU limit', () => {
+      const gpuLimit = maxEnhanceSeconds(getEnhanceGpuTimeModel('remove_music', DEPLOYED)!);
+      const estimate = estimateEnhancement('remove_music', gpuLimit + 1, DEPLOYED);
+      expect(estimate.backend).toBe('gpu');
+      expect(estimate.maxDurationSeconds).toBe(gpuLimit);
+    });
+
+    it('keeps denoise on the CPU when it is over its limit', () => {
+      const estimate = estimateEnhancement('denoise', 3601, DEPLOYED);
+      expect(estimate.backend).toBe('cpu');
+      expect(estimate.maxDurationSeconds).toBe(3600);
+    });
+  });
+
   it('keeps the credit rate whichever backend runs the job', () => {
     const cpu = estimateEnhancement('remove_music', 60, {});
     const gpu = estimateEnhancement('remove_music', 60, GPU_ON);

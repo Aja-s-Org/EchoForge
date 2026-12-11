@@ -166,7 +166,7 @@
       }
     },
     "backend": {
-      "description": "Where the clone runs, chosen by the API at submit time (#52/#73): the CPU worker or the optional CUDA GPU ECS task. Missing means cpu.",
+      "description": "Where the job runs, chosen by the API at submit time: the CPU worker or the optional CUDA GPU ECS task. Set for clones (#52/#73) and for heavy enhancement modes (#186, #204). Missing means cpu.",
       "type": "string",
       "enum": ["cpu", "gpu"]
     },

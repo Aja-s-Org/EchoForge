@@ -174,7 +174,8 @@ The initial CPU estimate is `VOICE_ENHANCE_RESTORE_SECONDS_PER_SECOND=16`: the l
 
 With `voice_gpu_enabled = true`, heavy modes (strong_denoise, remove_music, restore)
 route to the g4dn.xlarge T4 when the CPU estimate exceeds the configured threshold
-or a warm GPU has a free slot, as clone jobs do. Denoise never routes to the GPU:
+or a warm GPU has a free slot, as clone jobs do, and also when the recording is
+longer than the mode's CPU limit (#204). Denoise never routes to the GPU:
 a cold GPU start (~250 s) is longer than an hour of denoise on CPU. GPU-routed
 jobs use their own seconds-per-second and startup estimates (including the cold
 start) and their own (larger) processing caps, so longer recordings are accepted

@@ -7,9 +7,13 @@
  * call). The defaults come from DeepFilterNet3 measured on the Fargate
  * Graviton task (#167, docs/performance/enhancement.md), with the headroom
  * given below. Strong denoise is not benchmarked on the target task yet, so
- * it uses a conservative per-mode rate and processing cap. Enhancement always
- * runs on the CPU task: a cold GPU start takes longer than the CPU task needs
- * for an hour of audio (see the same page).
+ * it uses a conservative per-mode rate and processing cap.
+ *
+ * `denoise` always runs on the CPU task: a cold GPU start takes longer than
+ * the CPU task needs for an hour of audio (see the same page). The heavy
+ * modes run on the GPU task when GPU routing is on (#186) and the CPU would
+ * take too long, the recording is over the CPU limit (#204), or a GPU task is
+ * already warm; see `routeEnhancement`.
  */
 import { CLONE_DEADLINE_SAFETY } from './clone-estimate';
 import { nonNegative, positive } from './env-number';
@@ -277,7 +281,11 @@ export function getEnhanceGpuTimeModel(
 }
 
 /**
- * Where an enhancement runs, from its CPU estimate.
+ * Where an enhancement runs. With GPU routing on for the mode, it goes to the
+ * GPU when a warm GPU is preferred, when its CPU estimate is over the
+ * threshold, or when the recording is longer than the CPU task accepts
+ * (#204): that last job can only run on the GPU, and gets the GPU's limit.
+ * Otherwise it stays on the CPU.
  */
 export function routeEnhancement(
   mode: EnhanceMode,
@@ -287,8 +295,14 @@ export function routeEnhancement(
 ): EnhanceRoute {
   const cpuModel = getEnhanceTimeModel(mode, env);
   const cpuEstimate = estimateEnhanceSeconds(durationSeconds, cpuModel);
+  const cpuMaxDurationSeconds = maxEnhanceSeconds(cpuModel);
   const gpuBase = getEnhanceGpuTimeModel(mode, env);
-  if (gpuBase !== undefined && (preferWarmGpu || cpuEstimate > gpuBase.thresholdSeconds)) {
+  if (
+    gpuBase !== undefined &&
+    (preferWarmGpu ||
+      cpuEstimate > gpuBase.thresholdSeconds ||
+      durationSeconds > cpuMaxDurationSeconds)
+  ) {
     const model = preferWarmGpu ? { ...gpuBase, startupSeconds: 0 } : gpuBase;
     return {
       backend: 'gpu',
@@ -301,7 +315,7 @@ export function routeEnhancement(
     backend: 'cpu',
     model: cpuModel,
     estimatedSeconds: cpuEstimate,
-    maxDurationSeconds: maxEnhanceSeconds(cpuModel),
+    maxDurationSeconds: cpuMaxDurationSeconds,
   };
 }
 

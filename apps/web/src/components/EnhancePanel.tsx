@@ -18,7 +18,7 @@ export const ENHANCE_MODES: ReadonlyArray<{ value: EnhanceMode; label: string; h
   {
     value: 'strong_denoise',
     label: 'Remove heavy background noise',
-    help: 'Stronger cleanup for loud or changing noise when the standard option is not enough. Slower and uses more credits; currently limited to about 8 minutes.',
+    help: 'Stronger cleanup for loud or changing noise when the standard option is not enough. Slower and uses more credits.',
   },
   {
     value: 'remove_music',
@@ -28,9 +28,24 @@ export const ENHANCE_MODES: ReadonlyArray<{ value: EnhanceMode; label: string; h
   {
     value: 'restore',
     label: 'Restore degraded speech',
-    help: 'Regenerates speech detail instead of only filtering noise. For muffled, band-limited, clipped or reverberant recordings; generated details may differ from the original. Slower, with a 2.5-minute default limit.',
+    help: 'Regenerates speech detail instead of only filtering noise. For muffled, band-limited, clipped or reverberant recordings; generated details may differ from the original. Slower than the other options.',
   },
 ];
+
+const ENHANCE_MODE_SUMMARIES: Record<EnhanceMode, string> = {
+  denoise: 'noise removed',
+  strong_denoise: 'heavy noise removed',
+  remove_music: 'music removed',
+  restore: 'speech restored',
+};
+
+/**
+ * What a mode did to a recording, for job lists: "Enhance · music removed".
+ * A mode this build doesn't know (a newer API) is just "enhanced".
+ */
+export function enhanceModeSummary(mode: string): string {
+  return (ENHANCE_MODE_SUMMARIES as Record<string, string | undefined>)[mode] ?? 'enhanced';
+}
 
 type Phase = 'idle' | 'uploading' | 'queuing';
 
