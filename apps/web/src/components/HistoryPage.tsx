@@ -15,6 +15,7 @@ import {
   navigate,
   rememberReturnTo,
 } from '../state/useRoute';
+import { enhanceModeSummary } from './EnhancePanel';
 import { DownloadIcon, InfoIcon } from './icons';
 import { LogoMark } from './Logo';
 import { StatusIcon } from './StatusIcon';
@@ -93,7 +94,7 @@ function HistoryRow({
   const meta = [
     formatWhen(entry.createdAt),
     enhancement
-      ? `Enhance · noise removed · ${formatClock(enhancement.durationSeconds)}`
+      ? `Enhance · ${enhanceModeSummary(enhancement.mode)} · ${formatClock(enhancement.durationSeconds)}`
       : entry.sampleCleanup
         ? `Sample cleanup · denoised ${formatClock(entry.sampleCleanup.durationSeconds)}`
         : `${formatCount(entry.textLength)} characters`,

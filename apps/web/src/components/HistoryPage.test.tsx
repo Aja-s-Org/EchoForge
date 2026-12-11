@@ -198,6 +198,34 @@ describe('history page (#118)', () => {
     });
   });
 
+  it('labels an enhancement by its mode (#204)', async () => {
+    const modes = ['denoise', 'strong_denoise', 'remove_music', 'restore'] as const;
+    setup((url) =>
+      url.startsWith('/api/voice/history?')
+        ? json(200, {
+            entries: modes.map((mode, index) =>
+              entry({
+                jobId: String(index).repeat(32),
+                kind: 'enhance',
+                enhancement: { mode, durationSeconds: 62, fileName: `${mode}.wav` },
+                textLength: 0,
+                firstLine: '',
+                backend: mode === 'denoise' ? 'cpu' : 'gpu',
+              })
+            ),
+          })
+        : undefined
+    );
+
+    const list = await screen.findByRole('list', { name: 'Clone history' });
+    const rows = within(list).getAllByRole('listitem');
+    const row = (index: number) => within(rows[index] as HTMLElement);
+    expect(row(0).getByText(/Enhance · noise removed · 1:02 · CPU/)).toBeTruthy();
+    expect(row(1).getByText(/Enhance · heavy noise removed · 1:02 · GPU/)).toBeTruthy();
+    expect(row(2).getByText(/Enhance · music removed · 1:02 · GPU/)).toBeTruthy();
+    expect(row(3).getByText(/Enhance · speech restored · 1:02 · GPU/)).toBeTruthy();
+  });
+
   it('lists enhancement jobs by file name, worded for a recording (#162)', async () => {
     const { user } = setup((url) =>
       url.startsWith('/api/voice/history?')

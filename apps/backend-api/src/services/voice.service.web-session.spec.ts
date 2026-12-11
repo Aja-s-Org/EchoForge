@@ -504,6 +504,38 @@ describe('VoiceService web sessions', () => {
       expect(await store.list()).toEqual([]);
     });
 
+    describe('a recording over the CPU limit (#204)', () => {
+      // remove_music: the CPU takes 300 s of recording, and 301 s is an
+      // estimated 2,197 s there, under the 4,500 s routing threshold.
+      const long = { ...request, mode: 'remove_music' as const, durationSeconds: 301 };
+
+      it('runs it on the GPU as a GPU-only job when routing is on', async () => {
+        vi.stubEnv('VOICE_GPU_THRESHOLD_SECONDS', '4500');
+        const result = await service.enhanceVoice(long);
+
+        expect(result.estimatedTime).toBe(Math.ceil(280 + 301 * 0.12));
+        const job = (await store.get(result.jobId))!;
+        expect(job.backend).toBe('gpu');
+        expect(job.metadata).toEqual({ gpuFallback: { gpuOnly: true } });
+      });
+
+      it('keeps a CPU fallback for a GPU job the CPU could also take', async () => {
+        vi.stubEnv('VOICE_GPU_THRESHOLD_SECONDS', '300');
+        const result = await service.enhanceVoice({ ...long, durationSeconds: 60 });
+
+        const job = (await store.get(result.jobId))!;
+        expect(job.backend).toBe('gpu');
+        expect(job.metadata).toEqual({ gpuFallback: { estimatedTime: 90 + 60 * 7 } });
+      });
+
+      it('refuses it with the CPU limit when routing is off', async () => {
+        await expect(service.enhanceVoice(long)).rejects.toThrow(
+          /longest this deployment enhances is 300 s/,
+        );
+        expect(await store.list()).toEqual([]);
+      });
+    });
+
     it('refuses another tab’s upload with 404', async () => {
       await expect(
         service.enhanceVoice({ ...request, audioFile: sampleKey(SID_B) }, undefined, SID_A),

@@ -30,9 +30,13 @@ const CREDITS: CreditSummary = {
   remainingSeconds: 900,
 };
 
-function estimate(durationSeconds: number, maxDurationSeconds = 3600): EnhanceEstimate {
+function estimate(
+  durationSeconds: number,
+  maxDurationSeconds = 3600,
+  mode: EnhanceEstimate['mode'] = 'denoise'
+): EnhanceEstimate {
   return {
-    mode: 'denoise',
+    mode,
     durationSeconds,
     estimatedSeconds: 82,
     creditSeconds: Math.max(1, Math.ceil(durationSeconds * 0.25)),
@@ -48,8 +52,9 @@ function setup(maxDurationSeconds = 3600) {
     const url = String(input);
     calls.push({ url, body: typeof init?.body === 'string' ? init.body : undefined });
     if (url.includes('/voice/enhance/estimate')) {
-      const seconds = Number(new URL(url, 'http://x').searchParams.get('durationSeconds'));
-      return json(200, estimate(seconds, maxDurationSeconds));
+      const params = new URL(url, 'http://x').searchParams;
+      const seconds = Number(params.get('durationSeconds'));
+      return json(200, estimate(seconds, maxDurationSeconds, params.get('mode') as EnhanceEstimate['mode']));
     }
     if (url.endsWith('/voice/request-upload')) {
       return json(200, {
@@ -127,7 +132,9 @@ describe('Enhance page (#162)', () => {
         '/api/voice/enhance/estimate?mode=strong_denoise&durationSeconds=61.5'
       )
     );
-    expect(screen.getByText(/currently limited to about 8 minutes/)).toBeTruthy();
+    // No fixed limit in the help text (#204): the estimate reports the real one.
+    expect(screen.getByText(/Slower and uses more credits\. The result is/)).toBeTruthy();
+    expect(screen.queryByText(/limited to about/)).toBeNull();
   });
 
   it('offers generative restoration and requests the restore estimate (#170)', async () => {
@@ -146,6 +153,7 @@ describe('Enhance page (#162)', () => {
       )
     );
     expect(screen.getByText(/Regenerates speech detail instead of only filtering noise/)).toBeTruthy();
+    expect(screen.queryByText(/2\.5-minute/)).toBeNull();
   });
 
   it('refuses files the API would refuse', () => {
