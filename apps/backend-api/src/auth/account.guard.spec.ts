@@ -9,14 +9,14 @@ import {
 } from 'vitest';
 import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { createPublicKey, generateKeyPairSync, KeyObject, sign } from 'crypto';
-import { AccountGuard } from './account.guard';
-import { CognitoIdTokenVerifier } from './cognito-token-verifier';
-import { WebSessionService } from './web-session.service';
-import { WebApiKeyGuard } from './web-api-key.guard';
-import { DatabaseService } from '../services/database.service';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { AuthenticatedRequest } from '../middleware/auth.middleware';
-import { CognitoConfig } from '../config/accounts.config';
+import { AccountGuard } from './account.guard.js';
+import { CognitoIdTokenVerifier } from './cognito-token-verifier.js';
+import { WebSessionService } from './web-session.service.js';
+import { WebApiKeyGuard } from './web-api-key.guard.js';
+import { DatabaseService } from '../services/database.service.js';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
+import { AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { CognitoConfig } from '../config/accounts.config.js';
 
 const POOL: CognitoConfig = {
   region: 'us-west-2',

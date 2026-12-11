@@ -1,4 +1,4 @@
-import type { AccountClaims } from './cognito-token-verifier';
+import type { AccountClaims } from './cognito-token-verifier.js';
 
 /**
  * The Cognito group whose members are admins (#117), created in

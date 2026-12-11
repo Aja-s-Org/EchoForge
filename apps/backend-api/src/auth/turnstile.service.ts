@@ -4,7 +4,7 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { getTurnstileSecretKey } from '../config/web-session.config';
+import { getTurnstileSecretKey } from '../config/web-session.config.js';
 
 const TURNSTILE_SITEVERIFY_URL =
   'https://challenges.cloudflare.com/turnstile/v0/siteverify';

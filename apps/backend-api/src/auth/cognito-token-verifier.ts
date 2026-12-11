@@ -1,11 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import type { Jwks } from 'aws-jwt-verify/jwk';
-import { CognitoConfig, getCognitoConfig } from '../config/accounts.config';
+import { CognitoConfig, getCognitoConfig } from '../config/accounts.config.js';
 import {
   NOTIFY_LONG_ATTRIBUTE,
   notifyLongClonesFrom,
-} from '../notifications/notify-recipients';
+} from '../notifications/notify-recipients.js';
 
 export const ACCOUNT_TOKEN_VERIFIER = Symbol('ACCOUNT_TOKEN_VERIFIER');
 

@@ -5,9 +5,9 @@ import {
   NotImplementedException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { WebSessionService } from '../auth/web-session.service';
-import { getWebSessionRefreshGraceSeconds } from '../config/web-session.config';
-import { DatabaseService } from '../services/database.service';
+import { WebSessionService } from '../auth/web-session.service.js';
+import { getWebSessionRefreshGraceSeconds } from '../config/web-session.config.js';
+import { DatabaseService } from '../services/database.service.js';
 import {
   CreditIdentity,
   CreditSummary,
@@ -18,7 +18,7 @@ import {
   summarizeCredits,
   translateCreditsError,
   userAccount,
-} from './credit-policy';
+} from './credit-policy.js';
 
 export interface ClaimResponse {
   /** Clones moved to the account by this call. */

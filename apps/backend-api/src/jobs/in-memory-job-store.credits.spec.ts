@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { creditStoreContract } from './credit-store-contract';
-import { InMemoryJobStore } from './in-memory-job-store';
-import { VoiceJob } from './job-store';
+import { creditStoreContract } from './credit-store-contract.js';
+import { InMemoryJobStore } from './in-memory-job-store.js';
+import { VoiceJob } from './job-store.js';
 
 describe('InMemoryJobStore credits (#115)', () => {
   creditStoreContract(() => new InMemoryJobStore());

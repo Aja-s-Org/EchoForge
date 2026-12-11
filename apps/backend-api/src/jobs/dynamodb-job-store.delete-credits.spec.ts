@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
 import { DeleteCommand, DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { DynamoDBJobStore } from './dynamodb-job-store';
+import { DynamoDBJobStore } from './dynamodb-job-store.js';
 
 /**
  * Deleting an account's credit balances (#116): each balance is deleted only

@@ -9,8 +9,8 @@ import {
   type RunTaskCommandInput,
 } from '@aws-sdk/client-ecs';
 import { Injectable, Logger } from '@nestjs/common';
-import { JobStore, VoiceJob } from './job-store';
-import { LaunchOptions, VoiceJobLauncher } from './job-launcher';
+import { JobStore, VoiceJob } from './job-store.js';
+import { LaunchOptions, VoiceJobLauncher } from './job-launcher.js';
 
 const LAUNCH_METADATA_KEY = 'ecsLaunch';
 const MAX_METADATA_RETRIES = 8;

@@ -5,15 +5,15 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { VoiceService, wavDurationSeconds } from './voice.service';
-import { StorageService } from './storage.service';
-import { DatabaseService } from './database.service';
-import { MetricsService } from './metrics.service';
-import { VoiceInferenceService } from './voice-inference.service';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { InMemoryCloneJobQueue } from '../jobs/job-queue';
-import { JobQueueService } from '../jobs/job-queue.service';
-import { estimateCloneSeconds } from '../config/clone-estimate';
+import { VoiceService, wavDurationSeconds } from './voice.service.js';
+import { StorageService } from './storage.service.js';
+import { DatabaseService } from './database.service.js';
+import { MetricsService } from './metrics.service.js';
+import { VoiceInferenceService } from './voice-inference.service.js';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
+import { InMemoryCloneJobQueue } from '../jobs/job-queue.js';
+import { JobQueueService } from '../jobs/job-queue.service.js';
+import { estimateCloneSeconds } from '../config/clone-estimate.js';
 
 /** A minimal 16-bit mono PCM WAV file. */
 function wavFile(sampleRate: number, samples: number): Buffer {

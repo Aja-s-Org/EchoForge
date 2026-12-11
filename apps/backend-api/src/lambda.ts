@@ -4,26 +4,29 @@ import {
 } from '@aws-sdk/client-secrets-manager';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import serverlessExpress from '@codegenie/serverless-express';
+// The named export: the package is CommonJS with `export default` typings, so
+// under nodenext a default import is typed as the module object, not callable,
+// although Node hands an ES module the function itself.
+import { configure as serverlessExpress } from '@codegenie/serverless-express';
 import type { Callback, Context, Handler } from 'aws-lambda';
 
 const noCallback: Callback = () => undefined;
-import { AppModule } from './app/app.module';
-import { getTrustProxyHops } from './config/trust-proxy.config';
-import { JobDispatcherService } from './jobs/job-dispatcher.service';
-import { JobEventsService } from './jobs/job-events.service';
-import { JobFailureCleanup } from './jobs/job-failure-cleanup';
+import { AppModule } from './app/app.module.js';
+import { getTrustProxyHops } from './config/trust-proxy.config.js';
+import { JobDispatcherService } from './jobs/job-dispatcher.service.js';
+import { JobEventsService } from './jobs/job-events.service.js';
+import { JobFailureCleanup } from './jobs/job-failure-cleanup.js';
 import {
   isDynamoDbStreamEvent,
   JobTerminalStreamHandler,
-} from './jobs/job-terminal-stream';
-import { JobSweepService } from './jobs/job-sweep.service';
-import { CloneNotifier } from './notifications/clone-notifier';
+} from './jobs/job-terminal-stream.js';
+import { JobSweepService } from './jobs/job-sweep.service.js';
+import { CloneNotifier } from './notifications/clone-notifier.js';
 import {
   isSqsEvent,
   isSweepEvent,
   QueueEventHandler,
-} from './jobs/queue-event-handler';
+} from './jobs/queue-event-handler.js';
 
 /**
  * Lambda handler for AWS (#75/#78): SQS clone-jobs/job-events, EventBridge

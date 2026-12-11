@@ -1,6 +1,6 @@
 import { Injectable, Logger, HttpException, HttpStatus } from '@nestjs/common';
-import { DatabaseService } from './database.service';
-import { MetricsService } from './metrics.service';
+import { DatabaseService } from './database.service.js';
+import { MetricsService } from './metrics.service.js';
 
 export interface ErrorDetails {
   errorCode: string;

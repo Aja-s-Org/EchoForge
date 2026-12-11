@@ -4,12 +4,12 @@ import {
   NotImplementedException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { CreditsUnsupportedError, JobStore } from '../jobs/job-store';
-import { DatabaseService } from '../services/database.service';
-import { WebSessionService } from '../auth/web-session.service';
-import { CreditsService } from './credits.service';
-import { creditDay } from './credit-math';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
+import { CreditsUnsupportedError, JobStore } from '../jobs/job-store.js';
+import { DatabaseService } from '../services/database.service.js';
+import { WebSessionService } from '../auth/web-session.service.js';
+import { CreditsService } from './credits.service.js';
+import { creditDay } from './credit-math.js';
 
 const SID = 'c'.repeat(32);
 const NOW = new Date('2026-12-06T10:00:00.000Z');

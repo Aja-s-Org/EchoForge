@@ -1,7 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { AppModule } from './app/app.module';
-import { getTrustProxyHops } from './config/trust-proxy.config';
+import { AppModule } from './app/app.module.js';
+import { getTrustProxyHops } from './config/trust-proxy.config.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);

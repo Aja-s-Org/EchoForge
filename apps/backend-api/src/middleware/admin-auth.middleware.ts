@@ -5,13 +5,13 @@ import {
   AuthenticatedRequest,
   headerString,
   validateApiKey,
-} from './auth.middleware';
+} from './auth.middleware.js';
 import {
   ACCOUNT_TOKEN_VERIFIER,
   AccountTokenVerifier,
-} from '../auth/cognito-token-verifier';
-import { ADMIN_ACCOUNT_PERMISSIONS, ADMIN_ROLE } from '../auth/admin-role';
-import { AdminAccessService } from '../auth/admin-access.service';
+} from '../auth/cognito-token-verifier.js';
+import { ADMIN_ACCOUNT_PERMISSIONS, ADMIN_ROLE } from '../auth/admin-role.js';
+import { AdminAccessService } from '../auth/admin-access.service.js';
 
 /**
  * The routes AdminAuthMiddleware covers: every path under `/voice/admin/`.

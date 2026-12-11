@@ -22,8 +22,8 @@ import {
   AccountsService,
   CognitoClientLike,
   secretHash,
-} from './accounts.service';
-import { CognitoConfig } from '../config/accounts.config';
+} from './accounts.service.js';
+import { CognitoConfig } from '../config/accounts.config.js';
 
 const CONFIG: CognitoConfig = {
   region: 'us-west-2',

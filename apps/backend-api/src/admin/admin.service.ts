@@ -6,20 +6,20 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { DatabaseService } from '../services/database.service';
-import { AdminAccessService } from '../auth/admin-access.service';
-import type { VoiceConsentExemption, VoiceConsentRecord } from '../config/voice-consent';
-import { AdminUserRecord, AdminUsersService } from './admin-users.service';
+import { DatabaseService } from '../services/database.service.js';
+import { AdminAccessService } from '../auth/admin-access.service.js';
+import type { VoiceConsentExemption, VoiceConsentRecord } from '../config/voice-consent.js';
+import { AdminUserRecord, AdminUsersService } from './admin-users.service.js';
 import {
   creditDay,
   nextCreditReset,
   remainingCreditSeconds,
-} from '../credits/credit-math';
+} from '../credits/credit-math.js';
 import {
   creditsEnabled,
   translateCreditsError,
   userAccount,
-} from '../credits/credit-policy';
+} from '../credits/credit-policy.js';
 import {
   CreditBalance,
   CreditGrant,
@@ -28,7 +28,7 @@ import {
   VoiceJob,
   VoiceJobBackend,
   VoiceJobStatus,
-} from '../jobs/job-store';
+} from '../jobs/job-store.js';
 
 /** A clone as the admin tools list it (#117). Never includes the text. */
 export interface AdminClone {

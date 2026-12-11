@@ -9,12 +9,12 @@ import {
   settledCreditSeconds,
   SPEECH_SECONDS_PER_CHARACTER,
   SYLLABIC_CHARACTER_WEIGHT,
-} from './credit-math';
+} from './credit-math.js';
 import {
   SAMPLE_CLEANUP_CREDIT_RATE,
   sampleCleanupCreditSeconds,
   sampleCleanupDurationSeconds,
-} from './credit-estimate';
+} from './credit-estimate.js';
 
 describe('credit math (#115)', () => {
   it('quotes sample cleanup at the configured small add-on rate (#163)', () => {

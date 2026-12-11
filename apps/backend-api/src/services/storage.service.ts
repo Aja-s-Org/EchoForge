@@ -8,7 +8,7 @@ import {
   RESULT_PLAYBACK_DISPOSITION,
   resultContentDisposition,
   UPLOAD_URL_TTL_MS,
-} from '../config/voice-constants';
+} from '../config/voice-constants.js';
 
 @Injectable()
 export class StorageService {

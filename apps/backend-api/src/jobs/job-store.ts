@@ -1,10 +1,10 @@
 import { createHash, randomBytes } from 'crypto';
-import { JobEvent } from './job-event';
-import { settledCreditSeconds } from '../credits/credit-math';
-import { sampleCleanupCreditSeconds } from '../credits/credit-estimate';
-import { enhanceCreditSeconds } from '../config/enhance-estimate';
-import type { VoiceConsentExemption, VoiceConsentRecord } from '../config/voice-consent';
-import type { EnhanceMode } from '../config/voice-constants';
+import { JobEvent } from './job-event.js';
+import { settledCreditSeconds } from '../credits/credit-math.js';
+import { sampleCleanupCreditSeconds } from '../credits/credit-estimate.js';
+import { enhanceCreditSeconds } from '../config/enhance-estimate.js';
+import type { VoiceConsentExemption, VoiceConsentRecord } from '../config/voice-consent.js';
+import type { EnhanceMode } from '../config/voice-constants.js';
 
 /**
  * Lifecycle of a voice job.

@@ -6,17 +6,17 @@ import {
   NotImplementedException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { firstLine, HistoryService } from './history.service';
-import { DatabaseService } from './database.service';
-import { StorageService } from './storage.service';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
+import { firstLine, HistoryService } from './history.service.js';
+import { DatabaseService } from './database.service.js';
+import { StorageService } from './storage.service.js';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
 import {
   JobStore,
   NewVoiceJob,
   OwnerHistoryUnsupportedError,
   VoiceJob,
-} from '../jobs/job-store';
-import { RESULT_AUDIO_TTL_MS } from '../config/voice-constants';
+} from '../jobs/job-store.js';
+import { RESULT_AUDIO_TTL_MS } from '../config/voice-constants.js';
 
 const HOUR = 60 * 60 * 1000;
 

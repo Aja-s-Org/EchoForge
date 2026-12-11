@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitText } from './text-split';
+import { splitText } from './text-split.js';
 
 describe('splitText (#52)', () => {
   it('returns the normalised text when it is not split', () => {

@@ -21,13 +21,13 @@ import {
   SignUpCommand,
 } from '@aws-sdk/client-cognito-identity-provider';
 import { createHmac } from 'crypto';
-import { CognitoConfig, getCognitoConfig } from '../config/accounts.config';
-import { RateLimitException } from '../auth/rate-limit.exception';
-import { isAdmin } from '../auth/admin-role';
+import { CognitoConfig, getCognitoConfig } from '../config/accounts.config.js';
+import { RateLimitException } from '../auth/rate-limit.exception.js';
+import { isAdmin } from '../auth/admin-role.js';
 import {
   NOTIFY_LONG_ATTRIBUTE,
   notifyLongClonesFrom,
-} from '../notifications/notify-recipients';
+} from '../notifications/notify-recipients.js';
 
 /** The subset of the SDK client the service uses; replaced in tests. */
 export interface CognitoClientLike {

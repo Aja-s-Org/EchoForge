@@ -6,8 +6,8 @@ import {
   failedJobIdFrom,
   isDynamoDbStreamEvent,
   terminalTransitionFrom,
-} from './job-terminal-stream';
-import { isSqsEvent } from './queue-event-handler';
+} from './job-terminal-stream.js';
+import { isSqsEvent } from './queue-event-handler.js';
 
 const JOB = 'a'.repeat(32);
 

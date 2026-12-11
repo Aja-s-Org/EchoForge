@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ipLimitKey } from './ip-limit-key';
+import { ipLimitKey } from './ip-limit-key.js';
 
 describe('ipLimitKey', () => {
   it('keys an IPv4 address by itself', () => {

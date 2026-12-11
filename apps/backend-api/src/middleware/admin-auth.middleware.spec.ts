@@ -2,19 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExecutionContext, HttpException, Type } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Response } from 'express';
-import { AdminAuthMiddleware } from './admin-auth.middleware';
-import { AuthenticatedRequest } from './auth.middleware';
-import { RolesGuard } from '../auth/roles.guard';
-import { WebSessionService } from '../auth/web-session.service';
+import { AdminAuthMiddleware } from './admin-auth.middleware.js';
+import { AuthenticatedRequest } from './auth.middleware.js';
+import { RolesGuard } from '../auth/roles.guard.js';
+import { WebSessionService } from '../auth/web-session.service.js';
 import type {
   AccountClaims,
   AccountTokenVerifier,
-} from '../auth/cognito-token-verifier';
-import { VoiceAdminController } from '../app/voice-admin.controller';
-import { AdminController } from '../app/admin.controller';
-import { DatabaseService } from '../services/database.service';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import { AdminAccessService } from '../auth/admin-access.service';
+} from '../auth/cognito-token-verifier.js';
+import { VoiceAdminController } from '../app/voice-admin.controller.js';
+import { AdminController } from '../app/admin.controller.js';
+import { DatabaseService } from '../services/database.service.js';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
+import { AdminAccessService } from '../auth/admin-access.service.js';
 
 const ADMIN_TOKEN = 'admin.id.token';
 const USER_TOKEN = 'user.id.token';

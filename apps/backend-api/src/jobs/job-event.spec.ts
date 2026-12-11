@@ -3,7 +3,7 @@ import {
   jobEventValidationErrors,
   loadJobEventSchema,
   validateJobEvent,
-} from './job-event';
+} from './job-event.js';
 
 const valid = {
   jobId: 'a'.repeat(32),

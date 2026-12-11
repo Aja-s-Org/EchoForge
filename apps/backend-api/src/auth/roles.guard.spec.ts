@@ -3,14 +3,14 @@ import { ExecutionContext, HttpException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
 import { Response } from 'express';
-import { RolesGuard } from './roles.guard';
-import { WebSessionService } from './web-session.service';
-import { VoiceAdminController } from '../app/voice-admin.controller';
-import { AuthMiddleware, AuthenticatedRequest } from '../middleware/auth.middleware';
-import { DatabaseService } from '../services/database.service';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import type { VoiceService } from '../services/voice.service';
-import type { MetricsService } from '../services/metrics.service';
+import { RolesGuard } from './roles.guard.js';
+import { WebSessionService } from './web-session.service.js';
+import { VoiceAdminController } from '../app/voice-admin.controller.js';
+import { AuthMiddleware, AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { DatabaseService } from '../services/database.service.js';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
+import type { VoiceService } from '../services/voice.service.js';
+import type { MetricsService } from '../services/metrics.service.js';
 
 type AdminHandler = 'getMetrics' | 'getQueueStats' | 'getPerformanceStats' | 'listJobs';
 

@@ -8,7 +8,7 @@ import {
   getEnhanceTimeModel,
   maxEnhanceSeconds,
   routeEnhancement,
-} from './enhance-estimate';
+} from './enhance-estimate.js';
 
 describe('enhancement estimates (#162)', () => {
   it('uses the defaults: 90 s start-up, 0.075 s per second, an hour at most, 0.25 credits', () => {

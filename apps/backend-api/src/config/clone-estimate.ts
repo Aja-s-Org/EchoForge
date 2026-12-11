@@ -9,7 +9,7 @@
  * Chatterbox needs no sample transcript, so VOICE_CLONE_TRANSCRIBE_SECONDS and
  * VOICE_GPU_TRANSCRIBE_SECONDS are not read.
  */
-import { positive } from './env-number';
+import { positive } from './env-number.js';
 
 /** Fixed per-clone time: execution start, model copy and load, upload. */
 export const DEFAULT_CLONE_STARTUP_SECONDS = 110;

@@ -1,5 +1,5 @@
 import { TransactWriteCommandInput } from '@aws-sdk/lib-dynamodb';
-import { VoiceJob } from './job-store';
+import { VoiceJob } from './job-store.js';
 
 /**
  * Job item mapping for the DynamoDB job store: (de)serialising jobs, building

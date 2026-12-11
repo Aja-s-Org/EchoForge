@@ -1,24 +1,24 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
-import { SettingsController } from './settings.controller';
-import { AccountGuard } from '../auth/account.guard';
+import { SettingsController } from './settings.controller.js';
+import { AccountGuard } from '../auth/account.guard.js';
 import {
   AccountAccessGuard,
   AccountAccessRequest,
-} from '../auth/account-access.guard';
+} from '../auth/account-access.guard.js';
 import {
   AccountSettingsService,
   incorrectPassword,
-} from '../accounts/account-settings.service';
-import { AccountDeletionService } from '../accounts/account-deletion.service';
-import { AccountSecurityService } from '../accounts/account-security.service';
+} from '../accounts/account-settings.service.js';
+import { AccountDeletionService } from '../accounts/account-deletion.service.js';
+import { AccountSecurityService } from '../accounts/account-security.service.js';
 import {
   ChangeEmailSchema,
   DeleteAccountSchema,
   UpdateProfileSchema,
   VerifyEmailSchema,
-} from './dto/settings.schemas';
+} from './dto/settings.schemas.js';
 
 function controller() {
   const settings = {

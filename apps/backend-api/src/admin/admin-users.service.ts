@@ -19,9 +19,9 @@ import {
   type ListUsersCommandOutput,
   type UserType,
 } from '@aws-sdk/client-cognito-identity-provider';
-import type { CognitoClientLike } from '../accounts/accounts.service';
-import { CognitoConfig, getCognitoConfig } from '../config/accounts.config';
-import { ADMIN_GROUP } from '../auth/admin-role';
+import type { CognitoClientLike } from '../accounts/accounts.service.js';
+import { CognitoConfig, getCognitoConfig } from '../config/accounts.config.js';
+import { ADMIN_GROUP } from '../auth/admin-role.js';
 
 /** One account as the admin tools show it (#117). */
 export interface AdminUserRecord {

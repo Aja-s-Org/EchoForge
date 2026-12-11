@@ -15,7 +15,7 @@ import {
 import { NestFactory } from '@nestjs/core';
 import type { NextFunction, Request, Response } from 'express';
 import type { AddressInfo } from 'node:net';
-import { ADMIN_ROUTES_PATH } from './admin-auth.middleware';
+import { ADMIN_ROUTES_PATH } from './admin-auth.middleware.js';
 
 /** Stands in for AdminAuthMiddleware: marks the requests it runs on. */
 @Injectable()

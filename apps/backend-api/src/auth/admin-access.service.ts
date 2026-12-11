@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DatabaseService } from '../services/database.service';
-import type { AccountClaims } from './cognito-token-verifier';
-import { isAdmin } from './admin-role';
+import { DatabaseService } from '../services/database.service.js';
+import type { AccountClaims } from './cognito-token-verifier.js';
+import { isAdmin } from './admin-role.js';
 
 /** How long one instance trusts a disabled-marker read. */
 export const DISABLED_CACHE_MS = 5_000;

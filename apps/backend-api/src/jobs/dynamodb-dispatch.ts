@@ -3,7 +3,7 @@ import {
   TransactWriteCommandInput,
   UpdateCommand,
 } from '@aws-sdk/lib-dynamodb';
-import { creditSettlement } from './dynamodb-credit-settlement';
+import { creditSettlement } from './dynamodb-credit-settlement.js';
 import {
   counterRelease,
   counterReserve,
@@ -11,12 +11,12 @@ import {
   getSlot,
   slotDelete,
   slotId,
-} from './dynamodb-dispatch-slots';
-import { applyPatch, jobCondition, jobUpdate } from './dynamodb-job-codec';
-import { DynamoJobDb, isConflict, MAX_RETRIES } from './dynamodb-job-db';
-import { getJob, getJobRecord } from './dynamodb-job-reads';
-import { releaseJobLimit } from './dynamodb-web-limits';
-import { JobEvent } from './job-event';
+} from './dynamodb-dispatch-slots.js';
+import { applyPatch, jobCondition, jobUpdate } from './dynamodb-job-codec.js';
+import { DynamoJobDb, isConflict, MAX_RETRIES } from './dynamodb-job-db.js';
+import { getJob, getJobRecord } from './dynamodb-job-reads.js';
+import { releaseJobLimit } from './dynamodb-web-limits.js';
+import { JobEvent } from './job-event.js';
 import {
   DEFAULT_VOICE_GPU_MAX_CONCURRENT,
   DispatchReservation,
@@ -26,7 +26,7 @@ import {
   isTerminalStatus,
   jobTaskCount,
   VoiceJob,
-} from './job-store';
+} from './job-store.js';
 
 /**
  * Dispatch reservations and worker events of the DynamoDB job store.

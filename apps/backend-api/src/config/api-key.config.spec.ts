@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getConfiguredApiKeys, validateApiKey } from './api-key.config';
+import { getConfiguredApiKeys, validateApiKey } from './api-key.config.js';
 
 describe('validateApiKey', () => {
   afterEach(() => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { InMemoryJobStore } from './in-memory-job-store';
-import { CreateWebSessionInput } from './job-store';
+import { InMemoryJobStore } from './in-memory-job-store.js';
+import { CreateWebSessionInput } from './job-store.js';
 
 const SID = 'a'.repeat(32);
 const now = new Date('2026-01-01T12:00:00.000Z');

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { WebSessionController } from './web-session.controller';
-import { WebSessionService } from '../auth/web-session.service';
-import { RateLimitException } from '../auth/rate-limit.exception';
-import { DatabaseService } from '../services/database.service';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
-import type { AccountTokenVerifier } from '../auth/cognito-token-verifier';
-import { AdminAccessService } from '../auth/admin-access.service';
+import { WebSessionController } from './web-session.controller.js';
+import { WebSessionService } from '../auth/web-session.service.js';
+import { RateLimitException } from '../auth/rate-limit.exception.js';
+import { DatabaseService } from '../services/database.service.js';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
+import type { AccountTokenVerifier } from '../auth/cognito-token-verifier.js';
+import { AdminAccessService } from '../auth/admin-access.service.js';
 
 const ADMIN_TOKEN = 'admin.id.token';
 const USER_TOKEN = 'user.id.token';

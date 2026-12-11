@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { InMemoryJobStore } from './in-memory-job-store';
-import { InMemoryCloneJobQueue } from './job-queue';
-import { JobDispatcherService } from './job-dispatcher.service';
-import { JobEventsService } from './job-events.service';
-import { JobQueueService } from './job-queue.service';
-import { JobSweepService } from './job-sweep.service';
+import { InMemoryJobStore } from './in-memory-job-store.js';
+import { InMemoryCloneJobQueue } from './job-queue.js';
+import { JobDispatcherService } from './job-dispatcher.service.js';
+import { JobEventsService } from './job-events.service.js';
+import { JobQueueService } from './job-queue.service.js';
+import { JobSweepService } from './job-sweep.service.js';
 import {
   isSqsEvent,
   QueueEventHandler,
   QueueEventTargets,
   SqsRecord,
   SWEEP_EVENT,
-} from './queue-event-handler';
+} from './queue-event-handler.js';
 
 const CLONE_JOBS_ARN = 'arn:aws:sqs:us-west-2:123456789012:echoforge-clone-jobs';
 const JOB_EVENTS_ARN = 'arn:aws:sqs:us-west-2:123456789012:echoforge-job-events.fifo';

@@ -1,7 +1,7 @@
 import { ExecutionContext, Injectable, NestMiddleware, Logger } from '@nestjs/common';
 import { Request, Response, NextFunction } from 'express';
-import { validateApiKey } from '../config/api-key.config';
-import type { AccountClaims } from '../auth/cognito-token-verifier';
+import { validateApiKey } from '../config/api-key.config.js';
+import type { AccountClaims } from '../auth/cognito-token-verifier.js';
 
 export interface AuthenticatedRequest extends Request {
   user?: {

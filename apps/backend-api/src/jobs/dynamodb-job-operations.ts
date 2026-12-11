@@ -5,8 +5,8 @@ import {
   TransactWriteCommand,
   UpdateCommand,
 } from '@aws-sdk/lib-dynamodb';
-import { creditSettlement } from './dynamodb-credit-settlement';
-import { getSlot, slotOwnerUpdate } from './dynamodb-dispatch-slots';
+import { creditSettlement } from './dynamodb-credit-settlement.js';
+import { getSlot, slotOwnerUpdate } from './dynamodb-dispatch-slots.js';
 import {
   applyPatch,
   AttributeMap,
@@ -16,7 +16,7 @@ import {
   liveJobs,
   serializeJob,
   toEpochSeconds,
-} from './dynamodb-job-codec';
+} from './dynamodb-job-codec.js';
 import {
   DynamoJobDb,
   isConflict,
@@ -24,13 +24,13 @@ import {
   queryAll,
   scanAll,
   waitBeforeRetry,
-} from './dynamodb-job-db';
-import { getJobRecord } from './dynamodb-job-reads';
+} from './dynamodb-job-db.js';
+import { getJobRecord } from './dynamodb-job-reads.js';
 import {
   getJobLimit,
   jobLimitUpdate,
   releaseJobLimit,
-} from './dynamodb-web-limits';
+} from './dynamodb-web-limits.js';
 import {
   claimTransition,
   DeleteOwnedJobOutcome,
@@ -46,7 +46,7 @@ import {
   OwnerJobsPage,
   VOICE_JOB_STATUSES,
   VoiceJob,
-} from './job-store';
+} from './job-store.js';
 
 /**
  * Job reads and writes of the DynamoDB job store: create, claim, update,

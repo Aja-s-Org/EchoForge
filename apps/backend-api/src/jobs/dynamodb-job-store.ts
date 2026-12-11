@@ -9,16 +9,16 @@ import {
   grantCredits,
   isOwnerDisabled,
   setOwnerDisabled,
-} from './dynamodb-credit-balances';
-import { settleTerminalCredits } from './dynamodb-credit-settlement';
+} from './dynamodb-credit-balances.js';
+import { settleTerminalCredits } from './dynamodb-credit-settlement.js';
 import {
   applyEvent,
   failQueuedJob,
   releaseDispatch,
   rerouteQueuedJob,
   reserveDispatch,
-} from './dynamodb-dispatch';
-import { DynamoJobDb } from './dynamodb-job-db';
+} from './dynamodb-dispatch.js';
+import { DynamoJobDb } from './dynamodb-job-db.js';
 import {
   cancelQueuedJob,
   claimJob,
@@ -32,8 +32,8 @@ import {
   listRecentJobs,
   recordPartOutput,
   updateJob,
-} from './dynamodb-job-operations';
-import { getJob } from './dynamodb-job-reads';
+} from './dynamodb-job-operations.js';
+import { getJob } from './dynamodb-job-reads.js';
 import {
   claimNotification,
   failActiveJob,
@@ -43,7 +43,7 @@ import {
   releaseNotification,
   releaseTerminalSlots,
   requeueExpiredDispatch,
-} from './dynamodb-job-sweep';
+} from './dynamodb-job-sweep.js';
 import {
   claimWebSession,
   countActiveWebSessionJobs,
@@ -56,8 +56,8 @@ import {
   refreshWebSession,
   returnAccountAllowance,
   takeAccountAllowance,
-} from './dynamodb-web-sessions';
-import { JobEvent } from './job-event';
+} from './dynamodb-web-sessions.js';
+import { JobEvent } from './job-event.js';
 import {
   AccountAllowanceInput,
   AccountAllowanceResult,
@@ -85,9 +85,9 @@ import {
   VOICE_JOB_TTL_MS,
   VoiceJob,
   WebSessionRecord,
-} from './job-store';
+} from './job-store.js';
 
-export { OWNER_INDEX } from './dynamodb-job-operations';
+export { OWNER_INDEX } from './dynamodb-job-operations.js';
 
 export interface DynamoDBJobStoreOptions {
   tableName?: string;

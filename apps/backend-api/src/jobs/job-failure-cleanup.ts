@@ -1,9 +1,9 @@
 import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
-import { JobStore, VoiceJob } from './job-store';
-import { JOB_STORE } from './job-store.factory';
-import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from './job-launcher';
-import { JobEventsService } from './job-events.service';
-import { StorageService } from '../services/storage.service';
+import { JobStore, VoiceJob } from './job-store.js';
+import { JOB_STORE } from './job-store.factory.js';
+import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from './job-launcher.js';
+import { JobEventsService } from './job-events.service.js';
+import { StorageService } from '../services/storage.service.js';
 
 /** The storage calls cleanup needs; StorageService provides them. */
 export type CleanupStorage = Pick<StorageService, 'deleteFile' | 'listFiles'>;

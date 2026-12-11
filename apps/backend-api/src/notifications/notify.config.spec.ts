@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getVoiceNotifyConfig, normalizeSiteUrl } from './notify.config';
+import { getVoiceNotifyConfig, normalizeSiteUrl } from './notify.config.js';
 
 describe('getVoiceNotifyConfig (#120)', () => {
   it('defaults to five minutes, the log mailer, and off without a site URL', () => {

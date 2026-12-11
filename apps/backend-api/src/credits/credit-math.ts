@@ -8,7 +8,7 @@ export {
   estimateCreditSeconds,
   SPEECH_SECONDS_PER_CHARACTER,
   SYLLABIC_CHARACTER_WEIGHT,
-} from './credit-estimate';
+} from './credit-estimate.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Balance items outlive their day by a few days, then DynamoDB TTL removes them. */

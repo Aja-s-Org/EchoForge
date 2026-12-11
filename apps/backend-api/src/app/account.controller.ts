@@ -8,21 +8,21 @@ import {
   ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
-import { AccountGuard } from '../auth/account.guard';
-import { isAdmin } from '../auth/admin-role';
-import { TurnstileService } from '../auth/turnstile.service';
+import { AccountGuard } from '../auth/account.guard.js';
+import { isAdmin } from '../auth/admin-role.js';
+import { TurnstileService } from '../auth/turnstile.service.js';
 import {
   AccountSession,
   AccountsService,
   CodeDelivery,
-} from '../accounts/accounts.service';
-import { isAccountsTurnstileRequired } from '../config/accounts.config';
+} from '../accounts/accounts.service.js';
+import { isAccountsTurnstileRequired } from '../config/accounts.config.js';
 import {
   clientIpFromRequest,
   ClientRequestLike,
-} from '../config/trust-proxy.config';
-import { AuthenticatedRequest } from '../middleware/auth.middleware';
-import { ZodValidationPipe } from '../pipes/zod-validation.pipe';
+} from '../config/trust-proxy.config.js';
+import { AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { ZodValidationPipe } from '../pipes/zod-validation.pipe.js';
 import {
   ConfirmSignUpDto,
   ConfirmSignUpSchema,
@@ -40,7 +40,7 @@ import {
   ResetPasswordSchema,
   SignUpDto,
   SignUpSchema,
-} from './dto/account.schemas';
+} from './dto/account.schemas.js';
 
 /** Turnstile widget actions; a token minted for one is refused by the others. */
 export const ACCOUNT_TURNSTILE_ACTIONS = {

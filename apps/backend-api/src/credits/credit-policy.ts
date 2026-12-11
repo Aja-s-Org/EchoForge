@@ -7,16 +7,16 @@ import {
   CreditAccount,
   CreditBalance,
   CreditsUnsupportedError,
-} from '../jobs/job-store';
-import { ipLimitKey } from '../config/ip-limit-key';
-import { getWebSessionMaxAgeSeconds } from '../config/web-session.config';
+} from '../jobs/job-store.js';
+import { ipLimitKey } from '../config/ip-limit-key.js';
+import { getWebSessionMaxAgeSeconds } from '../config/web-session.config.js';
 import {
   creditBalanceExpiresAt,
   creditDay,
   formatCreditMinutes,
   nextCreditReset,
   remainingCreditSeconds,
-} from './credit-math';
+} from './credit-math.js';
 
 /** Signed-in users: 15 minutes of audio a day, reset at 00:00 UTC (#115). */
 export const DEFAULT_USER_DAILY_MINUTES = 15;

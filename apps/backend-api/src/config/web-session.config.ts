@@ -1,4 +1,4 @@
-import { nonNegativeIntegerEnv, positiveIntegerEnv } from './env-number';
+import { nonNegativeIntegerEnv, positiveIntegerEnv } from './env-number.js';
 
 /** Defaults shared by the web-session service and its tests. */
 export const DEFAULT_WEB_SESSION_TTL_SECONDS = 12 * 60 * 60;

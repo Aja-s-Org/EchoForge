@@ -5,8 +5,8 @@ import {
   ENHANCE_MODES,
   ENHANCE_OUTPUT_FORMATS,
   ENHANCE_SAMPLE_RATES,
-} from '../../config/voice-constants';
-import { UPLOAD_KEY_PATTERN } from './voice.schemas';
+} from '../../config/voice-constants.js';
+import { UPLOAD_KEY_PATTERN } from './voice.schemas.js';
 
 /** Longer than any limit a deployment can set; the service applies the real one. */
 const MAX_DECLARED_SECONDS = 24 * 60 * 60;

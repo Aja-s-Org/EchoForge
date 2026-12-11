@@ -9,17 +9,17 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
-import { AccountGuard } from '../auth/account.guard';
+import { AccountGuard } from '../auth/account.guard.js';
 import {
   AccountAccessGuard,
   AccountAccessRequest,
-} from '../auth/account-access.guard';
-import type { AccountClaims } from '../auth/cognito-token-verifier';
-import { AccountDeletionService } from '../accounts/account-deletion.service';
-import { AccountSecurityService } from '../accounts/account-security.service';
-import { AccountSettingsService } from '../accounts/account-settings.service';
-import { CodeDelivery } from '../accounts/accounts.service';
-import { ZodValidationPipe } from '../pipes/zod-validation.pipe';
+} from '../auth/account-access.guard.js';
+import type { AccountClaims } from '../auth/cognito-token-verifier.js';
+import { AccountDeletionService } from '../accounts/account-deletion.service.js';
+import { AccountSecurityService } from '../accounts/account-security.service.js';
+import { AccountSettingsService } from '../accounts/account-settings.service.js';
+import { CodeDelivery } from '../accounts/accounts.service.js';
+import { ZodValidationPipe } from '../pipes/zod-validation.pipe.js';
 import {
   ChangeEmailDto,
   ChangeEmailSchema,
@@ -29,7 +29,7 @@ import {
   UpdateProfileSchema,
   VerifyEmailDto,
   VerifyEmailSchema,
-} from './dto/settings.schemas';
+} from './dto/settings.schemas.js';
 
 /**
  * The logged-in user's settings (#116). Every route needs

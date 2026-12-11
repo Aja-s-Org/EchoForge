@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { JobDispatcherService } from './job-dispatcher.service';
-import { InMemoryCloneJobQueue } from './job-queue';
-import { LocalQueueBridge } from './local-queue-bridge';
+import { JobDispatcherService } from './job-dispatcher.service.js';
+import { InMemoryCloneJobQueue } from './job-queue.js';
+import { LocalQueueBridge } from './local-queue-bridge.js';
 
 describe('LocalQueueBridge', () => {
   it('delivers in-memory publishes to the dispatcher', async () => {

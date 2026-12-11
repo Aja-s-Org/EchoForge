@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clientIpFromRequest, getTrustProxyHops } from './trust-proxy.config';
+import { clientIpFromRequest, getTrustProxyHops } from './trust-proxy.config.js';
 
 describe('clientIpFromRequest', () => {
   afterEach(() => {

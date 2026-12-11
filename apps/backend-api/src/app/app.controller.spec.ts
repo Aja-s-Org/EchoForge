@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { UnprocessableEntityException } from '@nestjs/common';
-import { AppController } from './app.controller';
-import { StorageService } from '../services/storage.service';
-import type { ProcessVoiceDto, RequestUploadDto } from './dto/voice.schemas';
+import { AppController } from './app.controller.js';
+import { StorageService } from '../services/storage.service.js';
+import type { ProcessVoiceDto, RequestUploadDto } from './dto/voice.schemas.js';
 
 describe('AppController', () => {
   let controller: AppController;

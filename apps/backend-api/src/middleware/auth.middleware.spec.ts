@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextFunction, Response } from 'express';
-import { AuthMiddleware, AuthenticatedRequest } from './auth.middleware';
-import { WebSessionService } from '../auth/web-session.service';
-import { DatabaseService } from '../services/database.service';
-import { InMemoryJobStore } from '../jobs/in-memory-job-store';
+import { AuthMiddleware, AuthenticatedRequest } from './auth.middleware.js';
+import { WebSessionService } from '../auth/web-session.service.js';
+import { DatabaseService } from '../services/database.service.js';
+import { InMemoryJobStore } from '../jobs/in-memory-job-store.js';
 
 describe('AuthMiddleware', () => {
   let middleware: AuthMiddleware;

@@ -6,10 +6,10 @@ import {
 import {
   AccountController,
   ACCOUNT_TURNSTILE_ACTIONS,
-} from './account.controller';
-import { AccountsService } from '../accounts/accounts.service';
-import { TurnstileService } from '../auth/turnstile.service';
-import { AuthenticatedRequest } from '../middleware/auth.middleware';
+} from './account.controller.js';
+import { AccountsService } from '../accounts/accounts.service.js';
+import { TurnstileService } from '../auth/turnstile.service.js';
+import { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 
 const req = { headers: {}, ip: '203.0.113.7' };
 

@@ -13,6 +13,8 @@ node dist/apps/backend-api/main.js
 
 Locally, with no environment set, jobs are kept in memory (`JOB_STORE=memory`) and run in-process against `VOICE_INFERENCE_URL` (`VOICE_JOB_LAUNCHER=local`). Every variable is listed on [Configuration](/api/configuration).
 
+The app is an ES module package (`"type": "module"`, TypeScript `module: nodenext`), as NestJS 12 requires. `tsc` compiles it file by file and Node runs the output as it is, so a relative import names the compiled file: `import { AppModule } from './app/app.module.js'`. Use `import.meta.dirname` where CommonJS had `__dirname`.
+
 Coverage reports are written to `coverage/apps/backend-api/`.
 
 ## Enhancement

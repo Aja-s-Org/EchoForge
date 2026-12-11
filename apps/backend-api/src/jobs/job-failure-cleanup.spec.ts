@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { InMemoryJobStore } from './in-memory-job-store';
-import { JobEventsService } from './job-events.service';
+import { InMemoryJobStore } from './in-memory-job-store.js';
+import { JobEventsService } from './job-events.service.js';
 import {
   InlineJobFailureHook,
   JobFailureCleanup,
@@ -8,8 +8,8 @@ import {
   StreamJobFailureHook,
   jobFailureCleanupMode,
   jobFileKeys,
-} from './job-failure-cleanup';
-import { JobEvent } from './job-event';
+} from './job-failure-cleanup.js';
+import { JobEvent } from './job-event.js';
 
 const SID = 'd'.repeat(32);
 const taskArns = { '0': 'arn:task/0', '1': 'arn:task/1' };

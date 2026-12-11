@@ -7,10 +7,10 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { VoiceService } from '../services/voice.service';
-import { MetricsService } from '../services/metrics.service';
-import { DatabaseService } from '../services/database.service';
-import { RequireRoles, RequirePermissions, RolesGuard } from '../auth/roles.guard';
+import { VoiceService } from '../services/voice.service.js';
+import { MetricsService } from '../services/metrics.service.js';
+import { DatabaseService } from '../services/database.service.js';
+import { RequireRoles, RequirePermissions, RolesGuard } from '../auth/roles.guard.js';
 
 export interface MetricsResponse {
   status: 'success';

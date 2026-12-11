@@ -8,7 +8,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import type { AuthenticatedRequest } from '../middleware/auth.middleware';
+import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 
 export const REQUIRED_ROLES_KEY = 'echoforge:required-roles';
 export const REQUIRED_PERMISSIONS_KEY = 'echoforge:required-permissions';

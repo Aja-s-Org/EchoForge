@@ -4,14 +4,14 @@ import {
   TransactWriteCommandInput,
   UpdateCommand,
 } from '@aws-sdk/lib-dynamodb';
-import { creditSettlement } from './dynamodb-credit-settlement';
+import { creditSettlement } from './dynamodb-credit-settlement.js';
 import {
   counterRelease,
   deserializeSlot,
   getSlot,
   SLOT_PREFIX,
   slotDelete,
-} from './dynamodb-dispatch-slots';
+} from './dynamodb-dispatch-slots.js';
 import {
   applyPatch,
   INTERNAL_ID_PREFIX,
@@ -19,7 +19,7 @@ import {
   jobUpdate,
   liveJobs,
   toEpochSeconds,
-} from './dynamodb-job-codec';
+} from './dynamodb-job-codec.js';
 import {
   DynamoJobDb,
   isConflict,
@@ -27,10 +27,10 @@ import {
   queryAll,
   queryUpTo,
   scanAll,
-} from './dynamodb-job-db';
-import { getJob, getJobRecord } from './dynamodb-job-reads';
-import { releaseJobLimit } from './dynamodb-web-limits';
-import { activeSweepLimit, activeSweepLimitWarning } from './job-health';
+} from './dynamodb-job-db.js';
+import { getJob, getJobRecord } from './dynamodb-job-reads.js';
+import { releaseJobLimit } from './dynamodb-web-limits.js';
+import { activeSweepLimit, activeSweepLimitWarning } from './job-health.js';
 import {
   FailActiveJobInput,
   isTerminalStatus,
@@ -40,7 +40,7 @@ import {
   SweepCutoffs,
   VOICE_JOB_STATUSES,
   VoiceJob,
-} from './job-store';
+} from './job-store.js';
 
 /**
  * Sweep support for the DynamoDB job store: finding stale jobs, failing or

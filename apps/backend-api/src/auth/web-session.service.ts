@@ -6,10 +6,10 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
-import { DatabaseService } from '../services/database.service';
-import { RateLimitException } from './rate-limit.exception';
-import { TurnstileService } from './turnstile.service';
-import { ipLimitKey } from '../config/ip-limit-key';
+import { DatabaseService } from '../services/database.service.js';
+import { RateLimitException } from './rate-limit.exception.js';
+import { TurnstileService } from './turnstile.service.js';
+import { ipLimitKey } from '../config/ip-limit-key.js';
 import {
   getTurnstileSecretKey,
   getWebSessionMaxAgeSeconds,
@@ -20,7 +20,7 @@ import {
   hasUsableSigningKey,
   isTurnstileRequired,
   WEB_SESSION_SID_BYTES,
-} from '../config/web-session.config';
+} from '../config/web-session.config.js';
 
 const SESSION_ID_PATTERN = /^[a-f0-9]{32}$/;
 

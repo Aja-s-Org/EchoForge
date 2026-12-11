@@ -3,7 +3,7 @@ import {
   VoiceJob,
   VoiceJobStatus,
   isWorkerActiveStatus,
-} from './job-store';
+} from './job-store.js';
 
 /*
  * One progress value per clone (#132) and the rules the sweep uses to fail a

@@ -8,7 +8,7 @@ import {
   OWNED_VOICE_JOB_TTL_MS,
   VoiceJob,
   usageBucketOf,
-} from './job-store';
+} from './job-store.js';
 
 /**
  * Credit behaviour every store with credits must share (#115). Called from

@@ -1,16 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BadRequestException } from '@nestjs/common';
 import type { ZodSchema } from 'zod';
-import { AdminController } from './admin.controller';
-import type { AdminService } from '../admin/admin.service';
-import type { AuthenticatedRequest } from '../middleware/auth.middleware';
-import { ZodValidationPipe } from '../pipes/zod-validation.pipe';
+import { AdminController } from './admin.controller.js';
+import type { AdminService } from '../admin/admin.service.js';
+import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { ZodValidationPipe } from '../pipes/zod-validation.pipe.js';
 import {
   AdminGrantCreditsSchema,
   AdminUsageQuerySchema,
   AdminUserParamsSchema,
   AdminUserSearchSchema,
-} from './dto/admin.schemas';
+} from './dto/admin.schemas.js';
 
 const SUB = '11111111-1111-4111-8111-111111111111';
 

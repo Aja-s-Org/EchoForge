@@ -9,8 +9,8 @@ import {
   extractApiKeyUserInfo,
   headerString,
   validateApiKey,
-} from '../middleware/auth.middleware';
-import { WebSessionService } from './web-session.service';
+} from '../middleware/auth.middleware.js';
+import { WebSessionService } from './web-session.service.js';
 
 /**
  * Accepts either a normal API key or a signed per-tab web token, but only on

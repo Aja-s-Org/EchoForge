@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
-import type { VoiceNotifyConfig } from './notify.config';
+import type { VoiceNotifyConfig } from './notify.config.js';
 
 /** One email: plain text plus a simple HTML version of the same words. */
 export interface MailMessage {

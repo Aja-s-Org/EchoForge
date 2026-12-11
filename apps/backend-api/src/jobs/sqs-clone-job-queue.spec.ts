@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SendMessageCommand } from '@aws-sdk/client-sqs';
-import { SqsCloneJobQueue } from './sqs-clone-job-queue';
+import { SqsCloneJobQueue } from './sqs-clone-job-queue.js';
 
 const queueUrl = 'https://sqs.us-west-2.amazonaws.com/123456789012/echoforge-clone-jobs';
 

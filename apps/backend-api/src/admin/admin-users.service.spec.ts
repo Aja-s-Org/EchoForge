@@ -12,8 +12,8 @@ import {
   AdminUserGlobalSignOutCommand,
   ListUsersCommand,
 } from '@aws-sdk/client-cognito-identity-provider';
-import { AdminUsersService, escapeFilterValue } from './admin-users.service';
-import type { CognitoConfig } from '../config/accounts.config';
+import { AdminUsersService, escapeFilterValue } from './admin-users.service.js';
+import type { CognitoConfig } from '../config/accounts.config.js';
 
 const CONFIG: CognitoConfig = {
   region: 'us-west-2',

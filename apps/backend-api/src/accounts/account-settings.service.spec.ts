@@ -19,10 +19,10 @@ import {
   AccountSettingsService,
   SETTINGS_ERROR_CODES,
   THEME_ATTRIBUTE,
-} from './account-settings.service';
-import { CognitoClientLike, secretHash } from './accounts.service';
-import { CognitoConfig } from '../config/accounts.config';
-import type { AccountClaims } from '../auth/cognito-token-verifier';
+} from './account-settings.service.js';
+import { CognitoClientLike, secretHash } from './accounts.service.js';
+import { CognitoConfig } from '../config/accounts.config.js';
+import type { AccountClaims } from '../auth/cognito-token-verifier.js';
 
 const CONFIG: CognitoConfig = {
   region: 'us-west-2',

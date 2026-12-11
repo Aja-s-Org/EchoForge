@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CloudFrontOriginMiddleware } from './cloudfront-origin.middleware';
+import { CloudFrontOriginMiddleware } from './cloudfront-origin.middleware.js';
 
 describe('CloudFrontOriginMiddleware', () => {
   const middleware = new CloudFrontOriginMiddleware();

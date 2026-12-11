@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { InMemoryJobStore } from './in-memory-job-store';
-import { InMemoryCloneJobQueue } from './job-queue';
-import { JobQueueService } from './job-queue.service';
-import { JobSweepService } from './job-sweep.service';
-import { JobFailureCleanup, JobFailureCleanupMode } from './job-failure-cleanup';
-import { VoiceJob } from './job-store';
+import { InMemoryJobStore } from './in-memory-job-store.js';
+import { InMemoryCloneJobQueue } from './job-queue.js';
+import { JobQueueService } from './job-queue.service.js';
+import { JobSweepService } from './job-sweep.service.js';
+import { JobFailureCleanup, JobFailureCleanupMode } from './job-failure-cleanup.js';
+import { VoiceJob } from './job-store.js';
 import {
   CloneNotifier,
   InlineCloneFinishedHook,
   StreamCloneFinishedHook,
-} from '../notifications/clone-notifier';
+} from '../notifications/clone-notifier.js';
 
 const newJob = {
   voiceSampleFile: 'uploads/sample.wav',

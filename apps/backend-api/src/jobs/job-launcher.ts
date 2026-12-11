@@ -1,11 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { VoiceJobBackend, VoiceJob } from './job-store';
-import { JobEvent, JobEventType } from './job-event';
-import { JobEventHandler } from './job-events.service';
-import { JobStore } from './job-store';
-import { StorageService } from '../services/storage.service';
-import { VoiceInferenceService } from '../services/voice-inference.service';
-import { enhanceDurationLimitSeconds } from '../config/enhance-estimate';
+import { VoiceJobBackend, VoiceJob } from './job-store.js';
+import { JobEvent, JobEventType } from './job-event.js';
+import { JobEventHandler } from './job-events.service.js';
+import { JobStore } from './job-store.js';
+import { StorageService } from '../services/storage.service.js';
+import { VoiceInferenceService } from '../services/voice-inference.service.js';
+import { enhanceDurationLimitSeconds } from '../config/enhance-estimate.js';
 
 export interface LaunchOptions {
   /** Tasks to start: one per part of a split clone (#52). Default 1. */

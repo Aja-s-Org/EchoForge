@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Agent } from 'undici';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { VoiceInferenceError, VoiceInferenceService } from './voice-inference.service';
+import { VoiceInferenceError, VoiceInferenceService } from './voice-inference.service.js';
 
 const request = {
   voiceSample: Buffer.from('RIFF....WAVE'),

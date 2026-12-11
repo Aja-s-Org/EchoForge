@@ -3,8 +3,8 @@ import {
   type AdminGetUserCommandOutput,
   CognitoIdentityProviderClient,
 } from '@aws-sdk/client-cognito-identity-provider';
-import type { CognitoClientLike } from '../accounts/accounts.service';
-import { CognitoConfig, getCognitoConfig } from '../config/accounts.config';
+import type { CognitoClientLike } from '../accounts/accounts.service.js';
+import { CognitoConfig, getCognitoConfig } from '../config/accounts.config.js';
 
 /**
  * The Cognito custom attribute behind the "Email me when long clones

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { LocalVoiceJobLauncher } from './job-launcher';
-import { EcsJobLauncher } from './ecs-job-launcher';
-import { createVoiceJobLauncher } from './job-launcher.factory';
-import { InMemoryJobStore } from './in-memory-job-store';
+import { LocalVoiceJobLauncher } from './job-launcher.js';
+import { EcsJobLauncher } from './ecs-job-launcher.js';
+import { createVoiceJobLauncher } from './job-launcher.factory.js';
+import { InMemoryJobStore } from './in-memory-job-store.js';
 
 describe('createVoiceJobLauncher', () => {
   const originalMode = process.env['VOICE_JOB_LAUNCHER'];

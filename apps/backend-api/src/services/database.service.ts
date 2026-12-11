@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { JOB_STORE } from '../jobs/job-store.factory';
+import { JOB_STORE } from '../jobs/job-store.factory.js';
 import {
   ClaimWebSessionInput,
   ClaimWebSessionResult,
@@ -20,7 +20,7 @@ import {
   RefreshWebSessionInput,
   VoiceJob,
   WebSessionRecord,
-} from '../jobs/job-store';
+} from '../jobs/job-store.js';
 
 /** Kept as an alias so existing callers do not need to change imports. */
 export type DatabaseVoiceCloningJob = VoiceJob;

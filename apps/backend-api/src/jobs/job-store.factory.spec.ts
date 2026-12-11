@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { InMemoryJobStore } from './in-memory-job-store';
-import { DynamoDBJobStore } from './dynamodb-job-store';
-import { createJobStore } from './job-store.factory';
+import { InMemoryJobStore } from './in-memory-job-store.js';
+import { DynamoDBJobStore } from './dynamodb-job-store.js';
+import { createJobStore } from './job-store.factory.js';
 
 describe('createJobStore', () => {
   const original = process.env['JOB_STORE'];
