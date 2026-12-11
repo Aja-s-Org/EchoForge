@@ -24,6 +24,12 @@ updates:
       nestjs:
         patterns:
           - '@nestjs/*'
+      # The @nx/* plugins peer-depend on each other's exact version and on
+      # nx, so one bumped alone does not install (#214).
+      nx:
+        patterns:
+          - 'nx'
+          - '@nx/*'
     commit-message:
       prefix: chore
       include: scope
