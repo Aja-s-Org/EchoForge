@@ -1,3 +1,5 @@
+import { positiveIntegerEnv } from './env-number';
+
 /**
  * User accounts (#114): a Cognito user pool and one confidential app client.
  * All three values are plain environment variables set by Terraform on the API
@@ -38,13 +40,6 @@ export function getCognitoConfig(): CognitoConfig | undefined {
 /** Settings limits per account and hour (#116); see docs/api/accounts.md. */
 export const DEFAULT_ACCOUNT_EMAIL_CHANGES_PER_HOUR = 3;
 export const DEFAULT_ACCOUNT_PASSWORD_FAILURES_PER_HOUR = 5;
-
-function positiveIntegerEnv(name: string, fallback: number): number {
-  const raw = (process.env[name] ?? '').trim();
-  if (raw === '') return fallback;
-  const value = Number(raw);
-  return Number.isInteger(value) && value > 0 ? value : fallback;
-}
 
 /** `POST /account/email` requests (each sends an email) per account and hour. */
 export function getAccountEmailChangesPerHour(): number {
