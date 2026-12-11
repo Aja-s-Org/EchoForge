@@ -23,25 +23,19 @@
       }
     },
     "test": {
-      "executor": "@nx/vitest:test",
+      "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/coverage/packages/storage-utils"],
       "options": {
-        "passWithNoTests": true,
-        "reportsDirectory": "../../coverage/packages/storage-utils"
+        "command": "vitest run",
+        "cwd": "{projectRoot}"
       }
     },
     "coverage": {
-      "executor": "@nx/vitest:test",
+      "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/coverage/packages/storage-utils"],
       "options": {
-        "passWithNoTests": true,
-        "reportsDirectory": "../../coverage/packages/storage-utils",
-        "coverage": {
-          "enabled": true,
-          "provider": "v8",
-          "reportsDirectory": "../../coverage/packages/storage-utils",
-          "reporter": ["text", "json", "html", "json-summary"]
-        }
+        "command": "vitest run --coverage",
+        "cwd": "{projectRoot}"
       }
     }
   }
