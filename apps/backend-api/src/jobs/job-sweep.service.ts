@@ -1,8 +1,9 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { JobQueueService } from './job-queue.service';
 import { JOB_STORE } from './job-store.factory';
-import { isGpuOnly } from './gpu-fallback';
+import { isGpuOnly, rerouteGpuJobToCpu } from './gpu-fallback';
 import { JobStore, VoiceJob } from './job-store';
+import { positiveEnv } from '../config/env-number';
 import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from './job-launcher';
 import { JobFailureCleanup, JobFailureHook } from './job-failure-cleanup';
 import { CloneFinishedHook, CloneNotifier } from '../notifications/clone-notifier';
@@ -219,30 +220,19 @@ export class JobSweepService {
   }
 
   private async fallbackGpuJob(job: VoiceJob, reason: string): Promise<boolean> {
-    const config = job.metadata?.['gpuFallback'];
-    if (typeof config !== 'object' || config === null || Array.isArray(config)) {
+    const result = await rerouteGpuJobToCpu(
+      this.store,
+      job,
+      `GPU capacity fallback: ${reason}`
+    );
+    if (result === 'unavailable') {
       this.logger.error(`GPU fallback is unavailable for job ${job.id}`);
-      return false;
-    }
-    const fallback = config as Record<string, unknown>;
-    const estimatedTime = fallback['estimatedTime'];
-    if (typeof estimatedTime !== 'number' || !Number.isFinite(estimatedTime)) {
+    } else if (result === 'estimate-missing') {
       this.logger.error(`GPU fallback estimate is missing for job ${job.id}`);
-      return false;
-    }
-    const partTexts = Array.isArray(fallback['partTexts'])
-      ? fallback['partTexts'].filter((item): item is string => typeof item === 'string')
-      : undefined;
-    const rerouted = await this.store.rerouteQueuedJob({
-      jobId: job.id,
-      estimatedTime,
-      ...(partTexts ? { partTexts } : {}),
-      reason: `GPU capacity fallback: ${reason}`,
-    });
-    if (rerouted) {
+    } else if (result === 'rerouted') {
       this.logger.warn(`Falling back GPU job ${job.id} to CPU: ${reason}`);
     }
-    return rerouted;
+    return result === 'rerouted';
   }
 
   private get heartbeatTimeoutMs(): number {
@@ -309,11 +299,6 @@ export class JobSweepService {
       this.logger.error(`The email for failed job ${job.id} did not go out: ${errorMessage(error)}`);
     }
   }
-}
-
-function positiveEnv(name: string, fallback: number): number {
-  const value = Number(process.env[name]);
-  return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
 function errorMessage(error: unknown): string {

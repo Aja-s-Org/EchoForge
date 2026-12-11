@@ -7,7 +7,7 @@ import {
   VoiceJob,
   jobTaskCount,
 } from './job-store';
-import { isGpuOnly } from './gpu-fallback';
+import { isGpuOnly, rerouteGpuJobToCpu } from './gpu-fallback';
 import { JOB_STORE } from './job-store.factory';
 import { VOICE_JOB_LAUNCHER, VoiceJobLauncher } from './job-launcher';
 
@@ -85,34 +85,15 @@ export class JobDispatcherService {
     // A GPU-only enhancement (#186) has no CPU fallback: it waits for a GPU
     // slot, and the sweep fails it if the GPU can't start a task in time.
     if (isGpuOnly(job)) return false;
-    const config = job.metadata?.['gpuFallback'];
-    if (
-      typeof config !== 'object' ||
-      config === null ||
-      Array.isArray(config)
-    ) {
+    const result = await rerouteGpuJobToCpu(this.store, job, reason);
+    if (result === 'unavailable') {
       this.logger.error(`GPU fallback is unavailable for job ${job.id}`);
-      return false;
-    }
-    const fallback = config as Record<string, unknown>;
-    const estimatedTime = fallback['estimatedTime'];
-    if (typeof estimatedTime !== 'number' || !Number.isFinite(estimatedTime)) {
+    } else if (result === 'estimate-missing') {
       this.logger.error(`GPU fallback estimate is missing for job ${job.id}`);
-      return false;
-    }
-    const partTexts = Array.isArray(fallback['partTexts'])
-      ? fallback['partTexts'].filter((item): item is string => typeof item === 'string')
-      : undefined;
-    const rerouted = await this.store.rerouteQueuedJob({
-      jobId: job.id,
-      estimatedTime,
-      ...(partTexts ? { partTexts } : {}),
-      reason,
-    });
-    if (rerouted) {
+    } else if (result === 'rerouted') {
       this.logger.warn(`Falling back GPU job ${job.id} to CPU: ${reason}`);
     }
-    return rerouted;
+    return result === 'rerouted';
   }
 
   get maxConcurrent(): number {
